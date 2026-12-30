@@ -1,0 +1,406 @@
+use crate::geometry;
+use crate::types::{Bounds2D, Point2D};
+
+pub type EntityId = u64;
+
+/// Strictly 2D entity geometry variants.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EntityGeometry {
+    Line {
+        start: Point2D,
+        end: Point2D,
+    },
+    Polyline {
+        points: Vec<Point2D>,
+        closed: bool,
+    },
+    Rectangle {
+        p1: Point2D,
+        p2: Point2D,
+    },
+    Circle {
+        center: Point2D,
+        radius: f64,
+    },
+    Arc {
+        center: Point2D,
+        radius: f64,
+        /// Start angle in radians (CCW from +X axis).
+        start_angle: f64,
+        /// End angle in radians (CCW from +X axis).
+        end_angle: f64,
+    },
+    Text {
+        position: Point2D,
+        content: String,
+        height: f64,
+        rotation_rad: f64,
+    },
+    Dimension {
+        p1: Point2D,
+        p2: Point2D,
+        /// Location defining the offset of the dimension line from p1-p2.
+        dim_line_point: Point2D,
+        /// true = Aligned dimension, false = Linear (horizontal or vertical) dimension.
+        aligned: bool,
+        text_override: Option<String>,
+        text_height: f64,
+    },
+}
+
+/// Complete 2D CAD entity with layer and optional style overrides.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entity2D {
+    pub id: EntityId,
+    pub layer_id: u32,
+    pub color_override: Option<u32>,
+    pub lineweight_override: Option<f32>,
+    pub geometry: EntityGeometry,
+}
+
+impl Entity2D {
+    pub fn new(id: EntityId, layer_id: u32, geometry: EntityGeometry) -> Self {
+        Self {
+            id,
+            layer_id,
+            color_override: None,
+            lineweight_override: None,
+            geometry,
+        }
+    }
+
+    pub fn kind_name(&self) -> &'static str {
+        match self.geometry {
+            EntityGeometry::Line { .. } => "Line",
+            EntityGeometry::Polyline { .. } => "Polyline",
+            EntityGeometry::Rectangle { .. } => "Rectangle",
+            EntityGeometry::Circle { .. } => "Circle",
+            EntityGeometry::Arc { .. } => "Arc",
+            EntityGeometry::Text { .. } => "Text",
+            EntityGeometry::Dimension { aligned: true, .. } => "Aligned Dimension",
+            EntityGeometry::Dimension { aligned: false, .. } => "Linear Dimension",
+        }
+    }
+
+    pub fn bounds(&self) -> Bounds2D {
+        match &self.geometry {
+            EntityGeometry::Line { start, end } => Bounds2D::new(start.x, start.y, end.x, end.y),
+            EntityGeometry::Polyline { points, .. } => {
+                Bounds2D::from_points(points).unwrap_or(Bounds2D::new(0.0, 0.0, 0.0, 0.0))
+            }
+            EntityGeometry::Rectangle { p1, p2 } => Bounds2D::new(p1.x, p1.y, p2.x, p2.y),
+            EntityGeometry::Circle { center, radius } => Bounds2D::new(
+                center.x - radius,
+                center.y - radius,
+                center.x + radius,
+                center.y + radius,
+            ),
+            EntityGeometry::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => geometry::arc_bounds(*center, *radius, *start_angle, *end_angle),
+            EntityGeometry::Text {
+                position,
+                content,
+                height,
+                ..
+            } => {
+                let w = (content.chars().count().max(1) as f64) * height * 0.65;
+                Bounds2D::new(position.x, position.y, position.x + w, position.y + height)
+            }
+            EntityGeometry::Dimension {
+                p1,
+                p2,
+                dim_line_point,
+                aligned,
+                text_height,
+                ..
+            } => {
+                let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                let mut b = Bounds2D::new(p1.x, p1.y, p2.x, p2.y);
+                b.include_point(*dim_line_point);
+                b.include_point(d1);
+                b.include_point(d2);
+                b.expand(*text_height * 1.5)
+            }
+        }
+    }
+
+    /// Distance from world point `p` to this entity (for hit-testing).
+    pub fn distance_to(&self, p: Point2D) -> f64 {
+        match &self.geometry {
+            EntityGeometry::Line { start, end } => geometry::dist_point_to_segment(p, *start, *end),
+            EntityGeometry::Polyline { points, closed } => {
+                if points.is_empty() {
+                    return f64::INFINITY;
+                }
+                if points.len() == 1 {
+                    return p.dist(points[0]);
+                }
+                let mut best = f64::INFINITY;
+                for w in points.windows(2) {
+                    best = best.min(geometry::dist_point_to_segment(p, w[0], w[1]));
+                }
+                if *closed && points.len() >= 2 {
+                    best = best.min(geometry::dist_point_to_segment(p, *points.last().unwrap(), points[0]));
+                }
+                best
+            }
+            EntityGeometry::Rectangle { p1, p2 } => {
+                let corners = geometry::rect_corners(*p1, *p2);
+                let mut best = f64::INFINITY;
+                for i in 0..4 {
+                    best = best.min(geometry::dist_point_to_segment(p, corners[i], corners[(i + 1) % 4]));
+                }
+                best
+            }
+            EntityGeometry::Circle { center, radius } => (p.dist(*center) - radius).abs(),
+            EntityGeometry::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => geometry::dist_point_to_arc(p, *center, *radius, *start_angle, *end_angle),
+            EntityGeometry::Text { .. } => {
+                let b = self.bounds();
+                geometry::dist_point_to_bounds(p, b)
+            }
+            EntityGeometry::Dimension {
+                p1,
+                p2,
+                dim_line_point,
+                aligned,
+                ..
+            } => {
+                let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                let dm = geometry::dist_point_to_segment(p, d1, d2);
+                let e1 = geometry::dist_point_to_segment(p, *p1, d1);
+                let e2 = geometry::dist_point_to_segment(p, *p2, d2);
+                dm.min(e1).min(e2)
+            }
+        }
+    }
+
+    /// Key control grip points for visual selection & grip editing.
+    pub fn grips(&self) -> Vec<Point2D> {
+        match &self.geometry {
+            EntityGeometry::Line { start, end } => vec![*start, start.midpoint(*end), *end],
+            EntityGeometry::Polyline { points, .. } => points.clone(),
+            EntityGeometry::Rectangle { p1, p2 } => geometry::rect_corners(*p1, *p2).to_vec(),
+            EntityGeometry::Circle { center, radius } => vec![
+                *center,
+                center.add(*radius, 0.0),
+                center.add(0.0, *radius),
+                center.add(-*radius, 0.0),
+                center.add(0.0, -*radius),
+            ],
+            EntityGeometry::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let sweep = geometry::ccw_sweep(*start_angle, *end_angle);
+                let mid_a = start_angle + 0.5 * sweep;
+                vec![
+                    *center,
+                    Point2D::new(center.x + radius * start_angle.cos(), center.y + radius * start_angle.sin()),
+                    Point2D::new(center.x + radius * mid_a.cos(), center.y + radius * mid_a.sin()),
+                    Point2D::new(center.x + radius * end_angle.cos(), center.y + radius * end_angle.sin()),
+                ]
+            }
+            EntityGeometry::Text { position, .. } => vec![*position],
+            EntityGeometry::Dimension {
+                p1,
+                p2,
+                dim_line_point,
+                ..
+            } => vec![*p1, *p2, *dim_line_point],
+        }
+    }
+}
+
+/// UniFFI-friendly entity property summary for the Properties bottom sheet.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EntityProperties {
+    pub id: u64,
+    pub kind_name: String,
+    pub layer_id: u32,
+    pub color_override: Option<u32>,
+    pub lineweight_override: Option<f32>,
+    /// Primary coordinate/geometry fields formatted strictly in 2D.
+    pub p1: Point2D,
+    pub p2: Option<Point2D>,
+    pub radius: Option<f64>,
+    pub start_angle_deg: Option<f64>,
+    pub end_angle_deg: Option<f64>,
+    pub length_or_area: f64,
+    pub text_content: Option<String>,
+    pub text_height: Option<f64>,
+    pub closed: bool,
+    pub grips: Vec<Point2D>,
+}
+
+impl Entity2D {
+    pub fn to_properties(&self) -> EntityProperties {
+        match &self.geometry {
+            EntityGeometry::Line { start, end } => EntityProperties {
+                id: self.id,
+                kind_name: "Line".into(),
+                layer_id: self.layer_id,
+                color_override: self.color_override,
+                lineweight_override: self.lineweight_override,
+                p1: *start,
+                p2: Some(*end),
+                radius: None,
+                start_angle_deg: Some((end.y - start.y).atan2(end.x - start.x).to_degrees()),
+                end_angle_deg: None,
+                length_or_area: start.dist(*end),
+                text_content: None,
+                text_height: None,
+                closed: false,
+                grips: self.grips(),
+            },
+            EntityGeometry::Polyline { points, closed } => {
+                let mut len = 0.0;
+                for w in points.windows(2) {
+                    len += w[0].dist(w[1]);
+                }
+                if *closed && points.len() >= 2 {
+                    len += points.last().unwrap().dist(points[0]);
+                }
+                EntityProperties {
+                    id: self.id,
+                    kind_name: "Polyline".into(),
+                    layer_id: self.layer_id,
+                    color_override: self.color_override,
+                    lineweight_override: self.lineweight_override,
+                    p1: points.first().copied().unwrap_or(Point2D::ZERO),
+                    p2: points.last().copied(),
+                    radius: None,
+                    start_angle_deg: None,
+                    end_angle_deg: None,
+                    length_or_area: len,
+                    text_content: None,
+                    text_height: None,
+                    closed: *closed,
+                    grips: self.grips(),
+                }
+            }
+            EntityGeometry::Rectangle { p1, p2 } => EntityProperties {
+                id: self.id,
+                kind_name: "Rectangle".into(),
+                layer_id: self.layer_id,
+                color_override: self.color_override,
+                lineweight_override: self.lineweight_override,
+                p1: *p1,
+                p2: Some(*p2),
+                radius: None,
+                start_angle_deg: None,
+                end_angle_deg: None,
+                length_or_area: ((p2.x - p1.x).abs() * (p2.y - p1.y).abs()),
+                text_content: None,
+                text_height: None,
+                closed: true,
+                grips: self.grips(),
+            },
+            EntityGeometry::Circle { center, radius } => EntityProperties {
+                id: self.id,
+                kind_name: "Circle".into(),
+                layer_id: self.layer_id,
+                color_override: self.color_override,
+                lineweight_override: self.lineweight_override,
+                p1: *center,
+                p2: None,
+                radius: Some(*radius),
+                start_angle_deg: None,
+                end_angle_deg: None,
+                length_or_area: std::f64::consts::PI * radius * radius,
+                text_content: None,
+                text_height: None,
+                closed: true,
+                grips: self.grips(),
+            },
+            EntityGeometry::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let sweep = geometry::ccw_sweep(*start_angle, *end_angle);
+                EntityProperties {
+                    id: self.id,
+                    kind_name: "Arc".into(),
+                    layer_id: self.layer_id,
+                    color_override: self.color_override,
+                    lineweight_override: self.lineweight_override,
+                    p1: *center,
+                    p2: None,
+                    radius: Some(*radius),
+                    start_angle_deg: Some(start_angle.to_degrees()),
+                    end_angle_deg: Some(end_angle.to_degrees()),
+                    length_or_area: radius * sweep,
+                    text_content: None,
+                    text_height: None,
+                    closed: false,
+                    grips: self.grips(),
+                }
+            }
+            EntityGeometry::Text {
+                position,
+                content,
+                height,
+                rotation_rad,
+            } => EntityProperties {
+                id: self.id,
+                kind_name: "Text".into(),
+                layer_id: self.layer_id,
+                color_override: self.color_override,
+                lineweight_override: self.lineweight_override,
+                p1: *position,
+                p2: None,
+                radius: None,
+                start_angle_deg: Some(rotation_rad.to_degrees()),
+                end_angle_deg: None,
+                length_or_area: 0.0,
+                text_content: Some(content.clone()),
+                text_height: Some(*height),
+                closed: false,
+                grips: self.grips(),
+            },
+            EntityGeometry::Dimension {
+                p1,
+                p2,
+                dim_line_point,
+                aligned,
+                text_override,
+                text_height,
+            } => {
+                let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                EntityProperties {
+                    id: self.id,
+                    kind_name: if *aligned {
+                        "Aligned Dimension".into()
+                    } else {
+                        "Linear Dimension".into()
+                    },
+                    layer_id: self.layer_id,
+                    color_override: self.color_override,
+                    lineweight_override: self.lineweight_override,
+                    p1: *p1,
+                    p2: Some(*p2),
+                    radius: None,
+                    start_angle_deg: None,
+                    end_angle_deg: None,
+                    length_or_area: d1.dist(d2),
+                    text_content: text_override.clone(),
+                    text_height: Some(*text_height),
+                    closed: false,
+                    grips: self.grips(),
+                }
+            }
+        }
+    }
+}

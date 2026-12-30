@@ -1,0 +1,4 @@
+[crates.cad_core.bindings.kotlin]
+package_name = "com.s25cad.core"
+cdylib_name = "cad_core"
+generate_immutable_records = true

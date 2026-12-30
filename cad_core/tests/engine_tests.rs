@@ -1,0 +1,130 @@
+use cad_core::{Bounds2D, CadDocument2D, CadFileVersion, Point2D, SnapKind};
+
+#[test]
+fn draw_spatial_culling_and_osnap() {
+    let mut doc = CadDocument2D::new();
+    let l1 = doc
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(100.0, 0.0))
+        .unwrap();
+    let l2 = doc
+        .add_line(Point2D::new(50.0, -50.0), Point2D::new(50.0, 50.0))
+        .unwrap();
+    let c1 = doc.add_circle(Point2D::new(200.0, 200.0), 25.0).unwrap();
+
+    // Spatial culling sees only the two lines near origin, not the far circle.
+    let buf = doc.build_render_buffer(Bounds2D::new(-10.0, -60.0, 110.0, 60.0), 0.5);
+    assert_eq!(buf.total_entities, 3);
+    assert_eq!(buf.visible_entities, 2);
+    assert_eq!(buf.segment_colors.len(), 2);
+
+    // Endpoint snap
+    let s_end = doc.query_snap(Point2D::new(2.0, 1.5), 5.0, None).unwrap();
+    assert_eq!(s_end.kind, SnapKind::Endpoint);
+    assert_eq!(s_end.entity_id, l1);
+
+    // Intersection / Midpoint near (50, 0)
+    let s_mid = doc.query_snap(Point2D::new(50.5, 0.5), 5.0, None).unwrap();
+    assert!(matches!(s_mid.kind, SnapKind::Intersection | SnapKind::Midpoint));
+    assert!((s_mid.point.x - 50.0).abs() < 1e-6);
+    assert!((s_mid.point.y - 0.0).abs() < 1e-6);
+
+    // Circle center snap
+    let s_cen = doc.query_snap(Point2D::new(201.0, 199.0), 5.0, None).unwrap();
+    assert_eq!(s_cen.kind, SnapKind::Center);
+    assert_eq!(s_cen.entity_id, c1);
+
+    // Erase l2 via undo/redo
+    assert_eq!(doc.erase_entities(&[l2]).unwrap(), 1);
+    assert_eq!(doc.entities.len(), 2);
+    assert!(doc.undo());
+    assert_eq!(doc.entities.len(), 3);
+    assert!(doc.redo());
+    assert_eq!(doc.entities.len(), 2);
+}
+
+#[test]
+fn modify_offset_trim_extend_fillet_and_layers() {
+    let mut doc = CadDocument2D::new();
+    let walls = doc.add_layer("Walls".into(), 0xFF38BDF8, 0.35).unwrap();
+    doc.set_active_layer(walls.id).unwrap();
+
+    let h = doc
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(100.0, 0.0))
+        .unwrap();
+    let _v = doc
+        .add_line(Point2D::new(40.0, -20.0), Point2D::new(40.0, 20.0))
+        .unwrap();
+
+    // Offset line upward by 10
+    let off_id = doc.offset_entity(h, 10.0, Point2D::new(50.0, 25.0)).unwrap();
+    let off_props = doc.get_entity_properties(off_id).unwrap();
+    assert!((off_props.p1.y - 10.0).abs() < 1e-6);
+
+    // Trim right half of horizontal line at x=80
+    assert!(doc.trim_at(Point2D::new(80.0, 0.0), 2.0).unwrap());
+    assert!(doc.entities.len() >= 3);
+
+    // Extend vertical line to hit the offset line? Actually test fillet between two perpendicular lines
+    let mut doc2 = CadDocument2D::new();
+    let f1 = doc2
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(100.0, 0.0))
+        .unwrap();
+    let f2 = doc2
+        .add_line(Point2D::new(100.0, 0.0), Point2D::new(100.0, 80.0))
+        .unwrap();
+    assert!(doc2
+        .fillet_lines(
+            f1,
+            Point2D::new(10.0, 0.0),
+            f2,
+            Point2D::new(100.0, 70.0),
+            10.0
+        )
+        .unwrap());
+    // Original 2 lines + 1 fillet arc
+    assert_eq!(doc2.entities.len(), 3);
+}
+
+#[test]
+fn dxf_and_dwg_round_trip() {
+    let mut doc = CadDocument2D::new();
+    let layer = doc.add_layer("PLAN".into(), 0xFF22C55E, 0.35).unwrap();
+    doc.set_active_layer(layer.id).unwrap();
+    doc.add_line(Point2D::new(0.0, 0.0), Point2D::new(120.0, 45.0))
+        .unwrap();
+    doc.add_circle(Point2D::new(60.0, 20.0), 15.0).unwrap();
+    doc.add_rectangle(Point2D::new(10.0, 10.0), Point2D::new(50.0, 40.0))
+        .unwrap();
+    doc.add_arc(Point2D::new(0.0, 0.0), 30.0, 0.0, std::f64::consts::FRAC_PI_2)
+        .unwrap();
+    doc.add_text(Point2D::new(5.0, 5.0), "S25 CAD".into(), 6.0, 0.0)
+        .unwrap();
+    doc.add_dimension(
+        Point2D::new(0.0, 0.0),
+        Point2D::new(120.0, 0.0),
+        Point2D::new(60.0, -15.0),
+        true,
+        5.0,
+    )
+    .unwrap();
+
+    let tmp_dxf = "/tmp/s25cad_roundtrip.dxf";
+    let tmp_dwg = "/tmp/s25cad_roundtrip.dwg";
+
+    let sum_dxf_w = doc.save_file(tmp_dxf, CadFileVersion::R2018, true).unwrap();
+    assert_eq!(sum_dxf_w.entities_count, 6);
+
+    let mut loaded_dxf = CadDocument2D::new();
+    let sum_dxf_r = loaded_dxf.load_file(tmp_dxf).unwrap();
+    assert_eq!(sum_dxf_r.entities_count, 6);
+
+    let sum_dwg_w = doc.save_file(tmp_dwg, CadFileVersion::R2018, false).unwrap();
+    assert_eq!(sum_dwg_w.entities_count, 6);
+
+    let mut loaded_dwg = CadDocument2D::new();
+    let sum_dwg_r = loaded_dwg.load_file(tmp_dwg).unwrap();
+    assert_eq!(sum_dwg_r.entities_count, 6);
+
+    let _ = std::fs::remove_file(tmp_dxf);
+    let _ = std::fs::remove_file(tmp_dwg);
+}

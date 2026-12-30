@@ -1,0 +1,368 @@
+use std::sync::Mutex;
+
+use crate::document::{CadDocument2D, DocumentStats, RenderBuffer};
+use crate::entity::EntityProperties;
+use crate::geometry;
+use crate::io_acad::FileIoSummary;
+use crate::layer::Layer;
+use crate::types::{Bounds2D, CadError, CadFileVersion, Point2D, SnapResult, UnitSystem};
+
+/// Thread-safe UniFFI facade around the strictly-2D Rust CAD engine.
+#[derive(uniffi::Object)]
+pub struct CadEngine {
+    doc: Mutex<CadDocument2D>,
+}
+
+#[uniffi::export]
+impl CadEngine {
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self {
+            doc: Mutex::new(CadDocument2D::new()),
+        }
+    }
+
+    pub fn version(&self) -> String {
+        env!("CARGO_PKG_VERSION").to_string()
+    }
+
+    pub fn reset_document(&self) {
+        self.doc.lock().unwrap().clear_document();
+    }
+
+    pub fn get_stats(&self) -> DocumentStats {
+        self.doc.lock().unwrap().stats()
+    }
+
+    pub fn set_units(&self, units: UnitSystem) {
+        self.doc.lock().unwrap().units = units;
+    }
+
+    pub fn set_ortho(&self, enabled: bool) {
+        self.doc.lock().unwrap().ortho_enabled = enabled;
+    }
+
+    pub fn set_osnap_enabled(&self, enabled: bool) {
+        self.doc.lock().unwrap().osnap_enabled = enabled;
+    }
+
+    pub fn set_osnap_mask(&self, mask: u32) {
+        self.doc.lock().unwrap().osnap_mask = mask;
+    }
+
+    pub fn apply_ortho_point(&self, base: Point2D, cursor: Point2D) -> Point2D {
+        if self.doc.lock().unwrap().ortho_enabled {
+            geometry::apply_ortho(base, cursor)
+        } else {
+            cursor
+        }
+    }
+
+    // ---- Rendering ----
+
+    pub fn get_render_buffer(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+        world_per_px: f64,
+    ) -> RenderBuffer {
+        let vp = Bounds2D::new(min_x, min_y, max_x, max_y);
+        self.doc.lock().unwrap().build_render_buffer(vp, world_per_px)
+    }
+
+    pub fn get_document_bounds(&self) -> Option<Bounds2D> {
+        self.doc.lock().unwrap().document_bounds()
+    }
+
+    // ---- OSNAP & Selection ----
+
+    pub fn query_snap(
+        &self,
+        cursor: Point2D,
+        tolerance_world: f64,
+        base_point: Option<Point2D>,
+    ) -> Option<SnapResult> {
+        self.doc
+            .lock()
+            .unwrap()
+            .query_snap(cursor, tolerance_world, base_point)
+    }
+
+    pub fn select_at(
+        &self,
+        world_pt: Point2D,
+        tolerance_world: f64,
+        additive: bool,
+    ) -> Option<u64> {
+        self.doc
+            .lock()
+            .unwrap()
+            .select_at(world_pt, tolerance_world, additive)
+    }
+
+    pub fn hit_test(&self, world_pt: Point2D, tolerance_world: f64) -> Option<u64> {
+        self.doc.lock().unwrap().hit_test(world_pt, tolerance_world)
+    }
+
+    pub fn clear_selection(&self) {
+        self.doc.lock().unwrap().clear_selection();
+    }
+
+    pub fn get_selected_ids(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .doc
+            .lock()
+            .unwrap()
+            .selected_ids
+            .iter()
+            .copied()
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    pub fn get_selected_properties(&self) -> Option<EntityProperties> {
+        self.doc.lock().unwrap().get_selected_properties()
+    }
+
+    pub fn update_entity_style(
+        &self,
+        entity_id: u64,
+        layer_id: u32,
+        color_override: Option<u32>,
+        lineweight_override: Option<f32>,
+    ) -> Result<(), CadError> {
+        self.doc.lock().unwrap().update_entity_style(
+            entity_id,
+            layer_id,
+            color_override,
+            lineweight_override,
+        )
+    }
+
+    pub fn update_entity_geometry(
+        &self,
+        entity_id: u64,
+        p1: Point2D,
+        p2: Option<Point2D>,
+        radius: Option<f64>,
+        text_content: Option<String>,
+    ) -> Result<(), CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .update_entity_geometry_simple(entity_id, p1, p2, radius, text_content)
+    }
+
+    // ---- Drawing ----
+
+    pub fn add_line(&self, start: Point2D, end: Point2D) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_line(start, end)
+    }
+
+    pub fn add_polyline(&self, points: Vec<Point2D>, closed: bool) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_polyline(points, closed)
+    }
+
+    pub fn add_rectangle(&self, p1: Point2D, p2: Point2D) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_rectangle(p1, p2)
+    }
+
+    pub fn add_circle(&self, center: Point2D, radius: f64) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_circle(center, radius)
+    }
+
+    pub fn add_arc(
+        &self,
+        center: Point2D,
+        radius: f64,
+        start_angle_rad: f64,
+        end_angle_rad: f64,
+    ) -> Result<u64, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .add_arc(center, radius, start_angle_rad, end_angle_rad)
+    }
+
+    pub fn add_arc_three_point(
+        &self,
+        p1: Point2D,
+        p2: Point2D,
+        p3: Point2D,
+    ) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_arc_three_point(p1, p2, p3)
+    }
+
+    pub fn add_text(
+        &self,
+        position: Point2D,
+        content: String,
+        height: f64,
+        rotation_rad: f64,
+    ) -> Result<u64, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .add_text(position, content, height, rotation_rad)
+    }
+
+    pub fn add_dimension(
+        &self,
+        p1: Point2D,
+        p2: Point2D,
+        dim_line_point: Point2D,
+        aligned: bool,
+        text_height: f64,
+    ) -> Result<u64, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .add_dimension(p1, p2, dim_line_point, aligned, text_height)
+    }
+
+    // ---- Modify ----
+
+    pub fn erase_selected(&self) -> Result<u32, CadError> {
+        self.doc.lock().unwrap().erase_selected()
+    }
+
+    pub fn erase_entity(&self, entity_id: u64) -> Result<u32, CadError> {
+        self.doc.lock().unwrap().erase_entities(&[entity_id])
+    }
+
+    pub fn move_entities(&self, ids: Vec<u64>, dx: f64, dy: f64) -> Result<(), CadError> {
+        self.doc.lock().unwrap().move_entities(&ids, dx, dy)
+    }
+
+    pub fn copy_entities(
+        &self,
+        ids: Vec<u64>,
+        dx: f64,
+        dy: f64,
+    ) -> Result<Vec<u64>, CadError> {
+        self.doc.lock().unwrap().copy_entities(&ids, dx, dy)
+    }
+
+    pub fn rotate_entities(
+        &self,
+        ids: Vec<u64>,
+        center: Point2D,
+        angle_rad: f64,
+    ) -> Result<(), CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .rotate_entities(&ids, center, angle_rad)
+    }
+
+    pub fn mirror_entities(
+        &self,
+        ids: Vec<u64>,
+        axis_a: Point2D,
+        axis_b: Point2D,
+        erase_source: bool,
+    ) -> Result<Vec<u64>, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .mirror_entities(&ids, axis_a, axis_b, erase_source)
+    }
+
+    pub fn offset_entity(
+        &self,
+        entity_id: u64,
+        distance: f64,
+        side_point: Point2D,
+    ) -> Result<u64, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .offset_entity(entity_id, distance, side_point)
+    }
+
+    pub fn trim_at(&self, pick_point: Point2D, tolerance_world: f64) -> Result<bool, CadError> {
+        self.doc.lock().unwrap().trim_at(pick_point, tolerance_world)
+    }
+
+    pub fn extend_at(&self, pick_point: Point2D, tolerance_world: f64) -> Result<bool, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .extend_at(pick_point, tolerance_world)
+    }
+
+    pub fn fillet_lines(
+        &self,
+        id1: u64,
+        pick1: Point2D,
+        id2: u64,
+        pick2: Point2D,
+        radius: f64,
+    ) -> Result<bool, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .fillet_lines(id1, pick1, id2, pick2, radius)
+    }
+
+    // ---- Layers ----
+
+    pub fn list_layers(&self) -> Vec<Layer> {
+        self.doc.lock().unwrap().list_layers()
+    }
+
+    pub fn add_layer(
+        &self,
+        name: String,
+        color_argb: u32,
+        lineweight_mm: f32,
+    ) -> Result<Layer, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .add_layer(name, color_argb, lineweight_mm)
+    }
+
+    pub fn update_layer(&self, layer: Layer) -> Result<(), CadError> {
+        self.doc.lock().unwrap().update_layer(layer)
+    }
+
+    pub fn remove_layer(&self, layer_id: u32) -> Result<(), CadError> {
+        self.doc.lock().unwrap().remove_layer(layer_id)
+    }
+
+    pub fn set_active_layer(&self, layer_id: u32) -> Result<(), CadError> {
+        self.doc.lock().unwrap().set_active_layer(layer_id)
+    }
+
+    // ---- Undo / Redo ----
+
+    pub fn undo(&self) -> bool {
+        self.doc.lock().unwrap().undo()
+    }
+
+    pub fn redo(&self) -> bool {
+        self.doc.lock().unwrap().redo()
+    }
+
+    // ---- File I/O (acadrust DXF/DWG) ----
+
+    pub fn load_file(&self, path: String) -> Result<FileIoSummary, CadError> {
+        self.doc.lock().unwrap().load_file(&path)
+    }
+
+    pub fn save_file(
+        &self,
+        path: String,
+        version: CadFileVersion,
+        force_dxf: bool,
+    ) -> Result<FileIoSummary, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .save_file(&path, version, force_dxf)
+    }
+}

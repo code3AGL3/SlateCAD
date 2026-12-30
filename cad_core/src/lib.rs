@@ -1,0 +1,22 @@
+pub mod document;
+pub mod entity;
+pub mod ffi;
+pub mod geometry;
+pub mod io_acad;
+pub mod layer;
+pub mod modify;
+pub mod osnap;
+pub mod spatial;
+pub mod types;
+pub mod undo;
+
+pub use document::{CadDocument2D, DocumentStats, RenderBuffer, TextPrimitive};
+pub use entity::{Entity2D, EntityGeometry, EntityId, EntityProperties};
+pub use ffi::CadEngine;
+pub use io_acad::FileIoSummary;
+pub use layer::Layer;
+pub use types::{
+    snap_flags, Bounds2D, CadError, CadFileVersion, Point2D, SnapKind, SnapResult, UnitSystem,
+};
+
+uniffi::setup_scaffolding!();

@@ -1,0 +1,6 @@
+# JNA & UniFFI reflection rules
+-dontwarn java.awt.**
+-keep class com.sun.jna.** { *; }
+-keep class * extends com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { public *; }
+-keep class com.s25cad.core.** { *; }

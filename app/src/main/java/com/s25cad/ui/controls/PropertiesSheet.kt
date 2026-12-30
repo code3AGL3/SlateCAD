@@ -1,0 +1,234 @@
+package com.s25cad.ui.controls
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.s25cad.core.EntityProperties
+import com.s25cad.core.Layer
+import com.s25cad.core.Point2D
+import com.s25cad.ui.theme.CadColors
+
+private val OverrideColors = listOf(0xFFEAEFF5u, 0xFF38BDF8u, 0xFF22C55Eu, 0xFFF59E0Bu, 0xFFF43F5Eu, 0xFFA78BFAu)
+private val LineWeights = listOf(0.13f, 0.25f, 0.35f, 0.50f, 0.70f)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PropertiesSheet(
+    props: EntityProperties,
+    layers: List<Layer>,
+    onUpdateStyle: (ULong, UInt, UInt?, Float?) -> Unit,
+    onUpdateGeometry: (ULong, Point2D, Point2D?, Double?, String?) -> Unit,
+    onErase: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var x1 by remember(props.id) { mutableStateOf("%.2f".format(props.p1.x)) }
+    var y1 by remember(props.id) { mutableStateOf("%.2f".format(props.p1.y)) }
+    var x2 by remember(props.id) { mutableStateOf(props.p2?.let { "%.2f".format(it.x) } ?: "") }
+    var y2 by remember(props.id) { mutableStateOf(props.p2?.let { "%.2f".format(it.y) } ?: "") }
+    var radius by remember(props.id) { mutableStateOf(props.radius?.let { "%.2f".format(it) } ?: "") }
+    var textVal by remember(props.id) { mutableStateOf(props.textContent ?: "") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = CadColors.SurfaceDark,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(props.kindName, color = CadColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "ID #${props.id} · Measure: ${"%.2f".format(props.lengthOrArea)}",
+                        color = CadColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                Button(
+                    onClick = onErase,
+                    colors = ButtonDefaults.buttonColors(containerColor = CadColors.Danger.copy(alpha = 0.2f), contentColor = CadColors.Danger),
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "Erase", modifier = Modifier.size(16.dp))
+                    Text(" Erase", fontSize = 12.sp)
+                }
+            }
+
+            // Layer assignment
+            Text("Layer", color = CadColors.TextSecondary, fontSize = 12.sp)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                layers.forEach { layer ->
+                    FilterChip(
+                        selected = layer.id == props.layerId,
+                        onClick = { onUpdateStyle(props.id, layer.id, props.colorOverride, props.lineweightOverride) },
+                        label = { Text(layer.name, fontSize = 12.sp) },
+                    )
+                }
+            }
+
+            // Color override
+            Text("Color Override", color = CadColors.TextSecondary, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(
+                    selected = props.colorOverride == null,
+                    onClick = { onUpdateStyle(props.id, props.layerId, null, props.lineweightOverride) },
+                    label = { Text("ByLayer", fontSize = 11.sp) },
+                )
+                OverrideColors.forEach { argb ->
+                    val sel = props.colorOverride == argb
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb.toInt()))
+                            .border(if (sel) 2.5.dp else 1.dp, if (sel) CadColors.AccentCyan else CadColors.Hairline, CircleShape)
+                            .clickable { onUpdateStyle(props.id, props.layerId, argb, props.lineweightOverride) },
+                    )
+                }
+            }
+
+            // Lineweight override
+            Text("Lineweight (mm)", color = CadColors.TextSecondary, fontSize = 12.sp)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = props.lineweightOverride == null,
+                    onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, null) },
+                    label = { Text("ByLayer", fontSize = 11.sp) },
+                )
+                LineWeights.forEach { w ->
+                    FilterChip(
+                        selected = props.lineweightOverride == w,
+                        onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, w) },
+                        label = { Text("%.2f".format(w), fontSize = 11.sp) },
+                    )
+                }
+            }
+
+            // Exact 2D coordinates
+            Text("Coordinates (2D)", color = CadColors.TextSecondary, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = x1,
+                    onValueChange = { x1 = it },
+                    label = { Text("X1") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = y1,
+                    onValueChange = { y1 = it },
+                    label = { Text("Y1") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (props.p2 != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = x2,
+                        onValueChange = { x2 = it },
+                        label = { Text("X2") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = y2,
+                        onValueChange = { y2 = it },
+                        label = { Text("Y2") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            if (props.radius != null) {
+                OutlinedTextField(
+                    value = radius,
+                    onValueChange = { radius = it },
+                    label = { Text("Radius") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (props.textContent != null) {
+                OutlinedTextField(
+                    value = textVal,
+                    onValueChange = { textVal = it },
+                    label = { Text("Text") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val np1 = Point2D(x1.toDoubleOrNull() ?: props.p1.x, y1.toDoubleOrNull() ?: props.p1.y)
+                    val np2 = props.p2?.let {
+                        Point2D(x2.toDoubleOrNull() ?: it.x, y2.toDoubleOrNull() ?: it.y)
+                    }
+                    val nr = props.radius?.let { radius.toDoubleOrNull() ?: it }
+                    val nt = if (props.textContent != null) textVal else null
+                    onUpdateGeometry(props.id, np1, np2, nr, nt)
+                },
+            ) {
+                Text("Apply Geometry")
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
