@@ -57,6 +57,7 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             aligned,
             text_override,
             text_height,
+            block_cache,
         } => EntityGeometry::Dimension {
             p1: p1.add(dx, dy),
             p2: p2.add(dx, dy),
@@ -64,6 +65,7 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             aligned: *aligned,
             text_override: text_override.clone(),
             text_height: *text_height,
+            block_cache: block_cache.as_ref().map(|c| translate_dim_cache(c, dx, dy)),
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: origin.add(dx, dy),
@@ -161,6 +163,7 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             aligned,
             text_override,
             text_height,
+            block_cache,
         } => EntityGeometry::Dimension {
             p1: geometry::rotate_point(*p1, center, angle_rad),
             p2: geometry::rotate_point(*p2, center, angle_rad),
@@ -168,6 +171,9 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             aligned: *aligned,
             text_override: text_override.clone(),
             text_height: *text_height,
+            block_cache: block_cache
+                .as_ref()
+                .map(|c| rotate_dim_cache(c, center, angle_rad)),
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: geometry::rotate_point(*origin, center, angle_rad),
@@ -268,6 +274,7 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             aligned,
             text_override,
             text_height,
+            block_cache,
         } => EntityGeometry::Dimension {
             p1: geometry::mirror_point(*p1, a, b),
             p2: geometry::mirror_point(*p2, a, b),
@@ -275,6 +282,7 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             aligned: *aligned,
             text_override: text_override.clone(),
             text_height: *text_height,
+            block_cache: block_cache.as_ref().map(|c| mirror_dim_cache(c, a, b)),
         },
         EntityGeometry::XLine { origin, direction } => {
             let p2 = origin.add(direction.x, direction.y);
@@ -828,4 +836,96 @@ pub fn fillet_two_lines(
             end_angle,
         }),
     ))
+}
+
+fn translate_dim_cache(cache: &crate::entity::DimensionBlockCache, dx: f64, dy: f64) -> crate::entity::DimensionBlockCache {
+    crate::entity::DimensionBlockCache {
+        segments: cache
+            .segments
+            .iter()
+            .map(|s| crate::entity::CachedDimSegment {
+                start: s.start.add(dx, dy),
+                end: s.end.add(dx, dy),
+                color_override: s.color_override,
+                lineweight_override: s.lineweight_override,
+                linetype_override: s.linetype_override,
+            })
+            .collect(),
+        label: cache.label.as_ref().map(|l| crate::entity::CachedDimText {
+            position: l.position.add(dx, dy),
+            content: l.content.clone(),
+            height: l.height,
+            rotation_rad: l.rotation_rad,
+            h_align: l.h_align,
+            v_align: l.v_align,
+            wrap_width: l.wrap_width,
+            color_override: l.color_override,
+        }),
+    }
+}
+
+fn rotate_dim_cache(
+    cache: &crate::entity::DimensionBlockCache,
+    center: Point2D,
+    angle_rad: f64,
+) -> crate::entity::DimensionBlockCache {
+    crate::entity::DimensionBlockCache {
+        segments: cache
+            .segments
+            .iter()
+            .map(|s| crate::entity::CachedDimSegment {
+                start: geometry::rotate_point(s.start, center, angle_rad),
+                end: geometry::rotate_point(s.end, center, angle_rad),
+                color_override: s.color_override,
+                lineweight_override: s.lineweight_override,
+                linetype_override: s.linetype_override,
+            })
+            .collect(),
+        label: cache.label.as_ref().map(|l| {
+            let mut rot = geometry::normalize_angle(l.rotation_rad + angle_rad);
+            if rot > std::f64::consts::FRAC_PI_2 && rot <= 1.5 * std::f64::consts::PI {
+                rot = geometry::normalize_angle(rot + std::f64::consts::PI);
+            }
+            crate::entity::CachedDimText {
+                position: geometry::rotate_point(l.position, center, angle_rad),
+                content: l.content.clone(),
+                height: l.height,
+                rotation_rad: rot,
+                h_align: l.h_align,
+                v_align: l.v_align,
+                wrap_width: l.wrap_width,
+                color_override: l.color_override,
+            }
+        }),
+    }
+}
+
+fn mirror_dim_cache(
+    cache: &crate::entity::DimensionBlockCache,
+    a: Point2D,
+    b: Point2D,
+) -> crate::entity::DimensionBlockCache {
+    crate::entity::DimensionBlockCache {
+        segments: cache
+            .segments
+            .iter()
+            .map(|s| crate::entity::CachedDimSegment {
+                start: geometry::mirror_point(s.start, a, b),
+                end: geometry::mirror_point(s.end, a, b),
+                color_override: s.color_override,
+                lineweight_override: s.lineweight_override,
+                linetype_override: s.linetype_override,
+            })
+            .collect(),
+        label: cache.label.as_ref().map(|l| crate::entity::CachedDimText {
+            position: geometry::mirror_point(l.position, a, b),
+            content: l.content.clone(),
+            height: l.height,
+            rotation_rad: l.rotation_rad,
+            h_align: l.h_align,
+            v_align: l.v_align,
+            wrap_width: l.wrap_width,
+            color_override: l.color_override,
+        }),
+    }
 }

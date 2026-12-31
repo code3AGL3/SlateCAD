@@ -777,6 +777,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_fillet_lines(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_get_dim_arrow_size(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_get_dim_ext_offset(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_get_dim_text_height(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_get_document_bounds(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_get_render_buffer(
@@ -815,6 +821,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_active_layer(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_set_active_style_overrides(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_set_dim_style(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_ortho(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_osnap_enabled(
@@ -834,6 +844,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cad_core_checksum_method_cadengine_update_layer(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_update_layer_by_name(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_update_selected_style(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_version(
     ): Int
@@ -910,6 +922,12 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_cad_core_fn_method_cadengine_fillet_lines(`ptr`: Long,`id1`: Long,`pick1`: RustBuffer.ByValue,`id2`: Long,`pick2`: RustBuffer.ByValue,`radius`: Double,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_cad_core_fn_method_cadengine_get_dim_arrow_size(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Double
+    external fun uniffi_cad_core_fn_method_cadengine_get_dim_ext_offset(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Double
+    external fun uniffi_cad_core_fn_method_cadengine_get_dim_text_height(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Double
     external fun uniffi_cad_core_fn_method_cadengine_get_document_bounds(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_get_render_buffer(`ptr`: Long,`minX`: Double,`minY`: Double,`maxX`: Double,`maxY`: Double,`worldPerPx`: Double,uniffi_out_err: Pointer, 
@@ -948,6 +966,10 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_set_active_layer(`ptr`: Long,`layerId`: Int,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_set_active_style_overrides(`ptr`: Long,`colorOverride`: RustBuffer.ByValue,`lineweightOverride`: RustBuffer.ByValue,`linetypeOverride`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_set_dim_style(`ptr`: Long,`textHeight`: Double,`arrowSize`: Double,`extOffset`: Double,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_ortho(`ptr`: Long,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_osnap_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: Pointer, 
@@ -960,14 +982,16 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_cad_core_fn_method_cadengine_undo(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
-    external fun uniffi_cad_core_fn_method_cadengine_update_entity_geometry(`ptr`: Long,`entityId`: Long,`p1`: RustBuffer.ByValue,`p2`: RustBuffer.ByValue,`radius`: RustBuffer.ByValue,`textContent`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_cad_core_fn_method_cadengine_update_entity_geometry(`ptr`: Long,`entityId`: Long,`p1`: RustBuffer.ByValue,`p2`: RustBuffer.ByValue,`radius`: RustBuffer.ByValue,`textContent`: RustBuffer.ByValue,`textHeight`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_cad_core_fn_method_cadengine_update_entity_style(`ptr`: Long,`entityId`: Long,`layerId`: Int,`colorOverride`: RustBuffer.ByValue,`lineweightOverride`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_cad_core_fn_method_cadengine_update_entity_style(`ptr`: Long,`entityId`: Long,`layerId`: Int,`colorOverride`: RustBuffer.ByValue,`lineweightOverride`: RustBuffer.ByValue,`linetypeOverride`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_update_layer(`ptr`: Long,`layer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_update_layer_by_name(`ptr`: Long,`oldName`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,`colorArgb`: Int,`lineweightMm`: Float,`linetype`: RustBuffer.ByValue,`visible`: Byte,`locked`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_update_selected_style(`ptr`: Long,`layerId`: RustBuffer.ByValue,`setColor`: Byte,`colorOverride`: RustBuffer.ByValue,`setLineweight`: Byte,`lineweightOverride`: RustBuffer.ByValue,`setLinetype`: Byte,`linetypeOverride`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Int
     external fun uniffi_cad_core_fn_method_cadengine_version(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_cad_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
@@ -1155,6 +1179,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_fillet_lines() and 0xFFFF) != 62003) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_get_dim_arrow_size() and 0xFFFF) != 27288) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_get_dim_ext_offset() and 0xFFFF) != 44788) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_get_dim_text_height() and 0xFFFF) != 5145) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_get_document_bounds() and 0xFFFF) != 65165) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1212,6 +1245,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_set_active_layer() and 0xFFFF) != 20734) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_set_active_style_overrides() and 0xFFFF) != 29505) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_set_dim_style() and 0xFFFF) != 22747) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_set_ortho() and 0xFFFF) != 45653) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1230,16 +1269,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_undo() and 0xFFFF) != 54470) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_entity_geometry() and 0xFFFF) != 57154) {
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_entity_geometry() and 0xFFFF) != 25920) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_entity_style() and 0xFFFF) != 11947) {
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_entity_style() and 0xFFFF) != 21012) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_update_layer() and 0xFFFF) != 45792) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_update_layer_by_name() and 0xFFFF) != 2982) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_selected_style() and 0xFFFF) != 57613) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_version() and 0xFFFF) != 27244) {
@@ -1768,6 +1810,12 @@ public interface CadEngineInterface {
     
     fun `filletLines`(`id1`: kotlin.ULong, `pick1`: Point2D, `id2`: kotlin.ULong, `pick2`: Point2D, `radius`: kotlin.Double): kotlin.Boolean
     
+    fun `getDimArrowSize`(): kotlin.Double
+    
+    fun `getDimExtOffset`(): kotlin.Double
+    
+    fun `getDimTextHeight`(): kotlin.Double
+    
     fun `getDocumentBounds`(): Bounds2D?
     
     fun `getRenderBuffer`(`minX`: kotlin.Double, `minY`: kotlin.Double, `maxX`: kotlin.Double, `maxY`: kotlin.Double, `worldPerPx`: kotlin.Double): RenderBuffer
@@ -1806,6 +1854,10 @@ public interface CadEngineInterface {
     
     fun `setActiveLayer`(`layerId`: kotlin.UInt)
     
+    fun `setActiveStyleOverrides`(`colorOverride`: kotlin.UInt?, `lineweightOverride`: kotlin.Float?, `linetypeOverride`: LineTypeKind?)
+    
+    fun `setDimStyle`(`textHeight`: kotlin.Double, `arrowSize`: kotlin.Double, `extOffset`: kotlin.Double)
+    
     fun `setOrtho`(`enabled`: kotlin.Boolean)
     
     fun `setOsnapEnabled`(`enabled`: kotlin.Boolean)
@@ -1818,13 +1870,15 @@ public interface CadEngineInterface {
     
     fun `undo`(): kotlin.Boolean
     
-    fun `updateEntityGeometry`(`entityId`: kotlin.ULong, `p1`: Point2D, `p2`: Point2D?, `radius`: kotlin.Double?, `textContent`: kotlin.String?)
+    fun `updateEntityGeometry`(`entityId`: kotlin.ULong, `p1`: Point2D, `p2`: Point2D?, `radius`: kotlin.Double?, `textContent`: kotlin.String?, `textHeight`: kotlin.Double?)
     
-    fun `updateEntityStyle`(`entityId`: kotlin.ULong, `layerId`: kotlin.UInt, `colorOverride`: kotlin.UInt?, `lineweightOverride`: kotlin.Float?)
+    fun `updateEntityStyle`(`entityId`: kotlin.ULong, `layerId`: kotlin.UInt, `colorOverride`: kotlin.UInt?, `lineweightOverride`: kotlin.Float?, `linetypeOverride`: LineTypeKind?)
     
     fun `updateLayer`(`layer`: Layer)
     
     fun `updateLayerByName`(`oldName`: kotlin.String, `newName`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `visible`: kotlin.Boolean, `locked`: kotlin.Boolean): Layer
+    
+    fun `updateSelectedStyle`(`layerId`: kotlin.UInt?, `setColor`: kotlin.Boolean, `colorOverride`: kotlin.UInt?, `setLineweight`: kotlin.Boolean, `lineweightOverride`: kotlin.Float?, `setLinetype`: kotlin.Boolean, `linetypeOverride`: LineTypeKind?): kotlin.UInt
     
     fun `version`(): kotlin.String
     
@@ -2305,6 +2359,45 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     }
     
 
+    override fun `getDimArrowSize`(): kotlin.Double {
+            return FfiConverterDouble.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_get_dim_arrow_size(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `getDimExtOffset`(): kotlin.Double {
+            return FfiConverterDouble.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_get_dim_ext_offset(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `getDimTextHeight`(): kotlin.Double {
+            return FfiConverterDouble.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_get_dim_text_height(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     override fun `getDocumentBounds`(): Bounds2D? {
             return FfiConverterOptionalTypeBounds2D.lift(
     callWithHandle {
@@ -2588,6 +2681,36 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
     
 
+    override fun `setActiveStyleOverrides`(`colorOverride`: kotlin.UInt?, `lineweightOverride`: kotlin.Float?, `linetypeOverride`: LineTypeKind?)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_set_active_style_overrides(
+        it,
+        
+        FfiConverterOptionalUInt.lower(`colorOverride`),
+        FfiConverterOptionalFloat.lower(`lineweightOverride`),
+        FfiConverterOptionalTypeLineTypeKind.lower(`linetypeOverride`),_status)
+}
+    }
+    
+    
+
+    override fun `setDimStyle`(`textHeight`: kotlin.Double, `arrowSize`: kotlin.Double, `extOffset`: kotlin.Double)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_set_dim_style(
+        it,
+        
+        FfiConverterDouble.lower(`textHeight`),
+        FfiConverterDouble.lower(`arrowSize`),
+        FfiConverterDouble.lower(`extOffset`),_status)
+}
+    }
+    
+    
+
     override fun `setOrtho`(`enabled`: kotlin.Boolean)
         = 
     callWithHandle {
@@ -2670,7 +2793,7 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
-    @Throws(CadException::class)override fun `updateEntityGeometry`(`entityId`: kotlin.ULong, `p1`: Point2D, `p2`: Point2D?, `radius`: kotlin.Double?, `textContent`: kotlin.String?)
+    @Throws(CadException::class)override fun `updateEntityGeometry`(`entityId`: kotlin.ULong, `p1`: Point2D, `p2`: Point2D?, `radius`: kotlin.Double?, `textContent`: kotlin.String?, `textHeight`: kotlin.Double?)
         = 
     callWithHandle {
     uniffiRustCallWithError(CadException) { _status ->
@@ -2681,14 +2804,15 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterTypePoint2D.lower(`p1`),
         FfiConverterOptionalTypePoint2D.lower(`p2`),
         FfiConverterOptionalDouble.lower(`radius`),
-        FfiConverterOptionalString.lower(`textContent`),_status)
+        FfiConverterOptionalString.lower(`textContent`),
+        FfiConverterOptionalDouble.lower(`textHeight`),_status)
 }
     }
     
     
 
     
-    @Throws(CadException::class)override fun `updateEntityStyle`(`entityId`: kotlin.ULong, `layerId`: kotlin.UInt, `colorOverride`: kotlin.UInt?, `lineweightOverride`: kotlin.Float?)
+    @Throws(CadException::class)override fun `updateEntityStyle`(`entityId`: kotlin.ULong, `layerId`: kotlin.UInt, `colorOverride`: kotlin.UInt?, `lineweightOverride`: kotlin.Float?, `linetypeOverride`: LineTypeKind?)
         = 
     callWithHandle {
     uniffiRustCallWithError(CadException) { _status ->
@@ -2698,7 +2822,8 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterULong.lower(`entityId`),
         FfiConverterUInt.lower(`layerId`),
         FfiConverterOptionalUInt.lower(`colorOverride`),
-        FfiConverterOptionalFloat.lower(`lineweightOverride`),_status)
+        FfiConverterOptionalFloat.lower(`lineweightOverride`),
+        FfiConverterOptionalTypeLineTypeKind.lower(`linetypeOverride`),_status)
 }
     }
     
@@ -2733,6 +2858,27 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterTypeLineTypeKind.lower(`linetype`),
         FfiConverterBoolean.lower(`visible`),
         FfiConverterBoolean.lower(`locked`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `updateSelectedStyle`(`layerId`: kotlin.UInt?, `setColor`: kotlin.Boolean, `colorOverride`: kotlin.UInt?, `setLineweight`: kotlin.Boolean, `lineweightOverride`: kotlin.Float?, `setLinetype`: kotlin.Boolean, `linetypeOverride`: LineTypeKind?): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_update_selected_style(
+        it,
+        
+        FfiConverterOptionalUInt.lower(`layerId`),
+        FfiConverterBoolean.lower(`setColor`),
+        FfiConverterOptionalUInt.lower(`colorOverride`),
+        FfiConverterBoolean.lower(`setLineweight`),
+        FfiConverterOptionalFloat.lower(`lineweightOverride`),
+        FfiConverterBoolean.lower(`setLinetype`),
+        FfiConverterOptionalTypeLineTypeKind.lower(`linetypeOverride`),_status)
 }
     }
     )
@@ -2868,6 +3014,18 @@ data class DocumentStats (
     val `units`: UnitSystem
     , 
     val `dirty`: kotlin.Boolean
+    , 
+    val `activeColorOverride`: kotlin.UInt?
+    , 
+    val `activeLineweightOverride`: kotlin.Float?
+    , 
+    val `activeLinetypeOverride`: LineTypeKind?
+    , 
+    val `dimTextHeight`: kotlin.Double
+    , 
+    val `dimArrowSize`: kotlin.Double
+    , 
+    val `dimExtOffset`: kotlin.Double
     
 ){
     
@@ -2895,6 +3053,12 @@ public object FfiConverterTypeDocumentStats: FfiConverterRustBuffer<DocumentStat
             FfiConverterUInt.read(buf),
             FfiConverterTypeUnitSystem.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalFloat.read(buf),
+            FfiConverterOptionalTypeLineTypeKind.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
         )
     }
 
@@ -2909,7 +3073,13 @@ public object FfiConverterTypeDocumentStats: FfiConverterRustBuffer<DocumentStat
             FfiConverterBoolean.allocationSize(value.`osnapEnabled`) +
             FfiConverterUInt.allocationSize(value.`osnapMask`) +
             FfiConverterTypeUnitSystem.allocationSize(value.`units`) +
-            FfiConverterBoolean.allocationSize(value.`dirty`)
+            FfiConverterBoolean.allocationSize(value.`dirty`) +
+            FfiConverterOptionalUInt.allocationSize(value.`activeColorOverride`) +
+            FfiConverterOptionalFloat.allocationSize(value.`activeLineweightOverride`) +
+            FfiConverterOptionalTypeLineTypeKind.allocationSize(value.`activeLinetypeOverride`) +
+            FfiConverterDouble.allocationSize(value.`dimTextHeight`) +
+            FfiConverterDouble.allocationSize(value.`dimArrowSize`) +
+            FfiConverterDouble.allocationSize(value.`dimExtOffset`)
     )
 
     override fun write(value: DocumentStats, buf: ByteBuffer) {
@@ -2924,6 +3094,12 @@ public object FfiConverterTypeDocumentStats: FfiConverterRustBuffer<DocumentStat
             FfiConverterUInt.write(value.`osnapMask`, buf)
             FfiConverterTypeUnitSystem.write(value.`units`, buf)
             FfiConverterBoolean.write(value.`dirty`, buf)
+            FfiConverterOptionalUInt.write(value.`activeColorOverride`, buf)
+            FfiConverterOptionalFloat.write(value.`activeLineweightOverride`, buf)
+            FfiConverterOptionalTypeLineTypeKind.write(value.`activeLinetypeOverride`, buf)
+            FfiConverterDouble.write(value.`dimTextHeight`, buf)
+            FfiConverterDouble.write(value.`dimArrowSize`, buf)
+            FfiConverterDouble.write(value.`dimExtOffset`, buf)
     }
 }
 
@@ -2942,6 +3118,8 @@ data class EntityProperties (
     val `colorOverride`: kotlin.UInt?
     , 
     val `lineweightOverride`: kotlin.Float?
+    , 
+    val `linetypeOverride`: LineTypeKind?
     , 
     /**
      * Primary coordinate/geometry fields formatted strictly in 2D.
@@ -2986,6 +3164,7 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterUInt.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterOptionalFloat.read(buf),
+            FfiConverterOptionalTypeLineTypeKind.read(buf),
             FfiConverterTypePoint2D.read(buf),
             FfiConverterOptionalTypePoint2D.read(buf),
             FfiConverterOptionalDouble.read(buf),
@@ -3005,6 +3184,7 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterUInt.allocationSize(value.`layerId`) +
             FfiConverterOptionalUInt.allocationSize(value.`colorOverride`) +
             FfiConverterOptionalFloat.allocationSize(value.`lineweightOverride`) +
+            FfiConverterOptionalTypeLineTypeKind.allocationSize(value.`linetypeOverride`) +
             FfiConverterTypePoint2D.allocationSize(value.`p1`) +
             FfiConverterOptionalTypePoint2D.allocationSize(value.`p2`) +
             FfiConverterOptionalDouble.allocationSize(value.`radius`) +
@@ -3023,6 +3203,7 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterUInt.write(value.`layerId`, buf)
             FfiConverterOptionalUInt.write(value.`colorOverride`, buf)
             FfiConverterOptionalFloat.write(value.`lineweightOverride`, buf)
+            FfiConverterOptionalTypeLineTypeKind.write(value.`linetypeOverride`, buf)
             FfiConverterTypePoint2D.write(value.`p1`, buf)
             FfiConverterOptionalTypePoint2D.write(value.`p2`, buf)
             FfiConverterOptionalDouble.write(value.`radius`, buf)
@@ -4111,6 +4292,38 @@ public object FfiConverterOptionalTypeSnapResult: FfiConverterRustBuffer<SnapRes
         } else {
             buf.put(1)
             FfiConverterTypeSnapResult.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeLineTypeKind: FfiConverterRustBuffer<LineTypeKind?> {
+    override fun read(buf: ByteBuffer): LineTypeKind? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeLineTypeKind.read(buf)
+    }
+
+    override fun allocationSize(value: LineTypeKind?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeLineTypeKind.allocationSize(value)
+        }
+    }
+
+    override fun write(value: LineTypeKind?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeLineTypeKind.write(value, buf)
         }
     }
 }

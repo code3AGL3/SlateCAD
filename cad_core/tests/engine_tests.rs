@@ -234,6 +234,33 @@ fn imported_dimension_with_d_block_has_single_label() {
     for path in [tmp_dxf, tmp_dwg] {
         let mut loaded = CadDocument2D::new();
         loaded.load_file(path).unwrap();
+        assert_eq!(
+            loaded.entities.len(),
+            2,
+            "expected exactly 2 unified Dimension entities in {path}, got {}",
+            loaded.entities.len()
+        );
+        assert!(
+            loaded
+                .entities
+                .values()
+                .all(|e| matches!(e.geometry, cad_core::EntityGeometry::Dimension { .. })),
+            "expected NO standalone Line/Text entities for imported dimensions in {path}"
+        );
+
+        // Hit-testing on the *D1 dimension line must return the parent Dimension ID.
+        let hit_id = loaded
+            .hit_test(Point2D::new(0.9, 5.0), 0.5)
+            .expect("expected hit on *D1 dimension line");
+        let hit_ent = loaded.entities.get(&hit_id).unwrap();
+        assert!(matches!(
+            hit_ent.geometry,
+            cad_core::EntityGeometry::Dimension {
+                block_cache: Some(_),
+                ..
+            }
+        ));
+
         let buf = loaded.build_render_buffer(Bounds2D::new(-10.0, -10.0, 50.0, 20.0), 0.1);
         let labels: Vec<&str> = buf.texts.iter().map(|t| t.content.as_str()).collect();
         let count_185 = labels.iter().filter(|&&l| l == "1.85").count();
@@ -251,6 +278,24 @@ fn imported_dimension_with_d_block_has_single_label() {
             2,
             "expected 2 total labels in {path}, got labels={labels:?}"
         );
+        // The *D1 label must be tagged with the parent Dimension entity ID.
+        let t185 = buf.texts.iter().find(|t| t.content == "1.85").unwrap();
+        assert_eq!(t185.entity_id, hit_id);
+        let orig_x = t185.x;
+
+        // Moving the unified dimension must shift both its semantic geometry and block_cache.
+        loaded.move_entities(&[hit_id], 5.0, 2.0).unwrap();
+        let buf_after = loaded.build_render_buffer(Bounds2D::new(-10.0, -10.0, 50.0, 25.0), 0.1);
+        let t185_after = buf_after.texts.iter().find(|t| t.content == "1.85").unwrap();
+        assert!(
+            (t185_after.x - (orig_x + 5.0)).abs() < 1e-3,
+            "expected moved *D1 label x to shift by +5.0 in {path}"
+        );
+        assert!(
+            loaded.hit_test(Point2D::new(5.9, 7.0), 0.5) == Some(hit_id),
+            "expected hit-test on moved *D1 dimension line in {path}"
+        );
+
         let _ = std::fs::remove_file(path);
     }
 }
@@ -456,4 +501,106 @@ fn point_ellipse_spline_bounds_and_round_trip() {
         let _ = std::fs::remove_file(path);
     }
 }
+
+#[test]
+fn meter_scale_dimstyle_initializes_new_dimensions() {
+    use acadrust::entities::{Dimension as AcadDimension, DimensionLinear, Line as AcadLine};
+    use acadrust::tables::DimStyle;
+    use acadrust::{CadDocument, DwgWriter, DxfVersion, DxfWriter, EntityType, Vector3};
+
+    let mut acad_doc = CadDocument::with_version(DxfVersion::AC1032);
+    let mut ds = DimStyle::new("Meters");
+    ds.dimtxt = 0.1;
+    ds.dimasz = 0.08;
+    ds.dimexo = 0.04;
+    ds.dimscale = 1.0;
+    let _ = acad_doc.dim_styles.add(ds);
+    acad_doc.header.current_dimstyle_name = "Meters".to_string();
+
+    let wall = AcadLine::from_coords(0.0, 0.0, 0.0, 2.15, 0.0, 0.0);
+    acad_doc.add_entity(EntityType::Line(wall)).unwrap();
+    let mut d = DimensionLinear::horizontal(Vector3::new(0.0, 0.0, 0.0), Vector3::new(2.15, 0.0, 0.0));
+    d.definition_point = Vector3::new(0.0, 0.4, 0.0);
+    d.base.style_name = "Meters".to_string();
+    acad_doc
+        .add_entity(EntityType::Dimension(Box::new(AcadDimension::Linear(d))))
+        .unwrap();
+
+    let tmp_dxf = "/tmp/s25cad_meter_dimstyle.dxf";
+    let tmp_dwg = "/tmp/s25cad_meter_dimstyle.dwg";
+    DxfWriter::new(&acad_doc)
+        .with_version(DxfVersion::AC1032)
+        .write_to_file(tmp_dxf)
+        .unwrap();
+    DwgWriter::write_to_file(tmp_dwg, &acad_doc).unwrap();
+
+    for path in [tmp_dxf, tmp_dwg] {
+        let mut loaded = CadDocument2D::new();
+        loaded.load_file(path).unwrap();
+        assert!(
+            (loaded.dim_text_height - 0.1).abs() < 1e-4,
+            "expected dim_text_height ~0.1 in {path}, got {}",
+            loaded.dim_text_height
+        );
+        // Newly placed dimension with auto text_height = 0.0 must inherit ~0.1, NOT 2.5.
+        let new_id = loaded
+            .add_dimension(
+                Point2D::new(0.0, 0.0),
+                Point2D::new(1.5, 0.0),
+                Point2D::new(0.75, -0.35),
+                false,
+                0.0,
+            )
+            .unwrap();
+        match &loaded.entities.get(&new_id).unwrap().geometry {
+            cad_core::EntityGeometry::Dimension { text_height, .. } => {
+                assert!(
+                    (*text_height - 0.1).abs() < 1e-4,
+                    "expected new dimension text_height ~0.1 in {path}, got {text_height}"
+                );
+            }
+            other => panic!("expected Dimension, got {other:?}"),
+        }
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn per_entity_linetype_override_persists_and_renders() {
+    let mut doc = CadDocument2D::new();
+    doc.set_active_style_overrides(None, None, Some(LineTypeKind::Center));
+    let l1 = doc
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(100.0, 0.0))
+        .unwrap();
+    let buf = doc.build_render_buffer(Bounds2D::new(-10.0, -10.0, 110.0, 10.0), 0.5);
+    assert_eq!(buf.segment_linetypes, vec![LineTypeKind::Center.code()]);
+
+    // Updating selected style overrides only the targeted property.
+    doc.selected_ids.insert(l1);
+    doc.update_selected_style(None, false, None, false, None, true, Some(LineTypeKind::DashDot))
+        .unwrap();
+    assert_eq!(
+        doc.entities.get(&l1).unwrap().linetype_override,
+        Some(LineTypeKind::DashDot)
+    );
+
+    for (path, force_dxf) in [
+        ("/tmp/s25cad_lt_override.dxf", true),
+        ("/tmp/s25cad_lt_override.dwg", false),
+    ] {
+        doc.save_file(path, CadFileVersion::R2018, force_dxf).unwrap();
+        let mut loaded = CadDocument2D::new();
+        loaded.load_file(path).unwrap();
+        let ent = loaded.entities.values().next().unwrap();
+        assert_eq!(
+            ent.linetype_override,
+            Some(LineTypeKind::DashDot),
+            "expected DashDot linetype_override after round-trip in {path}"
+        );
+        let rbuf = loaded.build_render_buffer(Bounds2D::new(-10.0, -10.0, 110.0, 10.0), 0.5);
+        assert_eq!(rbuf.segment_linetypes, vec![LineTypeKind::DashDot.code()]);
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 

@@ -50,6 +50,12 @@ data class CadUiState(
         osnapMask = 0xFFu,
         units = UnitSystem.MILLIMETERS,
         dirty = false,
+        activeColorOverride = null,
+        activeLineweightOverride = null,
+        activeLinetypeOverride = null,
+        dimTextHeight = 2.5,
+        dimArrowSize = 1.25,
+        dimExtOffset = 0.625,
     ),
     val layers: List<Layer> = emptyList(),
     val command: ActiveCommandState = ActiveCommandState(),
@@ -57,6 +63,7 @@ data class CadUiState(
     val selectedProps: EntityProperties? = null,
     val activeDocumentName: String = "Drawing1.dwg",
     val activeDocumentIsDwg: Boolean = false,
+    val pendingExternalUri: Uri? = null,
     val showLayersSheet: Boolean = false,
     val showPropertiesSheet: Boolean = false,
     val showSettingsDialog: Boolean = false,
@@ -548,8 +555,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     else -> {
                         val p1 = cmd.points[0]
                         val p2 = cmd.points[1]
-                        val textH = (14.0 * state.viewport.worldPerPx).coerceAtLeast(2.5)
-                        runEngineOp("Dimension placed") { engine.addDimension(p1, p2, pt, aligned, textH) }
+                        runEngineOp("Dimension placed") { engine.addDimension(p1, p2, pt, aligned, 0.0) }
                         _uiState.update { it.copy(command = ActiveCommandState(tool = cmd.tool, statusPrompt = cmd.tool.shortHint)) }
                     }
                 }
@@ -1144,17 +1150,78 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         runEngineOp { engine.setActiveLayer(layerId) }
     }
 
-    // ---- Properties Editing ----
+    // ---- Top Toolbar Property Dropdowns ----
 
-    fun updateEntityStyle(entityId: ULong, layerId: UInt, colorOverride: UInt?, lineweightOverride: Float?) {
-        runEngineOp("Properties updated") {
-            engine.updateEntityStyle(entityId, layerId, colorOverride, lineweightOverride)
+    fun pickLayerFromToolbar(layerId: UInt) {
+        if (_uiState.value.stats.selectedCount > 0u) {
+            runEngineOp("Selection moved to layer") {
+                engine.updateSelectedStyle(layerId, false, null, false, null, false, null)
+            }
+        } else {
+            runEngineOp { engine.setActiveLayer(layerId) }
         }
     }
 
-    fun updateEntityGeometry(entityId: ULong, p1: Point2D, p2: Point2D?, radius: Double?, textContent: String?) {
+    fun pickColorFromToolbar(color: UInt?) {
+        val st = _uiState.value.stats
+        if (st.selectedCount > 0u) {
+            runEngineOp("Color updated") {
+                engine.updateSelectedStyle(null, true, color, false, null, false, null)
+            }
+        } else {
+            engine.setActiveStyleOverrides(color, st.activeLineweightOverride, st.activeLinetypeOverride)
+            refreshStatsAndLayers()
+        }
+    }
+
+    fun pickLineweightFromToolbar(lw: Float?) {
+        val st = _uiState.value.stats
+        if (st.selectedCount > 0u) {
+            runEngineOp("Lineweight updated") {
+                engine.updateSelectedStyle(null, false, null, true, lw, false, null)
+            }
+        } else {
+            engine.setActiveStyleOverrides(st.activeColorOverride, lw, st.activeLinetypeOverride)
+            refreshStatsAndLayers()
+        }
+    }
+
+    fun pickLinetypeFromToolbar(lt: LineTypeKind?) {
+        val st = _uiState.value.stats
+        if (st.selectedCount > 0u) {
+            runEngineOp("Linetype updated") {
+                engine.updateSelectedStyle(null, false, null, false, null, true, lt)
+            }
+        } else {
+            engine.setActiveStyleOverrides(st.activeColorOverride, st.activeLineweightOverride, lt)
+            refreshStatsAndLayers()
+        }
+    }
+
+    // ---- Properties Editing ----
+
+    fun updateEntityStyle(
+        entityId: ULong,
+        layerId: UInt,
+        colorOverride: UInt?,
+        lineweightOverride: Float?,
+        linetypeOverride: LineTypeKind?,
+    ) {
+        runEngineOp("Properties updated") {
+            engine.updateEntityStyle(entityId, layerId, colorOverride, lineweightOverride, linetypeOverride)
+        }
+    }
+
+    fun updateEntityGeometry(
+        entityId: ULong,
+        p1: Point2D,
+        p2: Point2D?,
+        radius: Double?,
+        textContent: String?,
+        textHeight: Double?,
+    ) {
         runEngineOp("Geometry updated") {
-            engine.updateEntityGeometry(entityId, p1, p2, radius, textContent)
+            engine.updateEntityGeometry(entityId, p1, p2, radius, textContent, textHeight)
         }
     }
 
@@ -1163,14 +1230,42 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showPropertiesSheet = false, selectedProps = null) }
     }
 
+    // ---- External Intent Handling ----
+
+    fun handleExternalFileIntent(context: Context, uri: Uri) {
+        if (_uiState.value.stats.dirty) {
+            _uiState.update { it.copy(pendingExternalUri = uri) }
+        } else {
+            openDocument(context, uri)
+        }
+    }
+
+    fun discardAndOpenPendingExternal(context: Context) {
+        val uri = _uiState.value.pendingExternalUri ?: return
+        _uiState.update { it.copy(pendingExternalUri = null) }
+        openDocument(context, uri)
+    }
+
+    fun clearPendingExternal(): Uri? {
+        val uri = _uiState.value.pendingExternalUri
+        _uiState.update { it.copy(pendingExternalUri = null) }
+        return uri
+    }
+
     // ---- SAF File I/O (acadrust DXF / DWG) ----
 
     fun openDocument(context: Context, uri: Uri) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, statusMessage = "Opening CAD file...") }
             try {
-                val displayName = queryDisplayName(context, uri) ?: "drawing.dxf"
-                val ext = if (displayName.lowercase().endsWith(".dwg")) ".dwg" else ".dxf"
+                val displayName = queryDisplayName(context, uri)
+                    ?: uri.lastPathSegment?.substringAfterLast('/')
+                    ?: "drawing.dxf"
+                val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty().lowercase()
+                val looksDwg = displayName.lowercase().endsWith(".dwg") ||
+                    uri.path.orEmpty().lowercase().endsWith(".dwg") ||
+                    mime.contains("dwg") || mime.contains("acad")
+                val ext = if (looksDwg) ".dwg" else ".dxf"
                 val tmp = withContext(Dispatchers.IO) {
                     val f = File(context.cacheDir, "import_${System.currentTimeMillis()}$ext")
                     context.contentResolver.openInputStream(uri)?.use { input ->

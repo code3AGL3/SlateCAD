@@ -12,7 +12,10 @@ pub mod types;
 pub mod undo;
 
 pub use document::{CadDocument2D, DocumentStats, RenderBuffer, TextPrimitive};
-pub use entity::{Entity2D, EntityGeometry, EntityId, EntityProperties};
+pub use entity::{
+    CachedDimSegment, CachedDimText, DimensionBlockCache, Entity2D, EntityGeometry, EntityId,
+    EntityProperties,
+};
 pub use ffi::CadEngine;
 pub use io_acad::FileIoSummary;
 pub use layer::{Layer, LineTypeKind};

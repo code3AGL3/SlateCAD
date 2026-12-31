@@ -42,28 +42,39 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.s25cad.core.EntityProperties
 import com.s25cad.core.Layer
+import com.s25cad.core.LineTypeKind
 import com.s25cad.core.Point2D
 import com.s25cad.ui.theme.CadColors
 
-private val OverrideColors = listOf(0xFFEAEFF5u, 0xFF38BDF8u, 0xFF22C55Eu, 0xFFF59E0Bu, 0xFFF43F5Eu, 0xFFA78BFAu)
-private val LineWeights = listOf(0.13f, 0.25f, 0.35f, 0.50f, 0.70f)
+private val OverrideColors = AcadLayerSwatches.map { it.second }
+private val LineWeights = StandardLineweightsMm
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PropertiesSheet(
     props: EntityProperties,
     layers: List<Layer>,
-    onUpdateStyle: (ULong, UInt, UInt?, Float?) -> Unit,
-    onUpdateGeometry: (ULong, Point2D, Point2D?, Double?, String?) -> Unit,
+    onUpdateStyle: (ULong, UInt, UInt?, Float?, LineTypeKind?) -> Unit,
+    onUpdateGeometry: (ULong, Point2D, Point2D?, Double?, String?, Double?) -> Unit,
     onErase: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isDimension = props.kindName.contains("Dimension", ignoreCase = true)
+    val isText = props.kindName.equals("Text", ignoreCase = true)
+    val showsTextField = isDimension || props.textContent != null
+    val showsHeightField = isDimension || isText
+
     var x1 by remember(props.id) { mutableStateOf("%.2f".format(props.p1.x)) }
     var y1 by remember(props.id) { mutableStateOf("%.2f".format(props.p1.y)) }
     var x2 by remember(props.id) { mutableStateOf(props.p2?.let { "%.2f".format(it.x) } ?: "") }
     var y2 by remember(props.id) { mutableStateOf(props.p2?.let { "%.2f".format(it.y) } ?: "") }
     var radius by remember(props.id) { mutableStateOf(props.radius?.let { "%.2f".format(it) } ?: "") }
     var textVal by remember(props.id) { mutableStateOf(props.textContent ?: "") }
+    var heightVal by remember(props.id) {
+        mutableStateOf(
+            props.textHeight?.takeIf { it > 0.0 }?.let { "%.3f".format(it).trimEnd('0').trimEnd('.') } ?: "",
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -107,7 +118,7 @@ fun PropertiesSheet(
                 layers.forEach { layer ->
                     FilterChip(
                         selected = layer.id == props.layerId,
-                        onClick = { onUpdateStyle(props.id, layer.id, props.colorOverride, props.lineweightOverride) },
+                        onClick = { onUpdateStyle(props.id, layer.id, props.colorOverride, props.lineweightOverride, props.linetypeOverride) },
                         label = { Text(layer.name, fontSize = 12.sp) },
                     )
                 }
@@ -115,10 +126,14 @@ fun PropertiesSheet(
 
             // Color override
             Text("Color Override", color = CadColors.TextSecondary, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 FilterChip(
                     selected = props.colorOverride == null,
-                    onClick = { onUpdateStyle(props.id, props.layerId, null, props.lineweightOverride) },
+                    onClick = { onUpdateStyle(props.id, props.layerId, null, props.lineweightOverride, props.linetypeOverride) },
                     label = { Text("ByLayer", fontSize = 11.sp) },
                 )
                 OverrideColors.forEach { argb ->
@@ -129,7 +144,7 @@ fun PropertiesSheet(
                             .clip(CircleShape)
                             .background(Color(argb.toInt()))
                             .border(if (sel) 2.5.dp else 1.dp, if (sel) CadColors.AccentCyan else CadColors.Hairline, CircleShape)
-                            .clickable { onUpdateStyle(props.id, props.layerId, argb, props.lineweightOverride) },
+                            .clickable { onUpdateStyle(props.id, props.layerId, argb, props.lineweightOverride, props.linetypeOverride) },
                     )
                 }
             }
@@ -142,14 +157,34 @@ fun PropertiesSheet(
             ) {
                 FilterChip(
                     selected = props.lineweightOverride == null,
-                    onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, null) },
+                    onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, null, props.linetypeOverride) },
                     label = { Text("ByLayer", fontSize = 11.sp) },
                 )
                 LineWeights.forEach { w ->
                     FilterChip(
-                        selected = props.lineweightOverride == w,
-                        onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, w) },
+                        selected = props.lineweightOverride != null && kotlin.math.abs(props.lineweightOverride!! - w) < 0.005f,
+                        onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, w, props.linetypeOverride) },
                         label = { Text("%.2f".format(w), fontSize = 11.sp) },
+                    )
+                }
+            }
+
+            // Linetype override
+            Text("Linetype Override", color = CadColors.TextSecondary, fontSize = 12.sp)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = props.linetypeOverride == null,
+                    onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, props.lineweightOverride, null) },
+                    label = { Text("ByLayer", fontSize = 11.sp) },
+                )
+                LineTypeKind.entries.forEach { lt ->
+                    FilterChip(
+                        selected = props.linetypeOverride == lt,
+                        onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, props.lineweightOverride, lt) },
+                        label = { Text(lt.displayName(), fontSize = 11.sp) },
                     )
                 }
             }
@@ -194,7 +229,7 @@ fun PropertiesSheet(
                     )
                 }
             }
-            if (props.radius != null) {
+            if (props.radius != null && !showsHeightField) {
                 OutlinedTextField(
                     value = radius,
                     onValueChange = { radius = it },
@@ -204,14 +239,28 @@ fun PropertiesSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (props.textContent != null) {
-                OutlinedTextField(
-                    value = textVal,
-                    onValueChange = { textVal = it },
-                    label = { Text("Text") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            if (showsTextField || showsHeightField) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showsTextField) {
+                        OutlinedTextField(
+                            value = textVal,
+                            onValueChange = { textVal = it },
+                            label = { Text(if (isDimension) "Text Override" else "Text") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.5f),
+                        )
+                    }
+                    if (showsHeightField) {
+                        OutlinedTextField(
+                            value = heightVal,
+                            onValueChange = { heightVal = it },
+                            label = { Text("Text Height") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
 
             Button(
@@ -221,9 +270,10 @@ fun PropertiesSheet(
                     val np2 = props.p2?.let {
                         Point2D(x2.toDoubleOrNull() ?: it.x, y2.toDoubleOrNull() ?: it.y)
                     }
-                    val nr = props.radius?.let { radius.toDoubleOrNull() ?: it }
-                    val nt = if (props.textContent != null) textVal else null
-                    onUpdateGeometry(props.id, np1, np2, nr, nt)
+                    val nr = if (!showsHeightField) props.radius?.let { radius.toDoubleOrNull() ?: it } else null
+                    val nt = if (showsTextField) textVal else null
+                    val nh = if (showsHeightField) heightVal.toDoubleOrNull()?.takeIf { it > 0.0 } else null
+                    onUpdateGeometry(props.id, np1, np2, nr, nt, nh)
                 },
             ) {
                 Text("Apply Geometry")

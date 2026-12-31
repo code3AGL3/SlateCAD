@@ -1,7 +1,39 @@
 use crate::geometry;
+use crate::layer::LineTypeKind;
 use crate::types::{Bounds2D, Point2D};
 
 pub type EntityId = u64;
+
+/// Cached line segment extracted from an imported DWG/DXF `*D...` dimension block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CachedDimSegment {
+    pub start: Point2D,
+    pub end: Point2D,
+    pub color_override: Option<u32>,
+    pub lineweight_override: Option<f32>,
+    pub linetype_override: Option<LineTypeKind>,
+}
+
+/// Cached single text label extracted from an imported DWG/DXF `*D...` dimension block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CachedDimText {
+    pub position: Point2D,
+    pub content: String,
+    pub height: f64,
+    pub rotation_rad: f64,
+    pub h_align: u8,
+    pub v_align: u8,
+    pub wrap_width: f64,
+    pub color_override: Option<u32>,
+}
+
+/// Cached visual representation of an imported dimension's anonymous `*D...` block.
+/// Keeps imported dimensions as a single unified `EntityGeometry::Dimension` entity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DimensionBlockCache {
+    pub segments: Vec<CachedDimSegment>,
+    pub label: Option<CachedDimText>,
+}
 
 /// Strictly 2D entity geometry variants.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +83,9 @@ pub enum EntityGeometry {
         aligned: bool,
         text_override: Option<String>,
         text_height: f64,
+        /// Optional `*D...` block visual cache for imported DWG/DXF dimensions.
+        /// Cleared when geometry/text override/height is edited so dynamic rendering takes over.
+        block_cache: Option<DimensionBlockCache>,
     },
     /// Infinite construction line (excluded from document_bounds / Zoom Extents).
     XLine {
@@ -88,6 +123,7 @@ pub struct Entity2D {
     pub layer_id: u32,
     pub color_override: Option<u32>,
     pub lineweight_override: Option<f32>,
+    pub linetype_override: Option<LineTypeKind>,
     pub geometry: EntityGeometry,
 }
 
@@ -98,6 +134,7 @@ impl Entity2D {
             layer_id,
             color_override: None,
             lineweight_override: None,
+            linetype_override: None,
             geometry,
         }
     }
@@ -174,26 +211,50 @@ impl Entity2D {
                 dim_line_point,
                 aligned,
                 text_height,
+                block_cache,
                 ..
             } => {
-                if !p1.is_finite() || !p2.is_finite() {
-                    return None;
-                }
-                let mut b = Bounds2D::new(p1.x, p1.y, p2.x, p2.y);
-                if dim_line_point.is_finite() {
-                    let (d1, d2) =
-                        geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
-                    if d1.is_finite() {
-                        b.include_point(d1);
+                let mut acc: Option<Bounds2D> = None;
+                let mut include = |pt: Point2D| {
+                    if !pt.is_finite() {
+                        return;
                     }
-                    if d2.is_finite() {
-                        b.include_point(d2);
+                    acc = Some(match acc {
+                        None => Bounds2D::new(pt.x, pt.y, pt.x, pt.y),
+                        Some(mut prev) => {
+                            prev.include_point(pt);
+                            prev
+                        }
+                    });
+                };
+
+                if let Some(cache) = block_cache {
+                    for seg in &cache.segments {
+                        include(seg.start);
+                        include(seg.end);
+                    }
+                    if let Some(lbl) = &cache.label {
+                        include(lbl.position);
+                        if lbl.height.is_finite() && lbl.height > 0.0 {
+                            let chars = lbl.content.chars().count().max(1) as f64;
+                            let pad = (chars * lbl.height * 0.35).max(lbl.height);
+                            acc = acc.map(|bb| bb.expand(pad));
+                        }
+                    }
+                } else {
+                    include(*p1);
+                    include(*p2);
+                    if p1.is_finite() && p2.is_finite() && dim_line_point.is_finite() {
+                        let (d1, d2) =
+                            geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                        include(d1);
+                        include(d2);
+                    }
+                    if text_height.is_finite() && *text_height > 0.0 {
+                        acc = acc.map(|bb| bb.expand(*text_height * 1.2));
                     }
                 }
-                if text_height.is_finite() && *text_height > 0.0 {
-                    b = b.expand(*text_height * 1.2);
-                }
-                b
+                acc?
             }
             EntityGeometry::XLine { .. } => return None,
             EntityGeometry::Point { position } => {
@@ -278,13 +339,35 @@ impl Entity2D {
                 p2,
                 dim_line_point,
                 aligned,
+                block_cache,
                 ..
             } => {
-                let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
-                let dm = geometry::dist_point_to_segment(p, d1, d2);
-                let e1 = geometry::dist_point_to_segment(p, *p1, d1);
-                let e2 = geometry::dist_point_to_segment(p, *p2, d2);
-                dm.min(e1).min(e2)
+                if let Some(cache) = block_cache {
+                    let mut best = f64::INFINITY;
+                    for seg in &cache.segments {
+                        best = best.min(geometry::dist_point_to_segment(p, seg.start, seg.end));
+                    }
+                    if let Some(lbl) = &cache.label {
+                        let chars = lbl.content.chars().count().max(1) as f64;
+                        let hw = (chars * lbl.height * 0.35).max(lbl.height * 0.5);
+                        let hh = lbl.height * 0.7;
+                        let lb = Bounds2D::new(
+                            lbl.position.x - hw,
+                            lbl.position.y - hh,
+                            lbl.position.x + hw,
+                            lbl.position.y + hh,
+                        );
+                        best = best.min(geometry::dist_point_to_bounds(p, lb));
+                    }
+                    best
+                } else {
+                    let (d1, d2) =
+                        geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                    let dm = geometry::dist_point_to_segment(p, d1, d2);
+                    let e1 = geometry::dist_point_to_segment(p, *p1, d1);
+                    let e2 = geometry::dist_point_to_segment(p, *p2, d2);
+                    dm.min(e1).min(e2)
+                }
             }
             EntityGeometry::XLine { origin, direction } => {
                 let b = origin.add(direction.x, direction.y);
@@ -380,6 +463,7 @@ pub struct EntityProperties {
     pub layer_id: u32,
     pub color_override: Option<u32>,
     pub lineweight_override: Option<f32>,
+    pub linetype_override: Option<LineTypeKind>,
     /// Primary coordinate/geometry fields formatted strictly in 2D.
     pub p1: Point2D,
     pub p2: Option<Point2D>,
@@ -402,6 +486,7 @@ impl Entity2D {
                 layer_id: self.layer_id,
                 color_override: self.color_override,
                 lineweight_override: self.lineweight_override,
+                linetype_override: self.linetype_override,
                 p1: *start,
                 p2: Some(*end),
                 radius: None,
@@ -427,6 +512,7 @@ impl Entity2D {
                     layer_id: self.layer_id,
                     color_override: self.color_override,
                     lineweight_override: self.lineweight_override,
+                    linetype_override: self.linetype_override,
                     p1: points.first().copied().unwrap_or(Point2D::ZERO),
                     p2: points.last().copied(),
                     radius: None,
@@ -445,6 +531,7 @@ impl Entity2D {
                 layer_id: self.layer_id,
                 color_override: self.color_override,
                 lineweight_override: self.lineweight_override,
+                linetype_override: self.linetype_override,
                 p1: *p1,
                 p2: Some(*p2),
                 radius: None,
@@ -462,6 +549,7 @@ impl Entity2D {
                 layer_id: self.layer_id,
                 color_override: self.color_override,
                 lineweight_override: self.lineweight_override,
+                linetype_override: self.linetype_override,
                 p1: *center,
                 p2: None,
                 radius: Some(*radius),
@@ -486,6 +574,7 @@ impl Entity2D {
                     layer_id: self.layer_id,
                     color_override: self.color_override,
                     lineweight_override: self.lineweight_override,
+                    linetype_override: self.linetype_override,
                     p1: *center,
                     p2: None,
                     radius: Some(*radius),
@@ -510,6 +599,7 @@ impl Entity2D {
                 layer_id: self.layer_id,
                 color_override: self.color_override,
                 lineweight_override: self.lineweight_override,
+                linetype_override: self.linetype_override,
                 p1: *position,
                 p2: None,
                 radius: None,
@@ -528,8 +618,15 @@ impl Entity2D {
                 aligned,
                 text_override,
                 text_height,
+                block_cache,
             } => {
                 let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                let eff_text = text_override.clone().or_else(|| {
+                    block_cache
+                        .as_ref()
+                        .and_then(|c| c.label.as_ref())
+                        .map(|l| l.content.clone())
+                });
                 EntityProperties {
                     id: self.id,
                     kind_name: if *aligned {
@@ -540,13 +637,14 @@ impl Entity2D {
                     layer_id: self.layer_id,
                     color_override: self.color_override,
                     lineweight_override: self.lineweight_override,
+                    linetype_override: self.linetype_override,
                     p1: *p1,
                     p2: Some(*p2),
                     radius: None,
                     start_angle_deg: None,
                     end_angle_deg: None,
                     length_or_area: d1.dist(d2),
-                    text_content: text_override.clone(),
+                    text_content: eff_text,
                     text_height: Some(*text_height),
                     closed: false,
                     grips: self.grips(),
@@ -558,6 +656,7 @@ impl Entity2D {
                 layer_id: self.layer_id,
                 color_override: self.color_override,
                 lineweight_override: self.lineweight_override,
+                linetype_override: self.linetype_override,
                 p1: *origin,
                 p2: Some(origin.add(direction.x, direction.y)),
                 radius: None,
@@ -575,6 +674,7 @@ impl Entity2D {
                 layer_id: self.layer_id,
                 color_override: self.color_override,
                 lineweight_override: self.lineweight_override,
+                linetype_override: self.linetype_override,
                 p1: *position,
                 p2: None,
                 radius: None,
@@ -601,6 +701,7 @@ impl Entity2D {
                     layer_id: self.layer_id,
                     color_override: self.color_override,
                     lineweight_override: self.lineweight_override,
+                    linetype_override: self.linetype_override,
                     p1: *center,
                     p2: Some(center.add(major_axis_vec.x, major_axis_vec.y)),
                     radius: Some(a),
@@ -625,6 +726,7 @@ impl Entity2D {
                     layer_id: self.layer_id,
                     color_override: self.color_override,
                     lineweight_override: self.lineweight_override,
+                    linetype_override: self.linetype_override,
                     p1: fit_points.first().copied().unwrap_or(Point2D::ZERO),
                     p2: fit_points.last().copied(),
                     radius: None,

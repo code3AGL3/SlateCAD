@@ -50,6 +50,38 @@ impl CadEngine {
         self.doc.lock().unwrap().osnap_mask = mask;
     }
 
+    pub fn set_active_style_overrides(
+        &self,
+        color_override: Option<u32>,
+        lineweight_override: Option<f32>,
+        linetype_override: Option<crate::layer::LineTypeKind>,
+    ) {
+        self.doc.lock().unwrap().set_active_style_overrides(
+            color_override,
+            lineweight_override,
+            linetype_override,
+        );
+    }
+
+    pub fn set_dim_style(&self, text_height: f64, arrow_size: f64, ext_offset: f64) {
+        self.doc
+            .lock()
+            .unwrap()
+            .set_dim_style(text_height, arrow_size, ext_offset);
+    }
+
+    pub fn get_dim_text_height(&self) -> f64 {
+        self.doc.lock().unwrap().dim_text_height
+    }
+
+    pub fn get_dim_arrow_size(&self) -> f64 {
+        self.doc.lock().unwrap().dim_arrow_size
+    }
+
+    pub fn get_dim_ext_offset(&self) -> f64 {
+        self.doc.lock().unwrap().dim_ext_offset
+    }
+
     pub fn apply_ortho_point(&self, base: Point2D, cursor: Point2D) -> Point2D {
         if self.doc.lock().unwrap().ortho_enabled {
             geometry::apply_ortho(base, cursor)
@@ -133,12 +165,36 @@ impl CadEngine {
         layer_id: u32,
         color_override: Option<u32>,
         lineweight_override: Option<f32>,
+        linetype_override: Option<crate::layer::LineTypeKind>,
     ) -> Result<(), CadError> {
         self.doc.lock().unwrap().update_entity_style(
             entity_id,
             layer_id,
             color_override,
             lineweight_override,
+            linetype_override,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_selected_style(
+        &self,
+        layer_id: Option<u32>,
+        set_color: bool,
+        color_override: Option<u32>,
+        set_lineweight: bool,
+        lineweight_override: Option<f32>,
+        set_linetype: bool,
+        linetype_override: Option<crate::layer::LineTypeKind>,
+    ) -> Result<u32, CadError> {
+        self.doc.lock().unwrap().update_selected_style(
+            layer_id,
+            set_color,
+            color_override,
+            set_lineweight,
+            lineweight_override,
+            set_linetype,
+            linetype_override,
         )
     }
 
@@ -149,11 +205,16 @@ impl CadEngine {
         p2: Option<Point2D>,
         radius: Option<f64>,
         text_content: Option<String>,
+        text_height: Option<f64>,
     ) -> Result<(), CadError> {
-        self.doc
-            .lock()
-            .unwrap()
-            .update_entity_geometry_simple(entity_id, p1, p2, radius, text_content)
+        self.doc.lock().unwrap().update_entity_geometry_simple(
+            entity_id,
+            p1,
+            p2,
+            radius,
+            text_content,
+            text_height,
+        )
     }
 
     // ---- Drawing ----

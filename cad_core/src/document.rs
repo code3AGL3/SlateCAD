@@ -80,6 +80,12 @@ pub struct DocumentStats {
     pub osnap_mask: u32,
     pub units: UnitSystem,
     pub dirty: bool,
+    pub active_color_override: Option<u32>,
+    pub active_lineweight_override: Option<f32>,
+    pub active_linetype_override: Option<LineTypeKind>,
+    pub dim_text_height: f64,
+    pub dim_arrow_size: f64,
+    pub dim_ext_offset: f64,
 }
 
 /// Headless strictly-2D CAD document state.
@@ -93,6 +99,13 @@ pub struct CadDocument2D {
     pub undo_stack: UndoStack,
     pub selected_ids: HashSet<EntityId>,
     pub active_layer_id: u32,
+    pub active_color_override: Option<u32>,
+    pub active_lineweight_override: Option<f32>,
+    pub active_linetype_override: Option<LineTypeKind>,
+    pub dim_text_height: f64,
+    pub dim_arrow_size: f64,
+    pub dim_ext_offset: f64,
+    pub dim_style_explicit: bool,
     pub units: UnitSystem,
     pub ortho_enabled: bool,
     pub osnap_enabled: bool,
@@ -121,6 +134,13 @@ impl CadDocument2D {
             undo_stack: UndoStack::default(),
             selected_ids: HashSet::new(),
             active_layer_id: 0,
+            active_color_override: None,
+            active_lineweight_override: None,
+            active_linetype_override: None,
+            dim_text_height: 2.5,
+            dim_arrow_size: 1.25,
+            dim_ext_offset: 0.625,
+            dim_style_explicit: false,
             units: UnitSystem::Millimeters,
             ortho_enabled: false,
             osnap_enabled: true,
@@ -142,6 +162,36 @@ impl CadDocument2D {
             osnap_mask: self.osnap_mask,
             units: self.units,
             dirty: self.dirty,
+            active_color_override: self.active_color_override,
+            active_lineweight_override: self.active_lineweight_override,
+            active_linetype_override: self.active_linetype_override,
+            dim_text_height: self.dim_text_height,
+            dim_arrow_size: self.dim_arrow_size,
+            dim_ext_offset: self.dim_ext_offset,
+        }
+    }
+
+    pub fn set_active_style_overrides(
+        &mut self,
+        color_override: Option<u32>,
+        lineweight_override: Option<f32>,
+        linetype_override: Option<LineTypeKind>,
+    ) {
+        self.active_color_override = color_override;
+        self.active_lineweight_override = lineweight_override.map(|w| w.max(0.05));
+        self.active_linetype_override = linetype_override;
+    }
+
+    pub fn set_dim_style(&mut self, text_height: f64, arrow_size: f64, ext_offset: f64) {
+        if text_height.is_finite() && text_height > 0.0 {
+            self.dim_text_height = text_height;
+            self.dim_style_explicit = true;
+        }
+        if arrow_size.is_finite() && arrow_size > 0.0 {
+            self.dim_arrow_size = arrow_size;
+        }
+        if ext_offset.is_finite() && ext_offset >= 0.0 {
+            self.dim_ext_offset = ext_offset;
         }
     }
 
@@ -197,7 +247,10 @@ impl CadDocument2D {
     pub fn add_entity_geom(&mut self, geom: EntityGeometry) -> Result<EntityId, CadError> {
         let layer_id = self.ensure_active_layer_editable()?;
         let id = self.alloc_entity_id();
-        let entity = Entity2D::new(id, layer_id, geom);
+        let mut entity = Entity2D::new(id, layer_id, geom);
+        entity.color_override = self.active_color_override;
+        entity.lineweight_override = self.active_lineweight_override;
+        entity.linetype_override = self.active_linetype_override;
         self.insert_entity_raw(entity.clone());
         self.undo_stack.push(UndoCommand::AddEntities(vec![entity]));
         self.dirty = true;
@@ -314,18 +367,27 @@ impl CadDocument2D {
         aligned: bool,
         text_height: f64,
     ) -> Result<EntityId, CadError> {
-        if p1.dist(p2) <= geometry::EPS {
+        let span = p1.dist(p2);
+        if span <= geometry::EPS {
             return Err(CadError::InvalidOperation {
                 reason: "Dimension points must differ".into(),
             });
         }
+        let eff_h = if text_height.is_finite() && text_height > 0.0 {
+            text_height
+        } else if self.dim_style_explicit {
+            self.dim_text_height.max(0.001)
+        } else {
+            (span * 0.05).clamp(0.05, 500.0)
+        };
         self.add_entity_geom(EntityGeometry::Dimension {
             p1,
             p2,
             dim_line_point,
             aligned,
             text_override: None,
-            text_height: text_height.max(1.0),
+            text_height: eff_h,
+            block_cache: None,
         })
     }
 
@@ -666,6 +728,7 @@ impl CadDocument2D {
         layer_id: u32,
         color_override: Option<u32>,
         lineweight_override: Option<f32>,
+        linetype_override: Option<LineTypeKind>,
     ) -> Result<(), CadError> {
         if !self.layers.contains_key(&layer_id) {
             return Err(CadError::LayerNotFound { id: layer_id });
@@ -675,6 +738,7 @@ impl CadDocument2D {
         after.layer_id = layer_id;
         after.color_override = color_override;
         after.lineweight_override = lineweight_override.map(|w| w.max(0.05));
+        after.linetype_override = linetype_override;
         self.insert_entity_raw(after.clone());
         self.undo_stack.push(UndoCommand::ReplaceEntities {
             before: vec![before],
@@ -684,6 +748,61 @@ impl CadDocument2D {
         Ok(())
     }
 
+    /// Update a subset of style properties on all currently selected entities in one undo step.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_selected_style(
+        &mut self,
+        layer_id: Option<u32>,
+        set_color: bool,
+        color_override: Option<u32>,
+        set_lineweight: bool,
+        lineweight_override: Option<f32>,
+        set_linetype: bool,
+        linetype_override: Option<LineTypeKind>,
+    ) -> Result<u32, CadError> {
+        if let Some(lid) = layer_id {
+            if !self.layers.contains_key(&lid) {
+                return Err(CadError::LayerNotFound { id: lid });
+            }
+        }
+        let ids: Vec<EntityId> = self.selected_ids.iter().copied().collect();
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut before = Vec::with_capacity(ids.len());
+        let mut after = Vec::with_capacity(ids.len());
+        for id in ids {
+            let e = self.ensure_entity_editable(id)?.clone();
+            let mut next = e.clone();
+            if let Some(lid) = layer_id {
+                next.layer_id = lid;
+            }
+            if set_color {
+                next.color_override = color_override;
+            }
+            if set_lineweight {
+                next.lineweight_override = lineweight_override.map(|w| w.max(0.05));
+            }
+            if set_linetype {
+                next.linetype_override = linetype_override;
+            }
+            if next != e {
+                before.push(e);
+                after.push(next);
+            }
+        }
+        let count = after.len() as u32;
+        if count > 0 {
+            for e in &after {
+                self.insert_entity_raw(e.clone());
+            }
+            self.undo_stack
+                .push(UndoCommand::ReplaceEntities { before, after });
+            self.dirty = true;
+        }
+        Ok(count)
+    }
+
     pub fn update_entity_geometry_simple(
         &mut self,
         entity_id: EntityId,
@@ -691,6 +810,7 @@ impl CadDocument2D {
         p2: Option<Point2D>,
         radius: Option<f64>,
         text_content: Option<String>,
+        text_height: Option<f64>,
     ) -> Result<(), CadError> {
         let before = self.ensure_entity_editable(entity_id)?.clone();
         let mut after = before.clone();
@@ -727,11 +847,19 @@ impl CadDocument2D {
                 }
             }
             EntityGeometry::Text {
-                position, content, ..
+                position,
+                content,
+                height,
+                ..
             } => {
                 *position = p1;
                 if let Some(txt) = text_content {
                     *content = txt;
+                }
+                if let Some(nh) = text_height {
+                    if nh.is_finite() && nh > 0.0 {
+                        *height = nh.max(0.001);
+                    }
                 }
             }
             EntityGeometry::Polyline { points, .. } => {
@@ -747,14 +875,38 @@ impl CadDocument2D {
                 p1: dp1,
                 p2: dp2,
                 text_override,
+                text_height: dh,
+                block_cache,
                 ..
             } => {
-                *dp1 = p1;
-                if let Some(np2) = p2 {
-                    *dp2 = np2;
+                let mut changed = false;
+                if dp1.dist(p1) > 1e-9 {
+                    *dp1 = p1;
+                    changed = true;
                 }
-                if text_content.is_some() {
-                    *text_override = text_content;
+                if let Some(np2) = p2 {
+                    if dp2.dist(np2) > 1e-9 {
+                        *dp2 = np2;
+                        changed = true;
+                    }
+                }
+                if let Some(txt) = text_content {
+                    let trimmed = txt.trim().to_string();
+                    let next_ov = if trimmed.is_empty() { None } else { Some(trimmed) };
+                    if *text_override != next_ov {
+                        *text_override = next_ov;
+                        changed = true;
+                    }
+                }
+                if let Some(nh) = text_height {
+                    if nh.is_finite() && nh > 0.0 && (*dh - nh).abs() > 1e-9 {
+                        *dh = nh.max(0.001);
+                        changed = true;
+                    }
+                }
+                // Clear cached *D... block representation on edit so dynamic rendering takes over.
+                if changed {
+                    *block_cache = None;
                 }
             }
             EntityGeometry::XLine { origin, direction } => {
@@ -1002,6 +1154,7 @@ impl CadDocument2D {
         let mut created = Entity2D::new(id, src.layer_id, new_geom);
         created.color_override = src.color_override;
         created.lineweight_override = src.lineweight_override;
+        created.linetype_override = src.linetype_override;
         self.insert_entity_raw(created.clone());
         self.undo_stack.push(UndoCommand::AddEntities(vec![created]));
         self.dirty = true;
@@ -1037,6 +1190,7 @@ impl CadDocument2D {
             let mut e = Entity2D::new(id, target.layer_id, geom);
             e.color_override = target.color_override;
             e.lineweight_override = target.lineweight_override;
+            e.linetype_override = target.linetype_override;
             self.insert_entity_raw(e.clone());
             added.push(e);
         }
@@ -1337,7 +1491,8 @@ impl CadDocument2D {
             }
             let color = e.color_override.unwrap_or(layer.color_argb);
             let width = e.lineweight_override.unwrap_or(layer.lineweight_mm);
-            let lt_code = layer.linetype.code();
+            let eff_lt = e.linetype_override.unwrap_or(layer.linetype);
+            let lt_code = eff_lt.code();
             let is_sel = self.selected_ids.contains(&e.id);
             let sel_flag = if is_sel { 1u8 } else { 0u8 };
 
@@ -1489,40 +1644,74 @@ impl CadDocument2D {
                     aligned,
                     text_override,
                     text_height,
+                    block_cache,
                 } => {
                     visible_entities += 1;
-                    let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
-                    for (a, b) in [(*p1, d1), (*p2, d2), (d1, d2)] {
-                        push_seg(
-                            a,
-                            b,
-                            color,
-                            (width * 0.7).max(0.13),
-                            LineTypeKind::Continuous.code(),
-                            e.id,
-                            sel_flag,
-                            &mut segments,
-                            &mut segment_colors,
-                            &mut segment_widths,
-                            &mut segment_linetypes,
-                            &mut segment_entity_ids,
-                            &mut segment_selected,
-                        );
-                    }
-                    let dir = d2.sub(d1);
-                    let len = dir.len();
-                    if len > geometry::EPS {
-                        let tick = (*text_height * 0.35).max(world_per_px * 3.0);
-                        let ux = dir.x / len;
-                        let uy = dir.y / len;
-                        let tx = (ux - uy) * 0.7071 * tick;
-                        let ty = (ux + uy) * 0.7071 * tick;
-                        for d in [d1, d2] {
+                    if let Some(cache) = block_cache {
+                        // Emit the imported *D... block visual cache tagged with the parent Dimension's ID
+                        // so selecting any part selects the entire dimension and never duplicates labels.
+                        for seg in &cache.segments {
+                            let seg_col = seg.color_override.unwrap_or(color);
+                            let seg_w = seg
+                                .lineweight_override
+                                .unwrap_or((width * 0.7).max(0.13));
+                            let seg_lt = seg.linetype_override.map(|l| l.code()).unwrap_or(lt_code);
                             push_seg(
-                                d.add(-tx, -ty),
-                                d.add(tx, ty),
+                                seg.start,
+                                seg.end,
+                                seg_col,
+                                seg_w,
+                                seg_lt,
+                                e.id,
+                                sel_flag,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                            );
+                        }
+                        if let Some(lbl) = &cache.label {
+                            texts.push(TextPrimitive {
+                                entity_id: e.id,
+                                x: lbl.position.x as f32,
+                                y: lbl.position.y as f32,
+                                height: lbl.height as f32,
+                                rotation_rad: lbl.rotation_rad as f32,
+                                color_argb: lbl.color_override.unwrap_or(color),
+                                content: lbl.content.clone(),
+                                selected: is_sel,
+                                h_align: lbl.h_align,
+                                v_align: lbl.v_align,
+                                wrap_width: lbl.wrap_width as f32,
+                            });
+                        }
+                    } else {
+                        let (d1, d2) =
+                            geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                        let ext_off = if self.dim_style_explicit {
+                            self.dim_ext_offset
+                        } else {
+                            *text_height * 0.25
+                        };
+                        let offset_start = |base: Point2D, target: Point2D| -> Point2D {
+                            let v = target.sub(base);
+                            let l = v.len();
+                            if ext_off > 0.0 && l > ext_off * 1.5 {
+                                base.add(v.x / l * ext_off, v.y / l * ext_off)
+                            } else {
+                                base
+                            }
+                        };
+                        let e1 = offset_start(*p1, d1);
+                        let e2 = offset_start(*p2, d2);
+                        for (a, b) in [(e1, d1), (e2, d2), (d1, d2)] {
+                            push_seg(
+                                a,
+                                b,
                                 color,
-                                (width * 0.9).max(0.18),
+                                (width * 0.7).max(0.13),
                                 LineTypeKind::Continuous.code(),
                                 e.id,
                                 sel_flag,
@@ -1534,36 +1723,69 @@ impl CadDocument2D {
                                 &mut segment_selected,
                             );
                         }
-                        let mut rot = uy.atan2(ux);
-                        if rot > std::f64::consts::FRAC_PI_2 {
-                            rot -= std::f64::consts::PI;
-                        } else if rot <= -std::f64::consts::FRAC_PI_2 {
-                            rot += std::f64::consts::PI;
-                        }
-                        let nx = -rot.sin();
-                        let ny = rot.cos();
-                        let mid = d1.midpoint(d2).add(nx * (*text_height * 0.35), ny * (*text_height * 0.35));
-                        let formatted_len = mtext::format_dimension_value(len);
-                        let label = match text_override {
-                            Some(ov) if !ov.trim().is_empty() => {
-                                let replaced = ov.replace("<>", &formatted_len);
-                                mtext::parse_mtext(&replaced, *text_height).text
+                        let dir = d2.sub(d1);
+                        let len = dir.len();
+                        if len > geometry::EPS {
+                            let base_tick = if self.dim_style_explicit {
+                                self.dim_arrow_size * 0.7
+                            } else {
+                                *text_height * 0.35
+                            };
+                            let tick = base_tick.max(world_per_px * 2.5).min(len * 0.25);
+                            let ux = dir.x / len;
+                            let uy = dir.y / len;
+                            let tx = (ux - uy) * 0.7071 * tick;
+                            let ty = (ux + uy) * 0.7071 * tick;
+                            for d in [d1, d2] {
+                                push_seg(
+                                    d.add(-tx, -ty),
+                                    d.add(tx, ty),
+                                    color,
+                                    (width * 0.9).max(0.18),
+                                    LineTypeKind::Continuous.code(),
+                                    e.id,
+                                    sel_flag,
+                                    &mut segments,
+                                    &mut segment_colors,
+                                    &mut segment_widths,
+                                    &mut segment_linetypes,
+                                    &mut segment_entity_ids,
+                                    &mut segment_selected,
+                                );
                             }
-                            _ => formatted_len,
-                        };
-                        texts.push(TextPrimitive {
-                            entity_id: e.id,
-                            x: mid.x as f32,
-                            y: mid.y as f32,
-                            height: *text_height as f32,
-                            rotation_rad: rot as f32,
-                            color_argb: color,
-                            content: label,
-                            selected: is_sel,
-                            h_align: 1,
-                            v_align: 0,
-                            wrap_width: 0.0,
-                        });
+                            let mut rot = uy.atan2(ux);
+                            if rot > std::f64::consts::FRAC_PI_2 {
+                                rot -= std::f64::consts::PI;
+                            } else if rot <= -std::f64::consts::FRAC_PI_2 {
+                                rot += std::f64::consts::PI;
+                            }
+                            let nx = -rot.sin();
+                            let ny = rot.cos();
+                            let mid = d1
+                                .midpoint(d2)
+                                .add(nx * (*text_height * 0.35), ny * (*text_height * 0.35));
+                            let formatted_len = mtext::format_dimension_value(len);
+                            let label = match text_override {
+                                Some(ov) if !ov.trim().is_empty() => {
+                                    let replaced = ov.replace("<>", &formatted_len);
+                                    mtext::parse_mtext(&replaced, *text_height).text
+                                }
+                                _ => formatted_len,
+                            };
+                            texts.push(TextPrimitive {
+                                entity_id: e.id,
+                                x: mid.x as f32,
+                                y: mid.y as f32,
+                                height: *text_height as f32,
+                                rotation_rad: rot as f32,
+                                color_argb: color,
+                                content: label,
+                                selected: is_sel,
+                                h_align: 1,
+                                v_align: 0,
+                                wrap_width: 0.0,
+                            });
+                        }
                     }
                 }
                 EntityGeometry::XLine { origin, direction } => {
@@ -1577,8 +1799,8 @@ impl CadDocument2D {
                                 selected_grips.push(g.y as f32);
                             }
                         }
-                        // Use subtle dashed construction linetype when layer is Continuous.
-                        let xline_lt = if layer.linetype == LineTypeKind::Continuous {
+                        // Use subtle dashed construction linetype when effective linetype is Continuous.
+                        let xline_lt = if eff_lt == LineTypeKind::Continuous {
                             LineTypeKind::Dashed.code()
                         } else {
                             lt_code
@@ -1678,7 +1900,7 @@ impl CadDocument2D {
     // ---- File I/O ----
 
     pub fn load_file(&mut self, path: &str) -> Result<FileIoSummary, CadError> {
-        let (layers, entities, summary) = io_acad::read_cad_file(path)?;
+        let (layers, entities, summary, dim_defaults) = io_acad::read_cad_file(path)?;
         self.layers.clear();
         self.layer_order.clear();
         self.entities.clear();
@@ -1697,6 +1919,13 @@ impl CadDocument2D {
         }
         self.next_layer_id = max_lid + 1;
         self.active_layer_id = 0;
+        self.active_color_override = None;
+        self.active_lineweight_override = None;
+        self.active_linetype_override = None;
+        self.dim_text_height = dim_defaults.text_height;
+        self.dim_arrow_size = dim_defaults.arrow_size;
+        self.dim_ext_offset = dim_defaults.ext_offset;
+        self.dim_style_explicit = true;
 
         let mut max_eid = 0u64;
         let mut spatial_items = Vec::with_capacity(entities.len());

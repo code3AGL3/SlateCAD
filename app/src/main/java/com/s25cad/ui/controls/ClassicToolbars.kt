@@ -19,21 +19,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SaveAs
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,7 +52,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.s25cad.core.EntityProperties
 import com.s25cad.core.Layer
+import com.s25cad.core.LineTypeKind
 import com.s25cad.state.DraftingTool
 import com.s25cad.ui.theme.CadColors
 
@@ -57,6 +68,10 @@ fun ClassicToolbars(
     activeTool: DraftingTool,
     layers: List<Layer>,
     activeLayerId: UInt,
+    activeColorOverride: UInt?,
+    activeLineweightOverride: Float?,
+    activeLinetypeOverride: LineTypeKind?,
+    selectedProps: EntityProperties?,
     isLandscape: Boolean,
     cleanScreen: Boolean,
     canUndo: Boolean,
@@ -69,6 +84,10 @@ fun ClassicToolbars(
     onRedo: () -> Unit,
     onZoomExtents: () -> Unit,
     onSelectTool: (DraftingTool) -> Unit,
+    onPickLayer: (UInt) -> Unit,
+    onPickColor: (UInt?) -> Unit,
+    onPickLineweight: (Float?) -> Unit,
+    onPickLinetype: (LineTypeKind?) -> Unit,
     onOpenLayers: () -> Unit,
     onOpenProperties: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -76,8 +95,6 @@ fun ClassicToolbars(
     onComingSoon: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeLayer = layers.firstOrNull { it.id == activeLayerId } ?: layers.firstOrNull()
-
     val rootMod = modifier
         .fillMaxWidth()
         .background(CadColors.SurfaceChrome)
@@ -118,11 +135,17 @@ fun ClassicToolbars(
                 ToolbarDivider()
 
                 LayerAndPropertiesControls(
-                    activeLayer = activeLayer,
-                    hasSelection = hasSelection,
+                    layers = layers,
+                    activeLayerId = activeLayerId,
+                    activeColorOverride = activeColorOverride,
+                    activeLineweightOverride = activeLineweightOverride,
+                    activeLinetypeOverride = activeLinetypeOverride,
+                    selectedProps = selectedProps,
+                    onPickLayer = onPickLayer,
+                    onPickColor = onPickColor,
+                    onPickLineweight = onPickLineweight,
+                    onPickLinetype = onPickLinetype,
                     onOpenLayers = onOpenLayers,
-                    onOpenProperties = onOpenProperties,
-                    onComingSoon = onComingSoon,
                 )
             }
         } else {
@@ -174,11 +197,17 @@ fun ClassicToolbars(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 LayerAndPropertiesControls(
-                    activeLayer = activeLayer,
-                    hasSelection = hasSelection,
+                    layers = layers,
+                    activeLayerId = activeLayerId,
+                    activeColorOverride = activeColorOverride,
+                    activeLineweightOverride = activeLineweightOverride,
+                    activeLinetypeOverride = activeLinetypeOverride,
+                    selectedProps = selectedProps,
+                    onPickLayer = onPickLayer,
+                    onPickColor = onPickColor,
+                    onPickLineweight = onPickLineweight,
+                    onPickLinetype = onPickLinetype,
                     onOpenLayers = onOpenLayers,
-                    onOpenProperties = onOpenProperties,
-                    onComingSoon = onComingSoon,
                 )
             }
         }
@@ -257,81 +286,368 @@ private fun StandardAndAnnotateButtons(
 
 @Composable
 private fun LayerAndPropertiesControls(
-    activeLayer: Layer?,
-    hasSelection: Boolean,
+    layers: List<Layer>,
+    activeLayerId: UInt,
+    activeColorOverride: UInt?,
+    activeLineweightOverride: Float?,
+    activeLinetypeOverride: LineTypeKind?,
+    selectedProps: EntityProperties?,
+    onPickLayer: (UInt) -> Unit,
+    onPickColor: (UInt?) -> Unit,
+    onPickLineweight: (Float?) -> Unit,
+    onPickLinetype: (LineTypeKind?) -> Unit,
     onOpenLayers: () -> Unit,
-    onOpenProperties: () -> Unit,
-    onComingSoon: (String) -> Unit,
 ) {
-    // Active Layer dropdown selector
-    HoverableToolButton(
-        tooltip = "Layers Manager (LA)",
-        placement = TooltipPlacement.BELOW,
-        onClick = onOpenLayers,
-        modifier = Modifier
-            .height(24.dp)
-            .background(CadColors.VoidBlack)
-            .border(1.dp, CadColors.Hairline),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    var showLayerMenu by remember { mutableStateOf(false) }
+    var showColorMenu by remember { mutableStateOf(false) }
+    var showLwMenu by remember { mutableStateOf(false) }
+    var showLtMenu by remember { mutableStateOf(false) }
+
+    val targetLayerId = selectedProps?.layerId ?: activeLayerId
+    val displayLayer = layers.firstOrNull { it.id == targetLayerId } ?: layers.firstOrNull()
+    val effColorOverride = if (selectedProps != null) selectedProps.colorOverride else activeColorOverride
+    val effLwOverride = if (selectedProps != null) selectedProps.lineweightOverride else activeLineweightOverride
+    val effLtOverride = if (selectedProps != null) selectedProps.linetypeOverride else activeLinetypeOverride
+
+    val displayColorArgb = effColorOverride ?: displayLayer?.colorArgb ?: 0xFFE8F0F8u
+    val colorLabel = if (effColorOverride == null) {
+        "ByLayer"
+    } else {
+        AcadLayerSwatches.firstOrNull { it.second == effColorOverride }?.first ?: "Custom"
+    }
+    val lwLabel = if (effLwOverride == null) {
+        "LW ${"%.2f".format(displayLayer?.lineweightMm ?: 0.25f)}"
+    } else {
+        "LW ${"%.2f".format(effLwOverride)}*"
+    }
+    val ltEffective = effLtOverride ?: displayLayer?.linetype ?: LineTypeKind.CONTINUOUS
+    val ltLabel = if (effLtOverride == null) {
+        ltEffective.displayName()
+    } else {
+        "${ltEffective.displayName()}*"
+    }
+
+    // 1. Layer Dropdown
+    Box {
+        HoverableToolButton(
+            tooltip = if (selectedProps != null) "Move Selection to Layer" else "Active Layer",
+            placement = TooltipPlacement.BELOW,
+            onClick = { showLayerMenu = true },
+            modifier = Modifier
+                .height(24.dp)
+                .background(CadColors.VoidBlack)
+                .border(1.dp, CadColors.Hairline),
         ) {
-            Icon(
-                Icons.Default.Layers,
-                contentDescription = "Layers",
-                tint = CadColors.AccentCyan,
-                modifier = Modifier.size(13.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .background(Color((activeLayer?.colorArgb ?: 0xFFE8F0F8u).toInt()))
-                    .border(0.75.dp, CadColors.Hairline),
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = activeLayer?.name ?: "0",
-                color = CadColors.TextPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(
-                Icons.Default.ArrowDropDown,
-                contentDescription = null,
-                tint = CadColors.TextSecondary,
-                modifier = Modifier.size(15.dp),
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Default.Layers,
+                    contentDescription = "Layers",
+                    tint = CadColors.AccentCyan,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .background(Color((displayLayer?.colorArgb ?: 0xFFE8F0F8u).toInt()))
+                        .border(0.75.dp, CadColors.Hairline),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = displayLayer?.name ?: "0",
+                    color = CadColors.TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    Icons.Default.ArrowDropDown,
+                    contentDescription = null,
+                    tint = CadColors.TextSecondary,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = showLayerMenu,
+            onDismissRequest = { showLayerMenu = false },
+            containerColor = CadColors.SurfaceElevated,
+        ) {
+            layers.forEach { layer ->
+                val isCurrent = layer.id == targetLayerId
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .background(Color(layer.colorArgb.toInt()))
+                                    .border(0.75.dp, CadColors.Hairline),
+                            )
+                            Text(
+                                text = layer.name,
+                                color = if (isCurrent) CadColors.AccentCyan else CadColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (!layer.visible) {
+                                Icon(
+                                    Icons.Default.VisibilityOff,
+                                    contentDescription = "Hidden",
+                                    tint = CadColors.TextSecondary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                            if (layer.locked) {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    contentDescription = "Locked",
+                                    tint = CadColors.AccentAmber,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                            if (isCurrent) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = "Active",
+                                    tint = CadColors.AccentCyan,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        showLayerMenu = false
+                        onPickLayer(layer.id)
+                    },
+                )
+            }
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = "Layer Properties Manager (LA)...",
+                        color = CadColors.AccentCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                },
+                onClick = {
+                    showLayerMenu = false
+                    onOpenLayers()
+                },
             )
         }
     }
 
-    // Color control (ByLayer)
-    PropertyControlChip(
-        swatch = Color((activeLayer?.colorArgb ?: 0xFFE8F0F8u).toInt()),
-        label = "ByLayer",
-        tooltip = "Color (ByLayer)",
-        onClick = { if (hasSelection) onOpenProperties() else onOpenLayers() },
-    )
+    // 2. Color Dropdown
+    Box {
+        PropertyControlChip(
+            swatch = Color(displayColorArgb.toInt()),
+            label = colorLabel,
+            tooltip = if (selectedProps != null) "Selection Color" else "Active Color",
+            onClick = { showColorMenu = true },
+        )
+        DropdownMenu(
+            expanded = showColorMenu,
+            onDismissRequest = { showColorMenu = false },
+            containerColor = CadColors.SurfaceElevated,
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .background(Color((displayLayer?.colorArgb ?: 0xFFE8F0F8u).toInt()))
+                                .border(0.75.dp, CadColors.Hairline),
+                        )
+                        Text(
+                            "ByLayer",
+                            color = if (effColorOverride == null) CadColors.AccentCyan else CadColors.TextPrimary,
+                            fontSize = 12.sp,
+                        )
+                        if (effColorOverride == null) {
+                            Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                },
+                onClick = {
+                    showColorMenu = false
+                    onPickColor(null)
+                },
+            )
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+            AcadLayerSwatches.forEach { (name, argb) ->
+                val isCurrent = effColorOverride == argb
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .background(Color(argb.toInt()))
+                                    .border(0.75.dp, CadColors.Hairline),
+                            )
+                            Text(
+                                name,
+                                color = if (isCurrent) CadColors.AccentCyan else CadColors.TextPrimary,
+                                fontSize = 12.sp,
+                            )
+                            if (isCurrent) {
+                                Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    },
+                    onClick = {
+                        showColorMenu = false
+                        onPickColor(argb)
+                    },
+                )
+            }
+        }
+    }
 
-    // Lineweight control (ByLayer)
-    PropertyControlChip(
-        swatch = null,
-        label = "LW ${"%.2f".format(activeLayer?.lineweightMm ?: 0.25f)}",
-        tooltip = "Lineweight (ByLayer)",
-        onClick = { if (hasSelection) onOpenProperties() else onOpenLayers() },
-    )
+    // 3. Lineweight Dropdown
+    Box {
+        PropertyControlChip(
+            swatch = null,
+            label = lwLabel,
+            tooltip = if (selectedProps != null) "Selection Lineweight" else "Active Lineweight",
+            onClick = { showLwMenu = true },
+        )
+        DropdownMenu(
+            expanded = showLwMenu,
+            onDismissRequest = { showLwMenu = false },
+            containerColor = CadColors.SurfaceElevated,
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "ByLayer (${"%.2f".format(displayLayer?.lineweightMm ?: 0.25f)} mm)",
+                            color = if (effLwOverride == null) CadColors.AccentCyan else CadColors.TextPrimary,
+                            fontSize = 12.sp,
+                        )
+                        if (effLwOverride == null) {
+                            Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                },
+                onClick = {
+                    showLwMenu = false
+                    onPickLineweight(null)
+                },
+            )
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+            StandardLineweightsMm.forEach { lw ->
+                val isCurrent = effLwOverride != null && kotlin.math.abs(effLwOverride - lw) < 0.005f
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "${"%.2f".format(lw)} mm",
+                                color = if (isCurrent) CadColors.AccentCyan else CadColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            if (isCurrent) {
+                                Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    },
+                    onClick = {
+                        showLwMenu = false
+                        onPickLineweight(lw)
+                    },
+                )
+            }
+        }
+    }
 
-    // Linetype control (ByLayer synced to active layer)
-    PropertyControlChip(
-        swatch = null,
-        label = activeLayer?.linetype?.let { "${it.previewGlyph()} ${it.displayName()}" } ?: "──── Continuous",
-        tooltip = "Linetype (ByLayer)",
-        dimmed = false,
-        onClick = onOpenLayers,
-    )
+    // 4. Linetype Dropdown
+    Box {
+        PropertyControlChip(
+            swatch = null,
+            label = "${ltEffective.previewGlyph()} $ltLabel",
+            tooltip = if (selectedProps != null) "Selection Linetype" else "Active Linetype",
+            dimmed = false,
+            onClick = { showLtMenu = true },
+        )
+        DropdownMenu(
+            expanded = showLtMenu,
+            onDismissRequest = { showLtMenu = false },
+            containerColor = CadColors.SurfaceElevated,
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "ByLayer (${(displayLayer?.linetype ?: LineTypeKind.CONTINUOUS).displayName()})",
+                            color = if (effLtOverride == null) CadColors.AccentCyan else CadColors.TextPrimary,
+                            fontSize = 12.sp,
+                        )
+                        if (effLtOverride == null) {
+                            Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                },
+                onClick = {
+                    showLtMenu = false
+                    onPickLinetype(null)
+                },
+            )
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+            LineTypeKind.entries.forEach { lt ->
+                val isCurrent = effLtOverride == lt
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "${lt.previewGlyph()}  ${lt.displayName()}",
+                                color = if (isCurrent) CadColors.AccentCyan else CadColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            if (isCurrent) {
+                                Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    },
+                    onClick = {
+                        showLtMenu = false
+                        onPickLinetype(lt)
+                    },
+                )
+            }
+        }
+    }
 }
 
 @Composable

@@ -2,6 +2,7 @@ package com.s25cad.ui
 
 import android.app.Activity
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -62,7 +63,11 @@ import kotlinx.coroutines.launch
  * with automatic compact landscape adaptation, Clean Screen toggle, and strict 4-sided viewport clipping.
  */
 @Composable
-fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
+fun CadDraftingScreen(
+    incomingExternalUri: Uri? = null,
+    onConsumeExternalUri: () -> Unit = {},
+    vm: CadViewModel = viewModel(),
+) {
     val state by vm.uiState.collectAsState()
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -74,11 +79,18 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
     var dismissMenuSignal by remember { mutableStateOf(0) }
     var showUnsavedExitDialog by remember { mutableStateOf(false) }
     var exitAfterSave by remember { mutableStateOf(false) }
+    var openAfterSaveUri by remember { mutableStateOf<Uri?>(null) }
     var lastBackPressMs by remember { mutableStateOf(0L) }
     val activity = context as? Activity
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(incomingExternalUri) {
+        val uri = incomingExternalUri ?: return@LaunchedEffect
+        vm.handleExternalFileIntent(context, uri)
+        onConsumeExternalUri()
+    }
 
     val showComingSoon: (String) -> Unit = { feature ->
         vm.showComingSoon(feature)
@@ -103,15 +115,18 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         contract = ActivityResultContracts.CreateDocument("application/dxf"),
     ) { uri ->
         val shouldExit = exitAfterSave
+        val nextExternalUri = openAfterSaveUri
         exitAfterSave = false
+        openAfterSaveUri = null
         if (uri != null) {
             vm.saveDocument(
                 context = context,
                 uri = uri,
                 forceDxf = true,
                 onSaved = {
-                    if (shouldExit) {
-                        activity?.finish()
+                    when {
+                        nextExternalUri != null -> vm.openDocument(context, nextExternalUri)
+                        shouldExit -> activity?.finish()
                     }
                 },
             )
@@ -142,6 +157,7 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
             state.radialMenuCenter != null -> vm.dismissRadialMenu()
             state.numericDialogMode != null -> vm.dismissNumericDialog()
             state.showTextPromptAt != null -> vm.dismissTextPrompt()
+            state.pendingExternalUri != null -> vm.clearPendingExternal()
             showUnsavedExitDialog -> showUnsavedExitDialog = false
             state.showSettingsDialog -> vm.setSettingsDialogOpen(false)
             state.showLayersSheet -> vm.setLayersSheetOpen(false)
@@ -210,6 +226,10 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                 activeTool = state.command.tool,
                 layers = state.layers,
                 activeLayerId = state.stats.activeLayerId,
+                activeColorOverride = state.stats.activeColorOverride,
+                activeLineweightOverride = state.stats.activeLineweightOverride,
+                activeLinetypeOverride = state.stats.activeLinetypeOverride,
+                selectedProps = state.selectedProps,
                 isLandscape = isLandscape,
                 cleanScreen = cleanScreen,
                 canUndo = state.stats.canUndo,
@@ -222,6 +242,10 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                 onRedo = vm::redo,
                 onZoomExtents = vm::zoomExtents,
                 onSelectTool = vm::selectTool,
+                onPickLayer = vm::pickLayerFromToolbar,
+                onPickColor = vm::pickColorFromToolbar,
+                onPickLineweight = vm::pickLineweightFromToolbar,
+                onPickLinetype = vm::pickLinetypeFromToolbar,
                 onOpenLayers = { vm.setLayersSheetOpen(true) },
                 onOpenProperties = { vm.setPropertiesSheetOpen(true) },
                 onOpenSettings = { vm.setSettingsDialogOpen(true) },
@@ -492,6 +516,46 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                         Text("Discard & Exit", color = CadColors.Danger)
                     }
                     TextButton(onClick = { showUnsavedExitDialog = false }) {
+                        Text("Cancel", color = CadColors.TextSecondary)
+                    }
+                }
+            },
+        )
+    }
+
+    // Unsaved changes confirmation dialog when opening a DWG/DXF from another app
+    if (state.pendingExternalUri != null) {
+        AlertDialog(
+            onDismissRequest = { vm.clearPendingExternal() },
+            containerColor = CadColors.SurfaceElevated,
+            title = { Text("Unsaved Changes", color = CadColors.TextPrimary) },
+            text = {
+                Text(
+                    "Save changes to ${state.activeDocumentName} before opening the incoming file?",
+                    color = CadColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val pending = vm.clearPendingExternal()
+                        if (pending != null) {
+                            openAfterSaveUri = pending
+                            saveDxfAction()
+                        }
+                    },
+                ) {
+                    Text("Save & Open", color = CadColors.AccentCyan)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = { vm.discardAndOpenPendingExternal(context) },
+                    ) {
+                        Text("Discard & Open", color = CadColors.Danger)
+                    }
+                    TextButton(onClick = { vm.clearPendingExternal() }) {
                         Text("Cancel", color = CadColors.TextSecondary)
                     }
                 }
