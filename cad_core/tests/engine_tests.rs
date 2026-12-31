@@ -818,5 +818,205 @@ fn seven_modify_operations_and_undo() {
     assert!(jdoc.undo());
 }
 
+#[test]
+fn multi_hatch_preview_and_atomic_batch_undo() {
+    use cad_core::{HatchBoundary, HatchPattern};
+
+    let mut doc = CadDocument2D::new();
+    let b1 = HatchBoundary {
+        outer_loop: vec![
+            Point2D::new(0.0, 0.0),
+            Point2D::new(20.0, 0.0),
+            Point2D::new(20.0, 20.0),
+            Point2D::new(0.0, 20.0),
+        ],
+        islands: Vec::new(),
+    };
+    let b2 = HatchBoundary {
+        outer_loop: vec![
+            Point2D::new(40.0, 0.0),
+            Point2D::new(60.0, 0.0),
+            Point2D::new(60.0, 20.0),
+            Point2D::new(40.0, 20.0),
+        ],
+        islands: Vec::new(),
+    };
+
+    // Live pattern preview matches both ANSI31 and Solid modes.
+    let p_ansi = doc.preview_hatch_boundaries(&[b1.clone(), b2.clone()], HatchPattern::Ansi31, 1.0, 0.0);
+    assert!(!p_ansi.segments.is_empty());
+    assert!(p_ansi.filled_polygons.is_empty());
+
+    let p_solid = doc.preview_hatch_boundaries(&[b1.clone(), b2.clone()], HatchPattern::Solid, 1.0, 0.0);
+    assert_eq!(p_solid.filled_polygons.len(), 2);
+
+    // Atomic batch commit creates 2 hatches and ONE undo removes both.
+    let ids = doc
+        .add_hatches_batch(vec![b1, b2], HatchPattern::Ansi31, 1.0, 45.0)
+        .unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(doc.entities.len(), 2);
+    assert!(doc.undo());
+    assert_eq!(doc.entities.len(), 0);
+    assert!(doc.redo());
+    assert_eq!(doc.entities.len(), 2);
+}
+
+#[test]
+fn block_create_insert_explode_and_round_trip() {
+    use cad_core::{BlockCreateMode, LineTypeKind};
+
+    let mut doc = CadDocument2D::new();
+    let wall_layer = doc
+        .add_layer("WALLS".into(), 0xFF00FF00, 0.50, LineTypeKind::Dashed)
+        .unwrap();
+
+    // Draw two lines on layer "0" (should inherit parent BlockReference's layer on expansion).
+    let l1 = doc
+        .add_line(Point2D::new(10.0, 10.0), Point2D::new(30.0, 10.0))
+        .unwrap();
+    let l2 = doc
+        .add_line(Point2D::new(30.0, 10.0), Point2D::new(30.0, 20.0))
+        .unwrap();
+
+    let ref1 = doc
+        .create_block(
+            "DoorSym".into(),
+            Point2D::new(10.0, 10.0),
+            &[l1, l2],
+            BlockCreateMode::ConvertToBlock,
+        )
+        .unwrap()
+        .expect("ConvertToBlock should return BlockReference id");
+    assert_eq!(doc.entities.len(), 1);
+    assert_eq!(doc.list_blocks().len(), 1);
+    assert_eq!(doc.list_blocks()[0].entity_count, 2);
+
+    // Cannot delete block definition while referenced.
+    assert!(doc.delete_block_definition("DoorSym".into()).is_err());
+
+    // Insert a second instance on layer WALLS scaled 2x and rotated 90 degrees CCW.
+    doc.set_active_layer(wall_layer.id).unwrap();
+    let ref2 = doc
+        .insert_block(
+            "DoorSym".into(),
+            Point2D::new(100.0, 50.0),
+            2.0,
+            2.0,
+            std::f64::consts::FRAC_PI_2,
+        )
+        .unwrap();
+
+    // Render buffer expands ref2 into 2 segments tagged with ref2 ID and WALLS color/linetype.
+    let buf = doc.build_render_buffer(Bounds2D::new(-50.0, -50.0, 200.0, 200.0), 0.5);
+    let mut ref2_segs = 0usize;
+    for (i, &eid) in buf.segment_entity_ids.iter().enumerate() {
+        if eid == ref2 {
+            ref2_segs += 1;
+            assert_eq!(buf.segment_colors[i], 0xFF00FF00);
+            assert_eq!(buf.segment_linetypes[i], LineTypeKind::Dashed.code());
+        }
+    }
+    assert_eq!(ref2_segs, 2);
+
+    // Hit-test on expanded child line returns the parent BlockReference id!
+    // Line 1 (0,0)-(20,0) scaled 2x + rotated 90° at (100,50) -> (100,50)-(100,90).
+    let hit = doc.hit_test(Point2D::new(100.0, 70.0), 1.0);
+    assert_eq!(hit, Some(ref2));
+
+    // DXF and DWG round-trip preserves block definition and both BlockReferences.
+    for (path, force_dxf) in [
+        ("/tmp/s25cad_block_rt.dxf", true),
+        ("/tmp/s25cad_block_rt.dwg", false),
+    ] {
+        doc.save_file(path, CadFileVersion::R2018, force_dxf).unwrap();
+        let mut loaded = CadDocument2D::new();
+        loaded.load_file(path).unwrap();
+        assert!(loaded.blocks.contains_key("DoorSym"), "missing block def in {path}");
+        let refs: Vec<_> = loaded
+            .entities
+            .values()
+            .filter(|e| matches!(e.geometry, cad_core::EntityGeometry::BlockReference { .. }))
+            .collect();
+        assert_eq!(refs.len(), 2, "expected 2 BlockReferences in {path}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    // Explode ref2 replaces it with 2 top-level Lines inheriting layer WALLS.
+    let exploded = doc.explode_entities(&[ref2]).unwrap();
+    assert_eq!(exploded.len(), 2);
+    for id in &exploded {
+        assert_eq!(doc.entities.get(id).unwrap().layer_id, wall_layer.id);
+    }
+    assert!(doc.undo());
+    assert!(doc.entities.contains_key(&ref2));
+    let _ = ref1;
+}
+
+#[test]
+fn select_in_rect_window_vs_crossing_and_layer_filters() {
+    use cad_core::LineTypeKind;
+
+    let mut doc = CadDocument2D::new();
+    let hidden_layer = doc
+        .add_layer("HIDDEN_L".into(), 0xFFFF0000, 0.25, LineTypeKind::Continuous)
+        .unwrap();
+    let locked_layer = doc
+        .add_layer("LOCKED_L".into(), 0xFF00FFFF, 0.25, LineTypeKind::Continuous)
+        .unwrap();
+
+    // 1. Fully inside [10..50, 10..50]
+    let inside_line = doc
+        .add_line(Point2D::new(20.0, 20.0), Point2D::new(40.0, 40.0))
+        .unwrap();
+    // 2. Partially crosses right border of [10..50, 10..50]
+    let crossing_line = doc
+        .add_line(Point2D::new(40.0, 30.0), Point2D::new(70.0, 30.0))
+        .unwrap();
+    // 3. Diagonal line (0,0)-(100,100) misses [60..80, 10..30], even though its AABB overlaps!
+    let diag_miss = doc
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(100.0, 100.0))
+        .unwrap();
+    // 4. Infinite XLine passing through (30, 30)
+    let xline_hit = doc
+        .add_xline(Point2D::new(30.0, 0.0), Point2D::new(0.0, 1.0))
+        .unwrap();
+    // 5. Entity inside hidden layer (should never be selected)
+    doc.set_active_layer(hidden_layer.id).unwrap();
+    let _hidden_ent = doc
+        .add_line(Point2D::new(25.0, 25.0), Point2D::new(35.0, 25.0))
+        .unwrap();
+    let mut hl = hidden_layer;
+    hl.visible = false;
+    doc.update_layer(hl).unwrap();
+    // 6. Entity inside locked layer (should never be selected)
+    doc.set_active_layer(locked_layer.id).unwrap();
+    let _locked_ent = doc
+        .add_line(Point2D::new(25.0, 35.0), Point2D::new(35.0, 35.0))
+        .unwrap();
+    let mut ll = locked_layer;
+    ll.locked = true;
+    doc.update_layer(ll).unwrap();
+
+    // Blue Window [10..50, 10..50]: strictly contains ONLY inside_line (excludes crossing_line, XLine, hidden, locked).
+    let win = doc.select_in_rect(Point2D::new(10.0, 10.0), Point2D::new(50.0, 50.0), false, false);
+    assert_eq!(win, vec![inside_line]);
+
+    // Green Crossing [10..50, 10..50]: hits inside_line, crossing_line, diag_miss, xline_hit.
+    let cr1 = doc.select_in_rect(Point2D::new(10.0, 10.0), Point2D::new(50.0, 50.0), true, false);
+    assert!(cr1.contains(&inside_line));
+    assert!(cr1.contains(&crossing_line));
+    assert!(cr1.contains(&xline_hit));
+    assert!(cr1.contains(&diag_miss));
+    assert_eq!(cr1.len(), 4);
+
+    // Green Crossing [60..80, 10..30]: diag_miss AABB [0..100, 0..100] overlaps box,
+    // but the line y=x NEVER touches [60..80, 10..30] — must NOT be selected!
+    let cr2 = doc.select_in_rect(Point2D::new(60.0, 10.0), Point2D::new(80.0, 30.0), true, false);
+    assert!(!cr2.contains(&diag_miss), "diagonal line falsely selected via AABB overlap");
+    assert!(cr2.contains(&crossing_line));
+    assert_eq!(cr2, vec![crossing_line]);
+}
+
 
 

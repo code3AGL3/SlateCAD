@@ -588,3 +588,158 @@ pub fn tessellate_catmull_rom_spline(
     }
     out
 }
+
+/// True if `p` lies inside or on the boundary of axis-aligned rectangle `r`.
+#[inline]
+pub fn point_in_rect(p: Point2D, r: Bounds2D) -> bool {
+    p.x >= r.min_x && p.x <= r.max_x && p.y >= r.min_y && p.y <= r.max_y
+}
+
+/// True if `inner` is completely enclosed within (or touching the border of) `outer`.
+#[inline]
+pub fn bounds_contains_bounds(outer: Bounds2D, inner: Bounds2D) -> bool {
+    inner.min_x >= outer.min_x
+        && inner.max_x <= outer.max_x
+        && inner.min_y >= outer.min_y
+        && inner.max_y <= outer.max_y
+}
+
+/// Exact test for whether finite segment `[a, b]` intersects or lies inside rectangle `r`.
+pub fn segment_intersects_rect(a: Point2D, b: Point2D, r: Bounds2D) -> bool {
+    if !a.is_finite() || !b.is_finite() || !r.is_finite() {
+        return false;
+    }
+    if point_in_rect(a, r) || point_in_rect(b, r) {
+        return true;
+    }
+    // Fast AABB rejection before Liang-Barsky interval clipping.
+    if a.x.max(b.x) < r.min_x
+        || a.x.min(b.x) > r.max_x
+        || a.y.max(b.y) < r.min_y
+        || a.y.min(b.y) > r.max_y
+    {
+        return false;
+    }
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+
+    let clip = |p: f64, q: f64, t0: &mut f64, t1: &mut f64| -> bool {
+        if p.abs() <= EPS {
+            q >= 0.0
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                if t > *t1 {
+                    return false;
+                }
+                if t > *t0 {
+                    *t0 = t;
+                }
+            } else {
+                if t < *t0 {
+                    return false;
+                }
+                if t < *t1 {
+                    *t1 = t;
+                }
+            }
+            true
+        }
+    };
+
+    clip(-dx, a.x - r.min_x, &mut t0, &mut t1)
+        && clip(dx, r.max_x - a.x, &mut t0, &mut t1)
+        && clip(-dy, a.y - r.min_y, &mut t0, &mut t1)
+        && clip(dy, r.max_y - a.y, &mut t0, &mut t1)
+        && t0 <= t1
+}
+
+/// Exact test for whether a polyline (open or closed) intersects or lies inside rectangle `r`.
+pub fn polyline_intersects_rect(points: &[Point2D], closed: bool, r: Bounds2D) -> bool {
+    if points.is_empty() {
+        return false;
+    }
+    if points.len() == 1 {
+        return point_in_rect(points[0], r);
+    }
+    for w in points.windows(2) {
+        if segment_intersects_rect(w[0], w[1], r) {
+            return true;
+        }
+    }
+    if closed && points.len() >= 2 && segment_intersects_rect(*points.last().unwrap(), points[0], r)
+    {
+        return true;
+    }
+    false
+}
+
+/// Exact test for whether a circle perimeter (NOT filled disk) intersects or lies inside rectangle `r`.
+pub fn circle_intersects_rect(center: Point2D, radius: f64, r: Bounds2D) -> bool {
+    if !center.is_finite() || !radius.is_finite() || radius < 0.0 || !r.is_finite() {
+        return false;
+    }
+    let closest_x = center.x.clamp(r.min_x, r.max_x);
+    let closest_y = center.y.clamp(r.min_y, r.max_y);
+    let min_dist = (center.x - closest_x).hypot(center.y - closest_y);
+    if min_dist > radius + EPS {
+        return false;
+    }
+    // Check farthest rectangle corner: if all 4 corners are strictly inside the circle,
+    // the circle perimeter completely encloses `r` without touching it.
+    let corners = [
+        Point2D::new(r.min_x, r.min_y),
+        Point2D::new(r.max_x, r.min_y),
+        Point2D::new(r.max_x, r.max_y),
+        Point2D::new(r.min_x, r.max_y),
+    ];
+    let max_dist = corners
+        .iter()
+        .map(|c| c.dist(center))
+        .fold(0.0f64, f64::max);
+    max_dist >= radius - EPS
+}
+
+/// Exact test for whether a circular arc intersects or lies inside rectangle `r`.
+pub fn arc_intersects_rect(
+    center: Point2D,
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+    r: Bounds2D,
+) -> bool {
+    if !center.is_finite() || !radius.is_finite() || radius < 0.0 || !r.is_finite() {
+        return false;
+    }
+    let p_start = Point2D::new(
+        center.x + radius * start_angle.cos(),
+        center.y + radius * start_angle.sin(),
+    );
+    let p_end = Point2D::new(
+        center.x + radius * end_angle.cos(),
+        center.y + radius * end_angle.sin(),
+    );
+    if point_in_rect(p_start, r) || point_in_rect(p_end, r) {
+        return true;
+    }
+    let edges = [
+        (Point2D::new(r.min_x, r.min_y), Point2D::new(r.max_x, r.min_y)),
+        (Point2D::new(r.max_x, r.min_y), Point2D::new(r.max_x, r.max_y)),
+        (Point2D::new(r.max_x, r.max_y), Point2D::new(r.min_x, r.max_y)),
+        (Point2D::new(r.min_x, r.max_y), Point2D::new(r.min_x, r.min_y)),
+    ];
+    for (a, b) in edges {
+        for (ip, t) in line_circle_intersections(a, b, center, radius) {
+            if (-1e-7..=1.0 + 1e-7).contains(&t) {
+                let ang = (ip.y - center.y).atan2(ip.x - center.x);
+                if angle_on_ccw_arc(ang, start_angle, end_angle) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+

@@ -77,6 +77,7 @@ fun ClassicTitleAndMenuBar(
     onToggleOrtho: () -> Unit,
     onToggleOsnap: () -> Unit,
     onSelectTool: (DraftingTool) -> Unit,
+    onOpenBlockDialog: (com.s25cad.state.BlockDialogTab) -> Unit = {},
     onOpenLayers: () -> Unit,
     onOpenSettings: () -> Unit,
     onComingSoon: (String) -> Unit,
@@ -182,6 +183,7 @@ fun ClassicTitleAndMenuBar(
                                 onToggleOrtho = onToggleOrtho,
                                 onToggleOsnap = onToggleOsnap,
                                 onSelectTool = onSelectTool,
+                                onOpenBlockDialog = onOpenBlockDialog,
                                 onOpenLayers = onOpenLayers,
                                 onOpenSettings = onOpenSettings,
                                 onComingSoon = onComingSoon,
@@ -258,6 +260,7 @@ private fun buildMenuActions(
     onToggleOrtho: () -> Unit,
     onToggleOsnap: () -> Unit,
     onSelectTool: (DraftingTool) -> Unit,
+    onOpenBlockDialog: (com.s25cad.state.BlockDialogTab) -> Unit,
     onOpenLayers: () -> Unit,
     onOpenSettings: () -> Unit,
     onComingSoon: (String) -> Unit,
@@ -280,7 +283,7 @@ private fun buildMenuActions(
         MenuAction("Named Views", onClick = { onComingSoon("Named Views") }),
     )
     "Insert" -> listOf(
-        MenuAction("Block...", onClick = { onComingSoon("Block Insert") }),
+        MenuAction("Block...", onClick = { onOpenBlockDialog(com.s25cad.state.BlockDialogTab.INSERT) }),
         MenuAction("Xref / Image", onClick = { onComingSoon("External Reference") }),
     )
     "Format" -> listOf(
@@ -305,6 +308,7 @@ private fun buildMenuActions(
         MenuAction("Revcloud", onClick = { onSelectTool(DraftingTool.REVCLOUD) }),
         MenuAction("Spline (SPL)", onClick = { onSelectTool(DraftingTool.SPLINE) }),
         MenuAction("Ellipse (EL)", onClick = { onSelectTool(DraftingTool.ELLIPSE) }),
+        MenuAction("Block → Make... (B)", onClick = { onOpenBlockDialog(com.s25cad.state.BlockDialogTab.MAKE) }),
         MenuAction("Point (PO)", onClick = { onSelectTool(DraftingTool.POINT) }),
         MenuAction("Hatch (H)", onClick = { onSelectTool(DraftingTool.HATCH) }),
         MenuAction("Text", onClick = { onSelectTool(DraftingTool.TEXT) }),

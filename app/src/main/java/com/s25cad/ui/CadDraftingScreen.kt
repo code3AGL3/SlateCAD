@@ -43,11 +43,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.s25cad.state.CadViewModel
 import com.s25cad.state.NumericInputMode
+import com.s25cad.ui.controls.BlockDialog
 import com.s25cad.ui.controls.ClassicCommandAndStatus
 import com.s25cad.ui.controls.ClassicDrawRail
 import com.s25cad.ui.controls.ClassicModifyRail
 import com.s25cad.ui.controls.ClassicTitleAndMenuBar
 import com.s25cad.ui.controls.ClassicToolbars
+import com.s25cad.ui.controls.HatchDialog
 import com.s25cad.ui.controls.LayersSheet
 import com.s25cad.ui.controls.NumericInputChipBar
 import com.s25cad.ui.controls.NumericInputDialog
@@ -169,6 +171,9 @@ fun CadDraftingScreen(
             state.radialMenuCenter != null -> vm.dismissRadialMenu()
             state.numericDialogMode != null -> vm.dismissNumericDialog()
             state.showTextPromptAt != null -> vm.dismissTextPrompt()
+            state.isHatchPreviewMode -> vm.returnFromHatchPreview()
+            state.showHatchDialog -> vm.cancelHatch()
+            state.showBlockDialog -> vm.dismissBlockDialog()
             state.pendingExternalUri != null -> vm.clearPendingExternal()
             showUnsavedExitDialog -> showUnsavedExitDialog = false
             state.showSettingsDialog -> vm.setSettingsDialogOpen(false)
@@ -225,6 +230,7 @@ fun CadDraftingScreen(
                     onToggleOrtho = vm::toggleOrtho,
                     onToggleOsnap = vm::toggleOsnap,
                     onSelectTool = vm::selectTool,
+                    onOpenBlockDialog = vm::openBlockDialog,
                     onOpenLayers = { vm.setLayersSheetOpen(true) },
                     onOpenSettings = { vm.setSettingsDialogOpen(true) },
                     onComingSoon = showComingSoon,
@@ -289,6 +295,8 @@ fun CadDraftingScreen(
                         viewport = state.viewport,
                         renderBuffer = state.renderBuffer,
                         command = state.command,
+                        selectedCount = state.stats.selectedCount,
+                        blockGhostSegments = state.blockGhostSegments,
                         activeSnap = state.activeSnap,
                         units = state.stats.units,
                         showGrid = state.showGrid,
@@ -300,6 +308,7 @@ fun CadDraftingScreen(
                         onResolveDraftingPoint = vm::resolveDraftingPoint,
                         onHoverCoordsChanged = vm::onHoverCoordsChanged,
                         onStylusCommit = vm::onStylusCommit,
+                        onSelectInRect = vm::selectInRect,
                         onRevcloudDragStart = vm::onRevcloudDragStart,
                         onRevcloudDragMove = vm::onRevcloudDragMove,
                         onRevcloudDragEnd = vm::onRevcloudDragEnd,
@@ -317,9 +326,13 @@ fun CadDraftingScreen(
                         onSetPolygonSides = vm::setPolygonSides,
                         onTogglePolygonCircumscribed = vm::togglePolygonCircumscribed,
                         onSetHatchPickMode = vm::setHatchPickMode,
-                        onSetHatchPattern = vm::setHatchPattern,
+                        onUndoHatchPick = vm::undoHatchPick,
+                        onOpenHatchDialog = vm::openHatchDialog,
                         onApplyHatch = vm::applyHatch,
                         onCancelHatch = vm::cancelHatch,
+                        onOpenBlockDialog = { vm.openBlockDialog(state.blockDialogTab) },
+                        onFinishBlockSelect = vm::finishBlockSelect,
+                        onCancelBlockAction = vm::cancelCommand,
                         onToggleBreakAtSinglePoint = vm::toggleBreakAtSinglePoint,
                         onToggleScaleRefMode = vm::toggleScaleRefMode,
                         onApplyScale = vm::applyScale,
@@ -428,8 +441,56 @@ fun CadDraftingScreen(
             onUpdateStyle = vm::updateEntityStyle,
             onUpdateGeometry = vm::updateEntityGeometry,
             onUpdateHatch = vm::updateHatchProperties,
+            onUpdateBlock = vm::updateBlockReference,
+            onExplode = vm::explodeEntityById,
             onErase = vm::eraseSelectedEntity,
             onDismiss = { vm.setPropertiesSheetOpen(false) },
+        )
+    }
+
+    // AutoCAD-style Hatch dialog
+    if (state.showHatchDialog) {
+        HatchDialog(
+            selectedPattern = state.command.hatchPattern,
+            scale = state.command.hatchScale,
+            angleDeg = state.command.hatchAngleDeg,
+            pickedCount = state.command.pickedHatchBoundaries.size,
+            onSelectPattern = vm::setHatchPattern,
+            onSetScale = vm::setHatchScale,
+            onSetAngle = vm::setHatchAngle,
+            onAddPickPoints = vm::startHatchPickPoints,
+            onAddSelectObjects = vm::startHatchSelectObjects,
+            onClearSelection = vm::clearHatchSelection,
+            onPreview = vm::enterHatchPreviewMode,
+            onConfirm = vm::applyHatch,
+            onCancel = vm::cancelHatch,
+        )
+    }
+
+    // Tabbed Make / Insert Block dialog
+    if (state.showBlockDialog) {
+        BlockDialog(
+            activeTab = state.blockDialogTab,
+            blocks = state.blocks,
+            blockName = state.pendingBlockName,
+            basePoint = state.pendingBlockBasePoint,
+            selectedEntityCount = state.stats.selectedCount.toInt(),
+            createMode = state.pendingBlockCreateMode,
+            insertBlockName = state.pendingInsertBlockName,
+            insertScaleX = state.pendingInsertScaleX,
+            insertScaleY = state.pendingInsertScaleY,
+            insertRotationDeg = state.pendingInsertRotationDeg,
+            onSelectTab = vm::setBlockDialogTab,
+            onSetBlockName = vm::setPendingBlockName,
+            onPickBasePoint = vm::startBlockPickBasePoint,
+            onSelectObjects = vm::startBlockSelectObjects,
+            onSetCreateMode = vm::setPendingBlockCreateMode,
+            onCreateBlock = vm::createBlockFromDialog,
+            onSelectInsertBlock = vm::selectInsertBlockName,
+            onDeleteBlockDefinition = vm::deleteBlockDefinition,
+            onSetInsertParams = vm::setInsertBlockParams,
+            onStartInsertPlacement = vm::startBlockInsertPlacement,
+            onDismiss = vm::dismissBlockDialog,
         )
     }
 

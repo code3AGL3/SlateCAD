@@ -2,6 +2,7 @@ package com.s25cad.state
 
 import com.s25cad.core.HatchBoundary
 import com.s25cad.core.HatchPattern
+import com.s25cad.core.HatchPreview
 import com.s25cad.core.Point2D
 
 enum class ToolGroup(val label: String) {
@@ -28,14 +29,19 @@ enum class ArrayMode(val shortLabel: String) {
     POLAR("Polar"),
 }
 
+enum class BlockDialogTab {
+    MAKE,
+    INSERT,
+}
+
 enum class DraftingTool(
     val label: String,
     val group: ToolGroup,
     val shortHint: String,
 ) {
-    SELECT("Select", ToolGroup.SELECT, "Tap entity to select"),
+    SELECT("Select", ToolGroup.SELECT, "Tap entity or drag box (Blue=Window / Green=Crossing)"),
 
-    // Draw tools
+    // Draw tools (all 14 classic AutoCAD Draw rail items wired!)
     LINE("Line", ToolGroup.DRAW, "Tap start point"),
     XLINE("XLine", ToolGroup.DRAW, "Tap origin (or H / V / A)"),
     POLYLINE("Polyline", ToolGroup.DRAW, "Tap vertices · Confirm to finish"),
@@ -46,8 +52,11 @@ enum class DraftingTool(
     REVCLOUD("Revcloud", ToolGroup.DRAW, "Drag path or tap points · Enter to finish"),
     SPLINE("Spline", ToolGroup.DRAW, "Tap fit points · Enter to finish"),
     ELLIPSE("Ellipse", ToolGroup.DRAW, "Tap center point"),
+    BLOCK_INSERT("Insert Block", ToolGroup.DRAW, "Tap insertion point for block"),
+    BLOCK_PICK_BASE("Block Base Pt", ToolGroup.DRAW, "Tap base point for block"),
+    BLOCK_SELECT("Block Objects", ToolGroup.DRAW, "Select entities for block (tap or drag box)"),
     POINT("Point", ToolGroup.DRAW, "Tap location to place point"),
-    HATCH("Hatch", ToolGroup.DRAW, "Pick internal point or select closed object"),
+    HATCH("Hatch", ToolGroup.DRAW, "Pick regions or select closed objects"),
     TEXT("Text", ToolGroup.DRAW, "Tap insertion point"),
 
     // Modify tools (all 17 classic AutoCAD Modify rail items wired)
@@ -135,7 +144,8 @@ data class ActiveCommandState(
     val hatchPattern: HatchPattern = HatchPattern.ANSI31,
     val hatchScale: Double = 1.0,
     val hatchAngleDeg: Double = 0.0,
-    val hatchPreview: HatchBoundary? = null,
+    val pickedHatchBoundaries: List<HatchBoundary> = emptyList(),
+    val hatchPreviewData: HatchPreview? = null,
     val xlineMode: XLineMode = XLineMode.TWO_POINT,
     val xlineAngleDeg: Double = 0.0,
     val polygonSides: Int = 6,
@@ -145,4 +155,18 @@ data class ActiveCommandState(
     val statusPrompt: String = DraftingTool.SELECT.shortHint,
 ) {
     val basePoint: Point2D? get() = points.lastOrNull()
+
+    /** True in Select or object-selection stages where drag-box Blue Window / Green Crossing is active. */
+    fun supportsSelectionBox(selectedCount: UInt): Boolean = when (tool) {
+        DraftingTool.SELECT, DraftingTool.JOIN, DraftingTool.BLOCK_SELECT -> true
+        DraftingTool.HATCH -> hatchPickMode == HatchPickMode.SELECT_OBJECT
+        DraftingTool.MOVE,
+        DraftingTool.COPY,
+        DraftingTool.ROTATE,
+        DraftingTool.MIRROR,
+        DraftingTool.SCALE,
+        DraftingTool.ARRAY -> selectedCount == 0u
+        DraftingTool.ERASE, DraftingTool.EXPLODE -> true
+        else -> false
+    }
 }

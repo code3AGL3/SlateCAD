@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::block::{self, BlockDefinition};
 use crate::entity::{Entity2D, EntityGeometry, EntityId};
 use crate::geometry;
 use crate::layer::Layer;
@@ -29,6 +30,7 @@ fn entity_segments(entity: &Entity2D) -> Vec<(Point2D, Point2D)> {
 }
 
 /// Real-time Object Snap query backed by the R*-tree spatial index.
+#[allow(clippy::too_many_arguments)]
 pub fn find_snap(
     cursor: Point2D,
     tolerance_world: f64,
@@ -37,6 +39,7 @@ pub fn find_snap(
     entities: &HashMap<EntityId, Entity2D>,
     layers: &HashMap<u32, Layer>,
     spatial: &SpatialIndex,
+    blocks: &BTreeMap<String, BlockDefinition>,
 ) -> Option<SnapResult> {
     if snap_mask == 0 || tolerance_world <= 0.0 {
         return None;
@@ -310,6 +313,117 @@ pub fn find_snap(
                 }
             }
             EntityGeometry::Hatch { .. } => {}
+            EntityGeometry::BlockReference { insert, .. } => {
+                if snap_mask & snap_flags::INSERTION != 0 {
+                    consider(*insert, SnapKind::Insertion, e.id, 1);
+                }
+                let children = block::expand_block_reference(e, blocks);
+                for ch in &children {
+                    match &ch.geometry {
+                        EntityGeometry::Line { start, end } => {
+                            if snap_mask & snap_flags::ENDPOINT != 0 {
+                                consider(*start, SnapKind::Endpoint, e.id, 1);
+                                consider(*end, SnapKind::Endpoint, e.id, 1);
+                            }
+                            if snap_mask & snap_flags::MIDPOINT != 0 {
+                                consider(start.midpoint(*end), SnapKind::Midpoint, e.id, 2);
+                            }
+                        }
+                        EntityGeometry::Polyline { points, closed } => {
+                            if snap_mask & snap_flags::ENDPOINT != 0 {
+                                for p in points {
+                                    consider(*p, SnapKind::Endpoint, e.id, 1);
+                                }
+                            }
+                            if snap_mask & snap_flags::MIDPOINT != 0 {
+                                for w in points.windows(2) {
+                                    consider(w[0].midpoint(w[1]), SnapKind::Midpoint, e.id, 2);
+                                }
+                                if *closed && points.len() >= 2 {
+                                    consider(
+                                        points.last().unwrap().midpoint(points[0]),
+                                        SnapKind::Midpoint,
+                                        e.id,
+                                        2,
+                                    );
+                                }
+                            }
+                        }
+                        EntityGeometry::Rectangle { p1, p2 } => {
+                            let c = geometry::rect_corners(*p1, *p2);
+                            if snap_mask & snap_flags::ENDPOINT != 0 {
+                                for pt in c {
+                                    consider(pt, SnapKind::Endpoint, e.id, 1);
+                                }
+                            }
+                            if snap_mask & snap_flags::MIDPOINT != 0 {
+                                for i in 0..4 {
+                                    consider(
+                                        c[i].midpoint(c[(i + 1) % 4]),
+                                        SnapKind::Midpoint,
+                                        e.id,
+                                        2,
+                                    );
+                                }
+                            }
+                            if snap_mask & snap_flags::CENTER != 0 {
+                                consider(c[0].midpoint(c[2]), SnapKind::Center, e.id, 3);
+                            }
+                        }
+                        EntityGeometry::Circle { center, radius } => {
+                            if snap_mask & snap_flags::CENTER != 0 {
+                                consider(*center, SnapKind::Center, e.id, 2);
+                            }
+                            if snap_mask & snap_flags::QUADRANT != 0 {
+                                for q in [
+                                    center.add(*radius, 0.0),
+                                    center.add(0.0, *radius),
+                                    center.add(-*radius, 0.0),
+                                    center.add(0.0, -*radius),
+                                ] {
+                                    consider(q, SnapKind::Quadrant, e.id, 3);
+                                }
+                            }
+                        }
+                        EntityGeometry::Arc {
+                            center,
+                            radius,
+                            start_angle,
+                            end_angle,
+                        } => {
+                            if snap_mask & snap_flags::CENTER != 0 {
+                                consider(*center, SnapKind::Center, e.id, 2);
+                            }
+                            if snap_mask & snap_flags::ENDPOINT != 0 {
+                                consider(
+                                    Point2D::new(
+                                        center.x + radius * start_angle.cos(),
+                                        center.y + radius * start_angle.sin(),
+                                    ),
+                                    SnapKind::Endpoint,
+                                    e.id,
+                                    1,
+                                );
+                                consider(
+                                    Point2D::new(
+                                        center.x + radius * end_angle.cos(),
+                                        center.y + radius * end_angle.sin(),
+                                    ),
+                                    SnapKind::Endpoint,
+                                    e.id,
+                                    1,
+                                );
+                            }
+                        }
+                        EntityGeometry::Point { position } => {
+                            if snap_mask & snap_flags::NODE != 0 {
+                                consider(*position, SnapKind::Node, e.id, 1);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
     }
 

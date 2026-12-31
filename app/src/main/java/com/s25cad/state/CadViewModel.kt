@@ -6,11 +6,14 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.s25cad.core.BlockCreateMode
+import com.s25cad.core.BlockSummary
 import com.s25cad.core.CadEngine
 import com.s25cad.core.CadException
 import com.s25cad.core.CadFileVersion
 import com.s25cad.core.DocumentStats
 import com.s25cad.core.EntityProperties
+import com.s25cad.core.HatchBoundary
 import com.s25cad.core.HatchPattern
 import com.s25cad.core.Layer
 import com.s25cad.core.LineTypeKind
@@ -48,7 +51,7 @@ data class CadUiState(
         canRedo = false,
         orthoEnabled = false,
         osnapEnabled = true,
-        osnapMask = 0xFFu,
+        osnapMask = 0x1FFu,
         units = UnitSystem.MILLIMETERS,
         dirty = false,
         activeColorOverride = null,
@@ -59,6 +62,7 @@ data class CadUiState(
         dimExtOffset = 0.625,
     ),
     val layers: List<Layer> = emptyList(),
+    val blocks: List<BlockSummary> = emptyList(),
     val command: ActiveCommandState = ActiveCommandState(),
     val activeSnap: SnapResult? = null,
     val selectedProps: EntityProperties? = null,
@@ -68,6 +72,18 @@ data class CadUiState(
     val showLayersSheet: Boolean = false,
     val showPropertiesSheet: Boolean = false,
     val showSettingsDialog: Boolean = false,
+    val showHatchDialog: Boolean = false,
+    val isHatchPreviewMode: Boolean = false,
+    val showBlockDialog: Boolean = false,
+    val blockDialogTab: BlockDialogTab = BlockDialogTab.MAKE,
+    val pendingBlockName: String = "Block1",
+    val pendingBlockBasePoint: Point2D = Point2D(0.0, 0.0),
+    val pendingBlockCreateMode: BlockCreateMode = BlockCreateMode.CONVERT_TO_BLOCK,
+    val pendingInsertBlockName: String? = null,
+    val pendingInsertScaleX: Double = 1.0,
+    val pendingInsertScaleY: Double = 1.0,
+    val pendingInsertRotationDeg: Double = 0.0,
+    val blockGhostSegments: List<Float> = emptyList(),
     val showTextPromptAt: Point2D? = null,
     val numericDialogMode: NumericInputMode? = null,
     val radialMenuCenter: Pair<Float, Float>? = null,
@@ -163,11 +179,35 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTool(tool: DraftingTool) {
+        if (tool == DraftingTool.HATCH) {
+            _uiState.update {
+                it.copy(
+                    command = ActiveCommandState(tool = DraftingTool.HATCH, statusPrompt = DraftingTool.HATCH.shortHint),
+                    activeSnap = null,
+                    radialMenuCenter = null,
+                    showPropertiesSheet = false,
+                    showHatchDialog = true,
+                    isHatchPreviewMode = false,
+                    blockGhostSegments = emptyList(),
+                    statusMessage = null,
+                )
+            }
+            return
+        }
+        if (tool == DraftingTool.BLOCK_INSERT) {
+            val defaultTab = if (_uiState.value.blocks.isNotEmpty()) BlockDialogTab.INSERT else BlockDialogTab.MAKE
+            openBlockDialog(defaultTab)
+            return
+        }
         _uiState.update {
             it.copy(
                 command = ActiveCommandState(tool = tool, statusPrompt = tool.shortHint),
                 activeSnap = null,
                 radialMenuCenter = null,
+                showHatchDialog = false,
+                isHatchPreviewMode = false,
+                showBlockDialog = false,
+                blockGhostSegments = emptyList(),
                 statusMessage = null,
             )
         }
@@ -224,6 +264,10 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 activeSnap = null,
                 selectedProps = null,
                 showPropertiesSheet = false,
+                showHatchDialog = false,
+                isHatchPreviewMode = false,
+                showBlockDialog = false,
+                blockGhostSegments = emptyList(),
                 radialMenuCenter = null,
                 showTextPromptAt = null,
                 numericDialogMode = null,
@@ -236,6 +280,14 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val cmd = state.command
         when (cmd.tool) {
+            DraftingTool.HATCH -> {
+                if (cmd.pickedHatchBoundaries.isNotEmpty()) {
+                    applyHatch()
+                } else {
+                    cancelCommand()
+                }
+            }
+            DraftingTool.BLOCK_SELECT -> finishBlockSelect()
             DraftingTool.POLYLINE -> {
                 if (cmd.points.size >= 2) {
                     runEngineOp("Polyline created") {
@@ -313,15 +365,26 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        if (state.activeSnap != snap) {
-            _uiState.update { it.copy(activeSnap = snap) }
+        val ghost = if (state.command.tool == DraftingTool.BLOCK_INSERT && !state.pendingInsertBlockName.isNullOrBlank()) {
+            engine.previewBlockInsert(
+                blockName = state.pendingInsertBlockName,
+                insertPoint = pt,
+                scaleX = state.pendingInsertScaleX,
+                scaleY = state.pendingInsertScaleY,
+                rotationRad = state.pendingInsertRotationDeg * PI / 180.0,
+            )
+        } else {
+            emptyList()
+        }
+        if (state.activeSnap != snap || ghost != state.blockGhostSegments) {
+            _uiState.update { it.copy(activeSnap = snap, blockGhostSegments = ghost) }
         }
         return pt to snap
     }
 
     fun onHoverExit() {
-        if (_uiState.value.activeSnap != null) {
-            _uiState.update { it.copy(activeSnap = null) }
+        if (_uiState.value.activeSnap != null || _uiState.value.blockGhostSegments.isNotEmpty()) {
+            _uiState.update { it.copy(activeSnap = null, blockGhostSegments = emptyList()) }
         }
     }
 
@@ -334,15 +397,63 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
 
         when (cmd.tool) {
             DraftingTool.SELECT -> {
-                val hit = engine.selectAt(rawWorld, tolWorld, additive = false)
-                val props = if (hit != null) engine.getSelectedProperties() else null
+                val hit = engine.selectAt(rawWorld, tolWorld, additive = true)
+                if (hit == null) {
+                    engine.clearSelection()
+                    _uiState.update {
+                        it.copy(
+                            selectedProps = null,
+                            showPropertiesSheet = false,
+                        )
+                    }
+                    refreshAll()
+                } else {
+                    refreshAll()
+                    val count = _uiState.value.stats.selectedCount
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = if (count > 0u) "Selected $count entit${if (count == 1u) "y" else "ies"}" else "Deselected",
+                            commandPromptHistory = "$count selected",
+                        )
+                    }
+                }
+            }
+
+            DraftingTool.BLOCK_PICK_BASE -> {
                 _uiState.update {
                     it.copy(
-                        selectedProps = props,
-                        showPropertiesSheet = props != null,
+                        pendingBlockBasePoint = pt,
+                        showBlockDialog = true,
+                        blockDialogTab = BlockDialogTab.MAKE,
+                        command = ActiveCommandState(tool = DraftingTool.SELECT, statusPrompt = DraftingTool.SELECT.shortHint),
                     )
                 }
-                refreshAll()
+            }
+
+            DraftingTool.BLOCK_SELECT -> {
+                val hit = engine.selectAt(rawWorld, tolWorld, additive = true)
+                if (hit != null) {
+                    refreshAll()
+                    val count = _uiState.value.stats.selectedCount
+                    _uiState.update {
+                        it.copy(command = cmd.copy(statusPrompt = "$count selected · Tap Done"))
+                    }
+                }
+            }
+
+            DraftingTool.BLOCK_INSERT -> {
+                val bname = state.pendingInsertBlockName
+                if (!bname.isNullOrBlank()) {
+                    runEngineOp("Inserted block '$bname'") {
+                        engine.insertBlock(
+                            blockName = bname,
+                            insertPoint = pt,
+                            scaleX = state.pendingInsertScaleX,
+                            scaleY = state.pendingInsertScaleY,
+                            rotationRad = state.pendingInsertRotationDeg * PI / 180.0,
+                        )
+                    }
+                }
             }
 
             DraftingTool.LINE -> {
@@ -637,7 +748,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 val isCopy = cmd.tool == DraftingTool.COPY
                 val sel = engine.getSelectedIds()
                 if (sel.isEmpty()) {
-                    val hit = engine.selectAt(rawWorld, tolWorld, additive = false)
+                    val hit = engine.selectAt(rawWorld, tolWorld, additive = true)
                     if (hit != null) {
                         _uiState.update { it.copy(command = cmd.copy(statusPrompt = "Tap base point")) }
                         refreshAll()
@@ -662,7 +773,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             DraftingTool.ROTATE -> {
                 val sel = engine.getSelectedIds()
                 if (sel.isEmpty()) {
-                    val hit = engine.selectAt(rawWorld, tolWorld, additive = false)
+                    val hit = engine.selectAt(rawWorld, tolWorld, additive = true)
                     if (hit != null) {
                         _uiState.update { it.copy(command = cmd.copy(statusPrompt = "Tap pivot center")) }
                         refreshAll()
@@ -683,7 +794,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             DraftingTool.MIRROR -> {
                 val sel = engine.getSelectedIds()
                 if (sel.isEmpty()) {
-                    val hit = engine.selectAt(rawWorld, tolWorld, additive = false)
+                    val hit = engine.selectAt(rawWorld, tolWorld, additive = true)
                     if (hit != null) {
                         _uiState.update { it.copy(command = cmd.copy(statusPrompt = "Tap first mirror axis point")) }
                         refreshAll()
@@ -700,14 +811,40 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             DraftingTool.HATCH -> {
+                if (state.isHatchPreviewMode) {
+                    returnFromHatchPreview()
+                    return
+                }
                 if (cmd.hatchPickMode == HatchPickMode.PICK_POINT) {
-                    val b = engine.findHatchBoundaryAt(rawWorld)
-                    if (b != null) {
+                    val existingIdx = cmd.pickedHatchBoundaries.indexOfFirst { b ->
+                        pointInHatchLoop(rawWorld, b)
+                    }
+                    if (existingIdx >= 0) {
+                        val updated = cmd.pickedHatchBoundaries.toMutableList().apply { removeAt(existingIdx) }
+                        val prev = if (updated.isNotEmpty()) {
+                            engine.previewHatchBoundaries(updated, cmd.hatchPattern, cmd.hatchScale, cmd.hatchAngleDeg)
+                        } else null
                         _uiState.update {
                             it.copy(
                                 command = cmd.copy(
-                                    hatchPreview = b,
-                                    statusPrompt = "Boundary found (${b.islands.size} island${if (b.islands.size == 1) "" else "s"}) · Tap Apply",
+                                    pickedHatchBoundaries = updated,
+                                    hatchPreviewData = prev,
+                                    statusPrompt = "Removed region · Picked: ${updated.size}",
+                                ),
+                            )
+                        }
+                        return
+                    }
+                    val b = engine.findHatchBoundaryAt(rawWorld)
+                    if (b != null) {
+                        val updated = cmd.pickedHatchBoundaries + b
+                        val prev = engine.previewHatchBoundaries(updated, cmd.hatchPattern, cmd.hatchScale, cmd.hatchAngleDeg)
+                        _uiState.update {
+                            it.copy(
+                                command = cmd.copy(
+                                    pickedHatchBoundaries = updated,
+                                    hatchPreviewData = prev,
+                                    statusPrompt = "Picked: ${updated.size} · Tap Apply or Options",
                                 ),
                             )
                         }
@@ -717,14 +854,28 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     val hit = engine.selectAt(rawWorld, tolWorld, additive = true)
                     if (hit != null) {
-                        val b = engine.findHatchBoundaryFromSelected()
-                        _uiState.update {
-                            it.copy(
-                                command = cmd.copy(
-                                    hatchPreview = b,
-                                    statusPrompt = if (b != null) "Closed loop ready · Tap Apply" else "Select closed Polyline/Rect/Circle",
-                                ),
-                            )
+                        val b = engine.findHatchBoundaryFromIds(listOf(hit))
+                        if (b != null) {
+                            val dupIdx = cmd.pickedHatchBoundaries.indexOfFirst { sameHatchBoundary(it, b) }
+                            val updated = if (dupIdx >= 0) {
+                                cmd.pickedHatchBoundaries.toMutableList().apply { removeAt(dupIdx) }
+                            } else {
+                                cmd.pickedHatchBoundaries + b
+                            }
+                            val prev = if (updated.isNotEmpty()) {
+                                engine.previewHatchBoundaries(updated, cmd.hatchPattern, cmd.hatchScale, cmd.hatchAngleDeg)
+                            } else null
+                            _uiState.update {
+                                it.copy(
+                                    command = cmd.copy(
+                                        pickedHatchBoundaries = updated,
+                                        hatchPreviewData = prev,
+                                        statusPrompt = "Picked: ${updated.size} closed loop${if (updated.size == 1) "" else "s"}",
+                                    ),
+                                )
+                            }
+                        } else {
+                            _uiState.update { it.copy(statusMessage = "Select a closed Polyline, Rectangle, Circle, or Ellipse") }
                         }
                         refreshAll()
                     }
@@ -1102,16 +1253,28 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                         statusMessage = "Reference scale: ${"%.3f".format(factor)}× · Tap Apply",
                     )
                 }
-                NumericInputMode.HATCH_SCALE -> state.copy(
-                    command = cmd.copy(hatchScale = value.coerceAtLeast(0.01)),
-                    numericDialogMode = null,
-                    statusMessage = "Hatch scale: ${value}×",
-                )
-                NumericInputMode.HATCH_ANGLE -> state.copy(
-                    command = cmd.copy(hatchAngleDeg = ((value % 360.0) + 360.0) % 360.0),
-                    numericDialogMode = null,
-                    statusMessage = "Hatch angle: ${value}°",
-                )
+                NumericInputMode.HATCH_SCALE -> {
+                    val s = value.coerceAtLeast(0.01)
+                    val prev = if (cmd.pickedHatchBoundaries.isNotEmpty()) {
+                        engine.previewHatchBoundaries(cmd.pickedHatchBoundaries, cmd.hatchPattern, s, cmd.hatchAngleDeg)
+                    } else null
+                    state.copy(
+                        command = cmd.copy(hatchScale = s, hatchPreviewData = prev),
+                        numericDialogMode = null,
+                        statusMessage = "Hatch scale: ${s}×",
+                    )
+                }
+                NumericInputMode.HATCH_ANGLE -> {
+                    val a = ((value % 360.0) + 360.0) % 360.0
+                    val prev = if (cmd.pickedHatchBoundaries.isNotEmpty()) {
+                        engine.previewHatchBoundaries(cmd.pickedHatchBoundaries, cmd.hatchPattern, cmd.hatchScale, a)
+                    } else null
+                    state.copy(
+                        command = cmd.copy(hatchAngleDeg = a, hatchPreviewData = prev),
+                        numericDialogMode = null,
+                        statusMessage = "Hatch angle: ${a}°",
+                    )
+                }
                 NumericInputMode.ARRAY_ROWS -> state.copy(
                     command = cmd.copy(arrayRows = value.roundToInt().coerceIn(1, 50)),
                     numericDialogMode = null,
@@ -1140,46 +1303,343 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Hatch & New Modify Tool Actions ----
+    // ---- Hatch Dialog, Multi-Pick & Live Preview Actions ----
+
+    fun openHatchDialog() {
+        _uiState.update { it.copy(showHatchDialog = true, isHatchPreviewMode = false) }
+    }
+
+    fun startHatchPickPoints() {
+        _uiState.update {
+            it.copy(
+                showHatchDialog = false,
+                isHatchPreviewMode = false,
+                command = it.command.copy(
+                    tool = DraftingTool.HATCH,
+                    hatchPickMode = HatchPickMode.PICK_POINT,
+                    statusPrompt = "Tap inside closed regions (Picked: ${it.command.pickedHatchBoundaries.size})",
+                ),
+            )
+        }
+    }
+
+    fun startHatchSelectObjects() {
+        _uiState.update {
+            it.copy(
+                showHatchDialog = false,
+                isHatchPreviewMode = false,
+                command = it.command.copy(
+                    tool = DraftingTool.HATCH,
+                    hatchPickMode = HatchPickMode.SELECT_OBJECT,
+                    statusPrompt = "Select or drag box over closed objects (Picked: ${it.command.pickedHatchBoundaries.size})",
+                ),
+            )
+        }
+    }
+
+    fun enterHatchPreviewMode() {
+        val cmd = _uiState.value.command
+        if (cmd.pickedHatchBoundaries.isEmpty()) return
+        val prev = engine.previewHatchBoundaries(cmd.pickedHatchBoundaries, cmd.hatchPattern, cmd.hatchScale, cmd.hatchAngleDeg)
+        _uiState.update {
+            it.copy(
+                showHatchDialog = false,
+                isHatchPreviewMode = true,
+                command = cmd.copy(hatchPreviewData = prev, statusPrompt = "Hatch Preview · Tap screen or Back to return"),
+            )
+        }
+    }
+
+    fun returnFromHatchPreview() {
+        _uiState.update { it.copy(isHatchPreviewMode = false, showHatchDialog = true) }
+    }
+
+    fun undoHatchPick() {
+        _uiState.update { state ->
+            val cmd = state.command
+            if (cmd.pickedHatchBoundaries.isEmpty()) return@update state
+            val updated = cmd.pickedHatchBoundaries.dropLast(1)
+            val prev = if (updated.isNotEmpty()) {
+                engine.previewHatchBoundaries(updated, cmd.hatchPattern, cmd.hatchScale, cmd.hatchAngleDeg)
+            } else null
+            state.copy(
+                command = cmd.copy(
+                    pickedHatchBoundaries = updated,
+                    hatchPreviewData = prev,
+                    statusPrompt = "Picked: ${updated.size}",
+                ),
+            )
+        }
+    }
+
+    fun clearHatchSelection() {
+        _uiState.update {
+            it.copy(
+                command = it.command.copy(
+                    pickedHatchBoundaries = emptyList(),
+                    hatchPreviewData = null,
+                    statusPrompt = DraftingTool.HATCH.shortHint,
+                ),
+            )
+        }
+    }
 
     fun setHatchPickMode(mode: HatchPickMode) {
         _uiState.update {
             it.copy(
                 command = it.command.copy(
                     hatchPickMode = mode,
-                    hatchPreview = if (mode == HatchPickMode.SELECT_OBJECT) engine.findHatchBoundaryFromSelected() else null,
-                    statusPrompt = if (mode == HatchPickMode.PICK_POINT) "Tap inside closed region" else "Select closed Polyline/Rect/Circle",
+                    statusPrompt = if (mode == HatchPickMode.PICK_POINT) {
+                        "Tap inside closed region"
+                    } else {
+                        "Select closed Polyline/Rect/Circle"
+                    },
                 ),
             )
         }
     }
 
     fun setHatchPattern(pattern: HatchPattern) {
-        _uiState.update { it.copy(command = it.command.copy(hatchPattern = pattern)) }
+        _uiState.update { state ->
+            val cmd = state.command
+            val prev = if (cmd.pickedHatchBoundaries.isNotEmpty()) {
+                engine.previewHatchBoundaries(cmd.pickedHatchBoundaries, pattern, cmd.hatchScale, cmd.hatchAngleDeg)
+            } else null
+            state.copy(command = cmd.copy(hatchPattern = pattern, hatchPreviewData = prev))
+        }
+    }
+
+    fun setHatchScale(scale: Double) {
+        val clamped = scale.coerceAtLeast(0.01)
+        _uiState.update { state ->
+            val cmd = state.command
+            val prev = if (cmd.pickedHatchBoundaries.isNotEmpty()) {
+                engine.previewHatchBoundaries(cmd.pickedHatchBoundaries, cmd.hatchPattern, clamped, cmd.hatchAngleDeg)
+            } else null
+            state.copy(command = cmd.copy(hatchScale = clamped, hatchPreviewData = prev))
+        }
+    }
+
+    fun setHatchAngle(angleDeg: Double) {
+        val norm = ((angleDeg % 360.0) + 360.0) % 360.0
+        _uiState.update { state ->
+            val cmd = state.command
+            val prev = if (cmd.pickedHatchBoundaries.isNotEmpty()) {
+                engine.previewHatchBoundaries(cmd.pickedHatchBoundaries, cmd.hatchPattern, cmd.hatchScale, norm)
+            } else null
+            state.copy(command = cmd.copy(hatchAngleDeg = norm, hatchPreviewData = prev))
+        }
     }
 
     fun applyHatch() {
         val cmd = _uiState.value.command
-        val preview = cmd.hatchPreview ?: return
-        runEngineOp("Hatch created (${cmd.hatchPattern.name})") {
-            engine.addHatch(preview.outerLoop, preview.islands, cmd.hatchPattern, cmd.hatchScale, cmd.hatchAngleDeg)
+        if (cmd.pickedHatchBoundaries.isEmpty()) return
+        val count = cmd.pickedHatchBoundaries.size
+        runEngineOp("Created $count hatch${if (count == 1) "" else "es"} (${cmd.hatchPattern.name})") {
+            engine.addHatchesBatch(cmd.pickedHatchBoundaries, cmd.hatchPattern, cmd.hatchScale, cmd.hatchAngleDeg)
         }
         _uiState.update {
             it.copy(
-                command = cmd.copy(hatchPreview = null, statusPrompt = DraftingTool.HATCH.shortHint),
+                showHatchDialog = false,
+                isHatchPreviewMode = false,
+                command = ActiveCommandState(tool = DraftingTool.SELECT, statusPrompt = DraftingTool.SELECT.shortHint),
             )
         }
     }
 
     fun cancelHatch() {
         _uiState.update {
-            it.copy(command = it.command.copy(hatchPreview = null, statusPrompt = DraftingTool.HATCH.shortHint))
+            it.copy(
+                showHatchDialog = false,
+                isHatchPreviewMode = false,
+                command = ActiveCommandState(tool = DraftingTool.SELECT, statusPrompt = DraftingTool.SELECT.shortHint),
+            )
         }
     }
 
     fun updateHatchProperties(entityId: ULong, pattern: HatchPattern, scale: Double, angleDeg: Double) {
         runEngineOp("Hatch updated") {
             engine.updateHatchProperties(entityId, pattern, scale, angleDeg)
+        }
+    }
+
+    // ---- Block System Actions ----
+
+    fun openBlockDialog(tab: BlockDialogTab = BlockDialogTab.MAKE) {
+        val blocks = engine.listBlocks()
+        _uiState.update { state ->
+            val pickedName = state.pendingInsertBlockName?.takeIf { cur -> blocks.any { it.name == cur } }
+                ?: blocks.firstOrNull()?.name
+            state.copy(
+                blocks = blocks,
+                showBlockDialog = true,
+                blockDialogTab = tab,
+                pendingInsertBlockName = pickedName,
+                blockGhostSegments = emptyList(),
+            )
+        }
+    }
+
+    fun dismissBlockDialog() {
+        _uiState.update {
+            it.copy(
+                showBlockDialog = false,
+                blockGhostSegments = emptyList(),
+            )
+        }
+    }
+
+    fun setBlockDialogTab(tab: BlockDialogTab) {
+        _uiState.update { it.copy(blockDialogTab = tab) }
+    }
+
+    fun setPendingBlockName(name: String) {
+        _uiState.update { it.copy(pendingBlockName = name) }
+    }
+
+    fun setPendingBlockCreateMode(mode: BlockCreateMode) {
+        _uiState.update { it.copy(pendingBlockCreateMode = mode) }
+    }
+
+    fun startBlockPickBasePoint() {
+        _uiState.update {
+            it.copy(
+                showBlockDialog = false,
+                command = ActiveCommandState(tool = DraftingTool.BLOCK_PICK_BASE, statusPrompt = DraftingTool.BLOCK_PICK_BASE.shortHint),
+            )
+        }
+    }
+
+    fun startBlockSelectObjects() {
+        _uiState.update {
+            it.copy(
+                showBlockDialog = false,
+                command = ActiveCommandState(tool = DraftingTool.BLOCK_SELECT, statusPrompt = DraftingTool.BLOCK_SELECT.shortHint),
+            )
+        }
+    }
+
+    fun finishBlockSelect() {
+        _uiState.update {
+            it.copy(
+                showBlockDialog = true,
+                blockDialogTab = BlockDialogTab.MAKE,
+                command = ActiveCommandState(tool = DraftingTool.SELECT, statusPrompt = DraftingTool.SELECT.shortHint),
+            )
+        }
+    }
+
+    fun createBlockFromDialog() {
+        val state = _uiState.value
+        val name = state.pendingBlockName.trim()
+        val ids = engine.getSelectedIds()
+        if (name.isEmpty() || ids.isEmpty()) return
+        runEngineOp("Block '$name' created") {
+            engine.createBlock(name, state.pendingBlockBasePoint, ids, state.pendingBlockCreateMode)
+        }
+        val nextIndex = engine.listBlocks().size + 1
+        _uiState.update {
+            it.copy(
+                showBlockDialog = false,
+                pendingBlockName = "Block$nextIndex",
+                pendingInsertBlockName = name,
+                command = ActiveCommandState(tool = DraftingTool.SELECT, statusPrompt = DraftingTool.SELECT.shortHint),
+            )
+        }
+    }
+
+    fun selectInsertBlockName(name: String) {
+        _uiState.update { it.copy(pendingInsertBlockName = name) }
+    }
+
+    fun setInsertBlockParams(scaleX: Double, scaleY: Double, rotationDeg: Double) {
+        _uiState.update {
+            it.copy(
+                pendingInsertScaleX = scaleX,
+                pendingInsertScaleY = scaleY,
+                pendingInsertRotationDeg = rotationDeg,
+            )
+        }
+    }
+
+    fun startBlockInsertPlacement() {
+        val name = _uiState.value.pendingInsertBlockName ?: return
+        _uiState.update {
+            it.copy(
+                showBlockDialog = false,
+                command = ActiveCommandState(tool = DraftingTool.BLOCK_INSERT, statusPrompt = "Tap insertion point for '$name' (Esc to finish)"),
+            )
+        }
+    }
+
+    fun deleteBlockDefinition(name: String) {
+        runEngineOp("Block '$name' deleted") {
+            engine.deleteBlockDefinition(name)
+        }
+    }
+
+    fun updateBlockReference(entityId: ULong, insert: Point2D, scaleX: Double, scaleY: Double, rotationRad: Double) {
+        runEngineOp("Block updated") {
+            engine.updateBlockReference(entityId, insert, scaleX, scaleY, rotationRad)
+        }
+    }
+
+    fun explodeEntityById(entityId: ULong) {
+        runEngineOp("Block exploded") {
+            engine.explodeEntities(listOf(entityId))
+        }
+        _uiState.update { it.copy(showPropertiesSheet = false, selectedProps = null) }
+    }
+
+    // ---- AutoCAD Blue Window / Green Crossing Selection ----
+
+    fun selectInRect(corner1: Point2D, corner2: Point2D, crossing: Boolean) {
+        val matched = engine.selectInRect(corner1, corner2, crossing, additive = true)
+        val modeLabel = if (crossing) "Crossing" else "Window"
+        val cmd = _uiState.value.command
+        if (cmd.tool == DraftingTool.HATCH && cmd.hatchPickMode == HatchPickMode.SELECT_OBJECT) {
+            val nextList = cmd.pickedHatchBoundaries.toMutableList()
+            var added = 0
+            for (eid in matched) {
+                val b = engine.findHatchBoundaryFromIds(listOf(eid)) ?: continue
+                if (nextList.none { sameHatchBoundary(it, b) }) {
+                    nextList.add(b)
+                    added++
+                }
+            }
+            val prev = if (nextList.isNotEmpty()) {
+                engine.previewHatchBoundaries(nextList, cmd.hatchPattern, cmd.hatchScale, cmd.hatchAngleDeg)
+            } else null
+            refreshAll()
+            _uiState.update {
+                it.copy(
+                    command = cmd.copy(
+                        pickedHatchBoundaries = nextList,
+                        hatchPreviewData = prev,
+                        statusPrompt = "Picked: ${nextList.size} closed loops",
+                    ),
+                    statusMessage = "$modeLabel: +$added closed region${if (added == 1) "" else "s"}",
+                )
+            }
+            return
+        }
+        refreshAll()
+        val total = _uiState.value.stats.selectedCount
+        val prompt = when (cmd.tool) {
+            DraftingTool.BLOCK_SELECT -> "$total selected · Tap Done"
+            DraftingTool.JOIN -> "$total selected · Tap Join when ready"
+            DraftingTool.MOVE, DraftingTool.COPY -> if (total > 0u) "Tap base point" else cmd.tool.shortHint
+            DraftingTool.ROTATE -> if (total > 0u) "Tap pivot center" else cmd.tool.shortHint
+            DraftingTool.MIRROR -> if (total > 0u) "Tap first mirror axis point" else cmd.tool.shortHint
+            DraftingTool.SCALE -> if (total > 0u) "Tap base point" else cmd.tool.shortHint
+            else -> DraftingTool.SELECT.shortHint
+        }
+        _uiState.update {
+            it.copy(
+                command = cmd.copy(statusPrompt = prompt),
+                statusMessage = "$modeLabel: Selected ${matched.size} ($total total)",
+                commandPromptHistory = "$modeLabel selected ${matched.size} ($total total)",
+            )
         }
     }
 
@@ -1454,6 +1914,8 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             "revcloud", "cloud" -> selectTool(DraftingTool.REVCLOUD)
             "spl", "spline" -> selectTool(DraftingTool.SPLINE)
             "el", "ellipse" -> selectTool(DraftingTool.ELLIPSE)
+            "b", "block" -> openBlockDialog(BlockDialogTab.MAKE)
+            "i", "insert" -> openBlockDialog(BlockDialogTab.INSERT)
             "po", "point" -> selectTool(DraftingTool.POINT)
             "h", "hatch" -> selectTool(DraftingTool.HATCH)
             "t", "text", "dt", "mtext" -> selectTool(DraftingTool.TEXT)
@@ -1796,8 +2258,9 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshStatsAndLayers() {
         val stats = engine.getStats()
         val layers = engine.listLayers()
+        val blocks = engine.listBlocks()
         val props = engine.getSelectedProperties()
-        _uiState.update { it.copy(stats = stats, layers = layers, selectedProps = props) }
+        _uiState.update { it.copy(stats = stats, layers = layers, blocks = blocks, selectedProps = props) }
     }
 
     private fun refreshRenderBuffer() {
@@ -1812,4 +2275,29 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             ?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
+
+    private fun pointInPolygon(pt: Point2D, poly: List<Point2D>): Boolean {
+        if (poly.size < 3) return false
+        var inside = false
+        var j = poly.lastIndex
+        for (i in poly.indices) {
+            val pi = poly[i]
+            val pj = poly[j]
+            val intersect = ((pi.y > pt.y) != (pj.y > pt.y)) &&
+                (pt.x < (pj.x - pi.x) * (pt.y - pi.y) / ((pj.y - pi.y).takeIf { abs(it) > 1e-12 } ?: 1e-12) + pi.x)
+            if (intersect) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    private fun pointInHatchLoop(pt: Point2D, b: HatchBoundary): Boolean =
+        pointInPolygon(pt, b.outerLoop) && b.islands.none { pointInPolygon(pt, it) }
+
+    private fun sameHatchBoundary(a: HatchBoundary, b: HatchBoundary): Boolean {
+        if (a.outerLoop.size != b.outerLoop.size || a.islands.size != b.islands.size) return false
+        val ca = Point2D(a.outerLoop.map { it.x }.average(), a.outerLoop.map { it.y }.average())
+        val cb = Point2D(b.outerLoop.map { it.x }.average(), b.outerLoop.map { it.y }.average())
+        return hypot(ca.x - cb.x, ca.y - cb.y) < 1e-2
+    }
 }

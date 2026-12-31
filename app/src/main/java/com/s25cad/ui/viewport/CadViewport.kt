@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.s25cad.core.Point2D
 import com.s25cad.core.RenderBuffer
@@ -33,9 +34,11 @@ import com.s25cad.core.UnitSystem
 import com.s25cad.state.ActiveCommandState
 import com.s25cad.state.DraftingTool
 import com.s25cad.ui.theme.CadColors
+import com.s25cad.ui.viewport.DraftingOverlays.drawBlockGhostPreview
 import com.s25cad.ui.viewport.DraftingOverlays.drawGrid
 import com.s25cad.ui.viewport.DraftingOverlays.drawHatchPreview
 import com.s25cad.ui.viewport.DraftingOverlays.drawRubberBand
+import com.s25cad.ui.viewport.DraftingOverlays.drawSelectionBox
 import com.s25cad.ui.viewport.DraftingOverlays.drawStylusCrosshair
 import com.s25cad.ui.viewport.DraftingOverlays.drawUcsIcon
 import kotlin.math.PI
@@ -142,8 +145,8 @@ private fun sampleActiveFingers(event: MotionEvent): FingerSample {
 }
 
 /**
- * Hardware-accelerated 120Hz CAD drafting viewport with strict S Pen / finger separation
- * and optional Finger Drawing Mode (locked out automatically while S Pen is detached):
+ * Hardware-accelerated 120Hz CAD drafting viewport with strict S Pen / finger separation,
+ * AutoCAD Blue Window / Green Crossing box selection, and optional Finger Drawing Mode:
  * - `TOOL_TYPE_STYLUS`: hover crosshair, live OSNAP, rubber-band preview, draw/select, side button radial menu
  * - `TOOL_TYPE_FINGER` when `canDrawWithFinger == false`: 1-finger pan & 2-finger pinch-zoom (implicit palm rejection)
  * - `TOOL_TYPE_FINGER` when `canDrawWithFinger == true`: 1-finger drafting (with 24ms pinch disambiguation), 2-finger pan/zoom
@@ -154,6 +157,8 @@ fun CadViewport(
     viewport: ViewportTransform,
     renderBuffer: RenderBuffer?,
     command: ActiveCommandState,
+    selectedCount: UInt = 0u,
+    blockGhostSegments: List<Float> = emptyList(),
     activeSnap: SnapResult?,
     units: UnitSystem,
     showGrid: Boolean,
@@ -165,6 +170,7 @@ fun CadViewport(
     onResolveDraftingPoint: (Point2D) -> Pair<Point2D, SnapResult?>,
     onHoverCoordsChanged: (Point2D?) -> Unit,
     onStylusCommit: (Point2D) -> Unit,
+    onSelectInRect: (Point2D, Point2D, Boolean) -> Unit = { _, _, _ -> },
     onRevcloudDragStart: (Point2D) -> Unit = {},
     onRevcloudDragMove: (Point2D) -> Unit = {},
     onRevcloudDragEnd: (Point2D) -> Unit = {},
@@ -174,11 +180,19 @@ fun CadViewport(
 ) {
     val currentViewport by rememberUpdatedState(viewport)
     val currentCommand by rememberUpdatedState(command)
+    val currentSelectedCount by rememberUpdatedState(selectedCount)
     val currentCanFingerDraw by rememberUpdatedState(canDrawWithFinger)
+    val selectionDragThresholdPx = with(LocalDensity.current) { 10.dp.toPx() }
 
     var stylusScreenPos by remember { mutableStateOf<Offset?>(null) }
     var stylusEffectiveWorld by remember { mutableStateOf<Point2D?>(null) }
     var stylusButtonDown by remember { mutableStateOf(false) }
+
+    // Live Blue Window / Green Crossing drag-box state (works for S Pen and 1-finger draw mode)
+    var selBoxStartScreen by remember { mutableStateOf<Offset?>(null) }
+    var selBoxCurrentScreen by remember { mutableStateOf<Offset?>(null) }
+    var selBoxStartWorld by remember { mutableStateOf<Point2D?>(null) }
+    var selBoxActive by remember { mutableStateOf(false) }
 
     // Mutable holder avoids recomposing Canvas just to track raw gesture pointer state.
     val fingerState = remember { mutableStateOf(FingerGestureState()) }
@@ -274,6 +288,11 @@ fun CadViewport(
                             val rawWorld = vp.screenToWorld(raw.x, raw.y)
                             if (currentCommand.tool == DraftingTool.REVCLOUD) {
                                 onRevcloudDragStart(rawWorld)
+                            } else if (currentCommand.supportsSelectionBox(currentSelectedCount)) {
+                                selBoxStartScreen = raw
+                                selBoxCurrentScreen = raw
+                                selBoxStartWorld = rawWorld
+                                selBoxActive = false
                             }
                             val (eff, _) = onResolveDraftingPoint(rawWorld)
                             stylusEffectiveWorld = eff
@@ -286,6 +305,12 @@ fun CadViewport(
                             val rawWorld = vp.screenToWorld(raw.x, raw.y)
                             if (currentCommand.tool == DraftingTool.REVCLOUD) {
                                 onRevcloudDragMove(rawWorld)
+                            } else if (selBoxStartScreen != null) {
+                                selBoxCurrentScreen = raw
+                                val st = selBoxStartScreen!!
+                                if (!selBoxActive && hypot(raw.x - st.x, raw.y - st.y) >= selectionDragThresholdPx) {
+                                    selBoxActive = true
+                                }
                             }
                             val (eff, _) = onResolveDraftingPoint(rawWorld)
                             stylusEffectiveWorld = eff
@@ -294,16 +319,27 @@ fun CadViewport(
                         }
                         MotionEvent.ACTION_HOVER_EXIT,
                         MotionEvent.ACTION_CANCEL -> {
+                            selBoxStartScreen = null
+                            selBoxCurrentScreen = null
+                            selBoxStartWorld = null
+                            selBoxActive = false
                             clearHoverOverlay()
                             true
                         }
                         MotionEvent.ACTION_UP -> {
                             val rawWorld = vp.screenToWorld(sx, sy)
-                            if (currentCommand.tool == DraftingTool.REVCLOUD) {
+                            if (selBoxActive && selBoxStartScreen != null && selBoxStartWorld != null) {
+                                val crossing = sx < selBoxStartScreen!!.x
+                                onSelectInRect(selBoxStartWorld!!, rawWorld, crossing)
+                            } else if (currentCommand.tool == DraftingTool.REVCLOUD) {
                                 onRevcloudDragEnd(rawWorld)
                             } else {
                                 onStylusCommit(rawWorld)
                             }
+                            selBoxStartScreen = null
+                            selBoxCurrentScreen = null
+                            selBoxStartWorld = null
+                            selBoxActive = false
                             val (eff, _) = onResolveDraftingPoint(rawWorld)
                             stylusEffectiveWorld = eff
                             onHoverCoordsChanged(eff)
@@ -324,17 +360,24 @@ fun CadViewport(
 
                     // Pointer count or ID set changed (0->1, 1->2, 2->1, swap, lift)
                     if (sample.ids != prev.activeIds) {
-                        // A) Finger Draw Mode: lifting single finger cleanly commits pending draft/tap
+                        // A) Finger Draw Mode: lifting single finger cleanly commits pending draft/box/tap
                         if (fingerDraw && prev.activeIds.size == 1 && sample.ids.isEmpty() && !prev.suppressedUntilAllUp) {
                             val liftPos = prev.prevCentroid ?: prev.drawStartPos
                             if (liftPos != null && (prev.drawActive || action == MotionEvent.ACTION_UP)) {
                                 val rawWorld = vp.screenToWorld(liftPos.x, liftPos.y)
-                                if (currentCommand.tool == DraftingTool.REVCLOUD && prev.drawActive) {
+                                if (selBoxActive && selBoxStartScreen != null && selBoxStartWorld != null) {
+                                    val crossing = liftPos.x < selBoxStartScreen!!.x
+                                    onSelectInRect(selBoxStartWorld!!, rawWorld, crossing)
+                                } else if (currentCommand.tool == DraftingTool.REVCLOUD && prev.drawActive) {
                                     onRevcloudDragEnd(rawWorld)
                                 } else {
                                     onStylusCommit(rawWorld)
                                 }
                             }
+                            selBoxStartScreen = null
+                            selBoxCurrentScreen = null
+                            selBoxStartWorld = null
+                            selBoxActive = false
                             clearHoverOverlay()
                             fingerState.value = FingerGestureState()
                             return@pointerInteropFilter true
@@ -344,6 +387,12 @@ fun CadViewport(
                         if (fingerDraw && prev.activeIds.isEmpty() && sample.ids.size == 1 && sample.centroid != null && action == MotionEvent.ACTION_DOWN) {
                             val raw = sample.centroid
                             val rawWorld = vp.screenToWorld(raw.x, raw.y)
+                            if (currentCommand.supportsSelectionBox(currentSelectedCount)) {
+                                selBoxStartScreen = raw
+                                selBoxCurrentScreen = raw
+                                selBoxStartWorld = rawWorld
+                                selBoxActive = false
+                            }
                             val (eff, _) = onResolveDraftingPoint(rawWorld)
                             stylusScreenPos = raw
                             stylusEffectiveWorld = eff
@@ -361,8 +410,12 @@ fun CadViewport(
                             return@pointerInteropFilter true
                         }
 
-                        // C) Entering 2+ fingers cancels any single-finger draw and suppresses commit until all lift.
+                        // C) Entering 2+ fingers cancels any single-finger draw/box and suppresses commit until all lift.
                         if (sample.ids.size >= 2) {
+                            selBoxStartScreen = null
+                            selBoxCurrentScreen = null
+                            selBoxStartWorld = null
+                            selBoxActive = false
                             clearHoverOverlay()
                             fingerState.value = FingerGestureState(
                                 activeIds = sample.ids,
@@ -384,6 +437,10 @@ fun CadViewport(
                             prev.panResumeAfterMs
                         }
                         if (sample.ids.isEmpty() || !fingerDraw) {
+                            selBoxStartScreen = null
+                            selBoxCurrentScreen = null
+                            selBoxStartWorld = null
+                            selBoxActive = false
                             clearHoverOverlay()
                         }
                         fingerState.value = FingerGestureState(
@@ -411,6 +468,12 @@ fun CadViewport(
                                     if (currentCommand.tool == DraftingTool.REVCLOUD) {
                                         if (!prev.drawActive) onRevcloudDragStart(rawWorld)
                                         onRevcloudDragMove(rawWorld)
+                                    } else if (selBoxStartScreen != null) {
+                                        selBoxCurrentScreen = curCentroid
+                                        val st = selBoxStartScreen!!
+                                        if (!selBoxActive && hypot(curCentroid.x - st.x, curCentroid.y - st.y) >= selectionDragThresholdPx) {
+                                            selBoxActive = true
+                                        }
                                     }
                                     val (eff, _) = onResolveDraftingPoint(rawWorld)
                                     stylusScreenPos = curCentroid
@@ -634,16 +697,28 @@ fun CadViewport(
                 }
             }
 
-            // 2.5 Active Hatch boundary preview
-            val hPrev = command.hatchPreview
+            // 2.5 Active multi-region Hatch pattern preview (actual clipped Rust pattern)
+            val hPrev = command.hatchPreviewData
             if (hPrev != null) {
                 drawHatchPreview(viewport, hPrev)
+            }
+
+            // 2.6 Live Block ghost preview during Insert Block placement
+            if (blockGhostSegments.isNotEmpty()) {
+                drawBlockGhostPreview(viewport, blockGhostSegments)
             }
 
             // 3. Active command rubber-band preview
             val effWorld = stylusEffectiveWorld
             if (effWorld != null) {
                 drawRubberBand(viewport, command, effWorld)
+            }
+
+            // 3.5 AutoCAD Blue Window / Green Crossing drag selection rectangle
+            val boxStart = selBoxStartScreen
+            val boxCurrent = selBoxCurrentScreen
+            if (selBoxActive && boxStart != null && boxCurrent != null) {
+                drawSelectionBox(boxStart, boxCurrent)
             }
 
             // 4. S Pen hover crosshair + OSNAP marker + coordinate readout

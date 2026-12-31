@@ -53,9 +53,13 @@ fun NumericInputChipBar(
     onSetPolygonSides: (Int) -> Unit,
     onTogglePolygonCircumscribed: () -> Unit,
     onSetHatchPickMode: (HatchPickMode) -> Unit,
-    onSetHatchPattern: (HatchPattern) -> Unit,
+    onUndoHatchPick: () -> Unit = {},
+    onOpenHatchDialog: () -> Unit = {},
     onApplyHatch: () -> Unit,
     onCancelHatch: () -> Unit,
+    onOpenBlockDialog: () -> Unit = {},
+    onFinishBlockSelect: () -> Unit = {},
+    onCancelBlockAction: () -> Unit = {},
     onToggleBreakAtSinglePoint: () -> Unit,
     onToggleScaleRefMode: () -> Unit,
     onApplyScale: () -> Unit,
@@ -87,6 +91,9 @@ fun NumericInputChipBar(
         DraftingTool.SPLINE,
         DraftingTool.REVCLOUD,
         DraftingTool.HATCH,
+        DraftingTool.BLOCK_INSERT,
+        DraftingTool.BLOCK_PICK_BASE,
+        DraftingTool.BLOCK_SELECT,
     )
     if (!hasContent) return
 
@@ -117,26 +124,35 @@ fun NumericInputChipBar(
                     }
                 }
                 DraftingTool.HATCH -> {
+                    QuickChip("Picked: ${command.pickedHatchBoundaries.size}", selected = command.pickedHatchBoundaries.isNotEmpty()) {}
                     HatchPickMode.entries.forEach { m ->
                         QuickChip(m.shortLabel, selected = command.hatchPickMode == m) {
                             onSetHatchPickMode(m)
                         }
                     }
-                    HatchPattern.entries.forEach { p ->
-                        QuickChip(p.shortLabel(), selected = command.hatchPattern == p) {
-                            onSetHatchPattern(p)
-                        }
+                    if (command.pickedHatchBoundaries.isNotEmpty()) {
+                        QuickChip("Undo Pick", onClick = onUndoHatchPick)
                     }
-                    QuickChip("S: ${"%.2f".format(command.hatchScale)}") {
-                        onOpenMode(NumericInputMode.HATCH_SCALE)
-                    }
-                    QuickChip("∠${"%.0f".format(command.hatchAngleDeg)}°") {
-                        onOpenMode(NumericInputMode.HATCH_ANGLE)
-                    }
-                    if (command.hatchPreview != null) {
+                    QuickChip("Options", onClick = onOpenHatchDialog)
+                    if (command.pickedHatchBoundaries.isNotEmpty()) {
                         QuickChip("Apply", selected = true, onClick = onApplyHatch)
-                        QuickChip("Cancel", onClick = onCancelHatch)
                     }
+                    QuickChip("Cancel", onClick = onCancelHatch)
+                }
+                DraftingTool.BLOCK_PICK_BASE -> {
+                    QuickChip("Tap Base Point", selected = true) {}
+                    QuickChip("Back", onClick = onOpenBlockDialog)
+                    QuickChip("Cancel", onClick = onCancelBlockAction)
+                }
+                DraftingTool.BLOCK_SELECT -> {
+                    QuickChip("Selected: $selectedCount", selected = selectedCount > 0u) {}
+                    QuickChip("Done", selected = true, onClick = onFinishBlockSelect)
+                    QuickChip("Cancel", onClick = onCancelBlockAction)
+                }
+                DraftingTool.BLOCK_INSERT -> {
+                    QuickChip("Tap Insert Point", selected = true) {}
+                    QuickChip("Options", onClick = onOpenBlockDialog)
+                    QuickChip("Cancel", onClick = onCancelBlockAction)
                 }
                 DraftingTool.XLINE -> {
                     XLineMode.entries.forEach { m ->

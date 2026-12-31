@@ -1,20 +1,22 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use acadrust::entities::{
-    AttachmentPoint, BoundaryEdge, BoundaryPath, Dimension as AcadDimension, DimensionAligned,
-    DimensionBase, DimensionLinear, Ellipse as AcadEllipse, EntityCommon, Hatch as AcadHatch,
-    HatchPattern as AcadHatchPattern, HatchPatternLine, HatchPatternType, LwVertex,
-    Point as AcadPoint, PolylineEdge, Spline as AcadSpline, TextHorizontalAlignment,
-    TextVerticalAlignment, XLine as AcadXLine,
+    AttachmentPoint, Block as AcadBlock, BlockEnd as AcadBlockEnd, BoundaryEdge, BoundaryPath,
+    Dimension as AcadDimension, DimensionAligned, DimensionBase, DimensionLinear,
+    Ellipse as AcadEllipse, EntityCommon, Hatch as AcadHatch, HatchPattern as AcadHatchPattern,
+    HatchPatternLine, HatchPatternType, Insert as AcadInsert, LwVertex, Point as AcadPoint,
+    PolylineEdge, Spline as AcadSpline, TextHorizontalAlignment, TextVerticalAlignment,
+    XLine as AcadXLine,
 };
-use acadrust::tables::{LineType, LineTypeElement};
+use acadrust::tables::{BlockRecord, LineType, LineTypeElement};
 use acadrust::{
     Arc as AcadArc, CadDocument, Circle as AcadCircle, Color, DwgReader, DwgWriter, DxfReader,
     DxfReaderConfiguration, DxfVersion, DxfWriter, EntityType, Layer as AcadLayer, Line as AcadLine,
     LineWeight, LwPolyline, Text as AcadText, Vector2, Vector3,
 };
 
+use crate::block::BlockDefinition;
 use crate::entity::{
     CachedDimSegment, CachedDimText, DimensionBlockCache, Entity2D, EntityGeometry,
 };
@@ -101,7 +103,16 @@ fn is_dwg_path(path: &str) -> bool {
 /// Internal geometry is strictly projected to 2D (all Z coordinates dropped to 0).
 pub fn read_cad_file(
     path: &str,
-) -> Result<(Vec<Layer>, Vec<Entity2D>, FileIoSummary, ImportedDimDefaults), CadError> {
+) -> Result<
+    (
+        Vec<Layer>,
+        Vec<Entity2D>,
+        BTreeMap<String, BlockDefinition>,
+        FileIoSummary,
+        ImportedDimDefaults,
+    ),
+    CadError,
+> {
     let is_dwg = is_dwg_path(path);
     let mut warnings = Vec::new();
 
@@ -475,6 +486,64 @@ pub fn read_cad_file(
         }
     }
 
+    // Import user-defined block definitions (skip *Model_Space, *Paper_Space*, *D... anonymous dim blocks).
+    let mut blocks: BTreeMap<String, BlockDefinition> = BTreeMap::new();
+    let block_names: Vec<String> = doc
+        .block_records
+        .iter()
+        .filter_map(|br| {
+            let n = br.name.as_str();
+            if n.is_empty()
+                || n.eq_ignore_ascii_case("*Model_Space")
+                || n.starts_with("*Paper_Space")
+                || n.starts_with("*D")
+                || n.starts_with('*')
+            {
+                None
+            } else {
+                Some(n.to_string())
+            }
+        })
+        .collect();
+    for bname in block_names {
+        let base_pt = doc
+            .block_records
+            .get(&bname)
+            .map(|br| Point2D::new(br.base_point.x, br.base_point.y))
+            .unwrap_or(Point2D::ZERO);
+        let mut child_entities = Vec::new();
+        let mut child_id = 1u64;
+        for ch in doc.entities_in_block(&bname) {
+            if let Some((clayer, ccol, clw, clt, geom)) =
+                convert_basic_entity(&doc, ch, &identity_xf, None)
+            {
+                let lid =
+                    resolve_layer(clayer, &mut layer_name_to_id, &mut layers, &mut next_lid);
+                let mut ce = Entity2D::new(child_id, lid, geom);
+                ce.color_override = ccol;
+                ce.lineweight_override = clw;
+                ce.linetype_override = clt;
+                child_id += 1;
+                child_entities.push(ce);
+            }
+        }
+        // Normalize relative to base_pt so definition base_point is always (0, 0).
+        if base_pt.x.abs() > geometry::EPS || base_pt.y.abs() > geometry::EPS {
+            child_entities = child_entities
+                .iter()
+                .map(|ce| crate::modify::translate_entity(ce, -base_pt.x, -base_pt.y))
+                .collect();
+        }
+        blocks.insert(
+            bname.clone(),
+            BlockDefinition {
+                name: bname,
+                base_point: Point2D::ZERO,
+                entities: child_entities,
+            },
+        );
+    }
+
     if skipped > 0 {
         warnings.push(format!("Skipped {skipped} non-2D or unsupported entities"));
     }
@@ -489,7 +558,7 @@ pub fn read_cad_file(
         warnings,
     };
 
-    Ok((layers, entities, summary, dim_defaults))
+    Ok((layers, entities, blocks, summary, dim_defaults))
 }
 
 fn compute_imported_dim_defaults(doc: &CadDocument, entities: &[Entity2D]) -> ImportedDimDefaults {
@@ -1114,6 +1183,45 @@ fn convert_basic_entity<'a>(
                 },
             ))
         }
+        EntityType::Insert(ins) => {
+            if ins.block_name.trim().is_empty() || ins.block_name.starts_with('*') {
+                return None;
+            }
+            let pos = xf.apply_pt(ins.insert_point.x, ins.insert_point.y);
+            if !pos.is_finite() {
+                return None;
+            }
+            let sx = if ins.x_scale().is_finite() && ins.x_scale().abs() > 1e-6 {
+                ins.x_scale() * xf.sx
+            } else {
+                xf.sx
+            };
+            let sy = if ins.y_scale().is_finite() && ins.y_scale().abs() > 1e-6 {
+                ins.y_scale() * xf.sy
+            } else {
+                xf.sy
+            };
+            let rot = xf.apply_angle(ins.rotation);
+            let (layer, col, lw, lt) = resolve_style(
+                ins.common.layer.as_str(),
+                ins.common.color,
+                ins.common.line_weight,
+                ins.common.linetype.as_str(),
+            );
+            Some((
+                layer,
+                col,
+                lw,
+                lt,
+                EntityGeometry::BlockReference {
+                    block_name: ins.block_name.clone(),
+                    insert: pos,
+                    scale_x: sx,
+                    scale_y: sy,
+                    rotation_rad: rot,
+                },
+            ))
+        }
         _ => None,
     }
 }
@@ -1307,11 +1415,12 @@ fn clean_dim_override(raw: Option<&str>, base_h: f64) -> (Option<String>, f64) {
     (text, h)
 }
 
-/// Write strictly-2D entities and layers to `.dxf` (safe fallback) or `.dwg` (R13–2018) via `acadrust`.
+/// Write strictly-2D entities, layers, and block definitions to `.dxf` or `.dwg` (R13–2018) via `acadrust`.
 pub fn write_cad_file(
     path: &str,
     layers: &[Layer],
     entities: &[Entity2D],
+    blocks: &BTreeMap<String, BlockDefinition>,
     version: CadFileVersion,
     force_dxf: bool,
 ) -> Result<FileIoSummary, CadError> {
@@ -1355,247 +1464,40 @@ pub fn write_cad_file(
         let _ = doc.layers.add(al);
     }
 
-    let apply_common = |common: &mut EntityCommon, e: &Entity2D| {
-        if let Some(name) = layer_id_to_name.get(&e.layer_id) {
-            common.layer = name.clone();
+    // Export user-defined block records and their normalized child entities.
+    for (bname, bdef) in blocks {
+        if bname.trim().is_empty() || bname.starts_with('*') || doc.block_records.get(bname).is_some() {
+            continue;
         }
-        if let Some(col) = e.color_override {
-            common.color = argb_to_acad_color(col);
+        let br_handle = doc.allocate_handle();
+        let blk_handle = doc.allocate_handle();
+        let end_handle = doc.allocate_handle();
+        let mut record = BlockRecord::new(bname.clone());
+        record.handle = br_handle;
+        record.block_entity_handle = blk_handle;
+        record.block_end_handle = end_handle;
+        record.base_point = Vector3::new(bdef.base_point.x, bdef.base_point.y, 0.0);
+        let _ = doc.block_records.add(record);
+
+        let mut blk = AcadBlock::new(bname.clone(), Vector3::new(bdef.base_point.x, bdef.base_point.y, 0.0));
+        blk.common.handle = blk_handle;
+        blk.common.owner_handle = br_handle;
+        let _ = doc.add_entity(EntityType::Block(blk));
+
+        for ce in &bdef.entities {
+            let mut acad_child = entity_to_acad(ce, &layer_id_to_name);
+            acad_child.common_mut().owner_handle = br_handle;
+            let _ = doc.add_entity(acad_child);
         }
-        if let Some(lw) = e.lineweight_override {
-            common.line_weight = mm_to_acad_lw(lw);
-        }
-        if let Some(lt) = e.linetype_override {
-            common.linetype = lt.as_acad_name().to_string();
-        }
-    };
+
+        let mut end_blk = AcadBlockEnd::new();
+        end_blk.common.handle = end_handle;
+        end_blk.common.owner_handle = br_handle;
+        let _ = doc.add_entity(EntityType::BlockEnd(end_blk));
+    }
 
     for e in entities {
-        let acad_ent = match &e.geometry {
-            EntityGeometry::Line { start, end } => {
-                let mut l = AcadLine::new();
-                l.start = Vector3::new(start.x, start.y, 0.0);
-                l.end = Vector3::new(end.x, end.y, 0.0);
-                apply_common(&mut l.common, e);
-                EntityType::Line(l)
-            }
-            EntityGeometry::Polyline { points, closed } => {
-                let mut pl = LwPolyline::new();
-                pl.is_closed = *closed;
-                pl.vertices = points
-                    .iter()
-                    .map(|p| LwVertex::new(Vector2::new(p.x, p.y)))
-                    .collect();
-                apply_common(&mut pl.common, e);
-                EntityType::LwPolyline(pl)
-            }
-            EntityGeometry::Rectangle { p1, p2 } => {
-                let mut pl = LwPolyline::new();
-                pl.is_closed = true;
-                pl.vertices = geometry::rect_corners(*p1, *p2)
-                    .iter()
-                    .map(|p| LwVertex::new(Vector2::new(p.x, p.y)))
-                    .collect();
-                apply_common(&mut pl.common, e);
-                EntityType::LwPolyline(pl)
-            }
-            EntityGeometry::Circle { center, radius } => {
-                let mut c = AcadCircle::new();
-                c.center = Vector3::new(center.x, center.y, 0.0);
-                c.radius = *radius;
-                apply_common(&mut c.common, e);
-                EntityType::Circle(c)
-            }
-            EntityGeometry::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => {
-                let mut a = AcadArc::new();
-                a.center = Vector3::new(center.x, center.y, 0.0);
-                a.radius = *radius;
-                a.start_angle = *start_angle;
-                a.end_angle = *end_angle;
-                apply_common(&mut a.common, e);
-                EntityType::Arc(a)
-            }
-            EntityGeometry::Text {
-                position,
-                content,
-                height,
-                rotation_rad,
-                ..
-            } => {
-                let mut t = AcadText::new();
-                t.insertion_point = Vector3::new(position.x, position.y, 0.0);
-                t.value = content.clone();
-                t.height = *height;
-                t.rotation = *rotation_rad;
-                apply_common(&mut t.common, e);
-                EntityType::Text(t)
-            }
-            EntityGeometry::Dimension {
-                p1,
-                p2,
-                dim_line_point,
-                aligned,
-                text_override,
-                ..
-            } => {
-                if *aligned {
-                    let mut d = DimensionAligned::new(
-                        Vector3::new(p1.x, p1.y, 0.0),
-                        Vector3::new(p2.x, p2.y, 0.0),
-                    );
-                    d.definition_point = Vector3::new(dim_line_point.x, dim_line_point.y, 0.0);
-                    d.base.user_text = text_override.clone();
-                    apply_common(&mut d.base.common, e);
-                    EntityType::Dimension(Box::new(AcadDimension::Aligned(d)))
-                } else {
-                    let mut d = DimensionLinear::new(
-                        Vector3::new(p1.x, p1.y, 0.0),
-                        Vector3::new(p2.x, p2.y, 0.0),
-                    );
-                    d.definition_point = Vector3::new(dim_line_point.x, dim_line_point.y, 0.0);
-                    d.base.user_text = text_override.clone();
-                    apply_common(&mut d.base.common, e);
-                    EntityType::Dimension(Box::new(AcadDimension::Linear(d)))
-                }
-            }
-            EntityGeometry::XLine { origin, direction } => {
-                let mut xl = AcadXLine::new(
-                    Vector3::new(origin.x, origin.y, 0.0),
-                    Vector3::new(direction.x, direction.y, 0.0),
-                );
-                apply_common(&mut xl.common, e);
-                EntityType::XLine(xl)
-            }
-            EntityGeometry::Point { position } => {
-                let mut pt = AcadPoint::from_coords(position.x, position.y, 0.0);
-                apply_common(&mut pt.common, e);
-                EntityType::Point(pt)
-            }
-            EntityGeometry::Ellipse {
-                center,
-                major_axis_vec,
-                minor_ratio,
-                start_angle,
-                end_angle,
-            } => {
-                let mut el = AcadEllipse::from_center_axes(
-                    Vector3::new(center.x, center.y, 0.0),
-                    Vector3::new(major_axis_vec.x, major_axis_vec.y, 0.0),
-                    *minor_ratio,
-                );
-                el.start_parameter = *start_angle;
-                el.end_parameter = *end_angle;
-                apply_common(&mut el.common, e);
-                EntityType::Ellipse(el)
-            }
-            EntityGeometry::Spline { fit_points, closed } => {
-                let mut sp = AcadSpline::new();
-                sp.degree = 3;
-                sp.flags.planar = true;
-                sp.flags.closed = *closed;
-                sp.fit_points = fit_points
-                    .iter()
-                    .map(|p| Vector3::new(p.x, p.y, 0.0))
-                    .collect();
-                // Populate control points + clamped uniform knots so DWG/DXF viewers without fit-point solvers render reliably.
-                if sp.fit_points.len() >= 2 {
-                    let cp: Vec<Vector3> = sp.fit_points.clone();
-                    let n = cp.len();
-                    let deg = (3usize).min(n - 1);
-                    sp.degree = deg as i32;
-                    let knot_count = n + deg + 1;
-                    let mut knots = Vec::with_capacity(knot_count);
-                    let interior = knot_count - 2 * (deg + 1);
-                    for _ in 0..=deg {
-                        knots.push(0.0);
-                    }
-                    for k in 1..=interior {
-                        knots.push((k as f64) / ((interior + 1) as f64));
-                    }
-                    for _ in 0..=deg {
-                        knots.push(1.0);
-                    }
-                    sp.control_points = cp;
-                    sp.knots = knots;
-                }
-                apply_common(&mut sp.common, e);
-                EntityType::Spline(sp)
-            }
-            EntityGeometry::Hatch {
-                outer_loop,
-                islands,
-                pattern,
-                scale,
-                angle_deg,
-            } => {
-                let mut h = if *pattern == HatchPattern::Solid {
-                    AcadHatch::solid()
-                } else {
-                    let mut pat = AcadHatchPattern::new(pattern.as_acad_name());
-                    let ang = angle_deg.to_radians();
-                    let s = scale.max(0.001);
-                    let mut pl = HatchPatternLine {
-                        angle: ang + std::f64::consts::FRAC_PI_4,
-                        base_point: Vector2::ZERO,
-                        offset: Vector2::new(
-                            -(ang + std::f64::consts::FRAC_PI_4).sin() * 3.175 * s,
-                            (ang + std::f64::consts::FRAC_PI_4).cos() * 3.175 * s,
-                        ),
-                        dash_lengths: Vec::new(),
-                    };
-                    if *pattern == HatchPattern::Cross || *pattern == HatchPattern::Ansi37 {
-                        let a2 = if *pattern == HatchPattern::Cross {
-                            ang
-                        } else {
-                            ang + 3.0 * std::f64::consts::FRAC_PI_4
-                        };
-                        let sp_len = if *pattern == HatchPattern::Cross { 5.0 * s } else { 3.175 * s };
-                        pl.angle = a2;
-                        pl.offset = Vector2::new(-a2.sin() * sp_len, a2.cos() * sp_len);
-                        pat.add_line(pl.clone());
-                        let a3 = a2 + std::f64::consts::FRAC_PI_2;
-                        pat.add_line(HatchPatternLine {
-                            angle: a3,
-                            base_point: Vector2::ZERO,
-                            offset: Vector2::new(-a3.sin() * sp_len, a3.cos() * sp_len),
-                            dash_lengths: Vec::new(),
-                        });
-                    } else {
-                        pat.add_line(pl);
-                    }
-                    let mut hp = AcadHatch::with_pattern(pat);
-                    hp.pattern_type = HatchPatternType::Predefined;
-                    hp.pattern_scale = s;
-                    hp.pattern_angle = ang;
-                    hp
-                };
-                if outer_loop.len() >= 3 {
-                    let mut outer_path = BoundaryPath::external();
-                    outer_path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
-                        outer_loop.iter().map(|p| Vector2::new(p.x, p.y)).collect(),
-                        true,
-                    )));
-                    h.add_path(outer_path);
-                }
-                for hole in islands {
-                    if hole.len() >= 3 {
-                        let mut hole_path = BoundaryPath::new();
-                        hole_path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
-                            hole.iter().map(|p| Vector2::new(p.x, p.y)).collect(),
-                            true,
-                        )));
-                        h.add_path(hole_path);
-                    }
-                }
-                apply_common(&mut h.common, e);
-                EntityType::Hatch(Box::new(h))
-            }
-        };
+        let acad_ent = entity_to_acad(e, &layer_id_to_name);
         doc.add_entity(acad_ent).map_err(|err| CadError::Format {
             reason: format!("Failed to add entity to CAD document: {err}"),
         })?;
@@ -1626,6 +1528,264 @@ pub fn write_cad_file(
         layers_count: layers.len() as u32,
         warnings: Vec::new(),
     })
+}
+
+fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> EntityType {
+    let apply_common = |common: &mut EntityCommon, ent: &Entity2D| {
+        if let Some(name) = layer_id_to_name.get(&ent.layer_id) {
+            common.layer = name.clone();
+        }
+        if let Some(col) = ent.color_override {
+            common.color = argb_to_acad_color(col);
+        }
+        if let Some(lw) = ent.lineweight_override {
+            common.line_weight = mm_to_acad_lw(lw);
+        }
+        if let Some(lt) = ent.linetype_override {
+            common.linetype = lt.as_acad_name().to_string();
+        }
+    };
+
+    match &e.geometry {
+        EntityGeometry::Line { start, end } => {
+            let mut l = AcadLine::new();
+            l.start = Vector3::new(start.x, start.y, 0.0);
+            l.end = Vector3::new(end.x, end.y, 0.0);
+            apply_common(&mut l.common, e);
+            EntityType::Line(l)
+        }
+        EntityGeometry::Polyline { points, closed } => {
+            let mut pl = LwPolyline::new();
+            pl.is_closed = *closed;
+            pl.vertices = points
+                .iter()
+                .map(|p| LwVertex::new(Vector2::new(p.x, p.y)))
+                .collect();
+            apply_common(&mut pl.common, e);
+            EntityType::LwPolyline(pl)
+        }
+        EntityGeometry::Rectangle { p1, p2 } => {
+            let mut pl = LwPolyline::new();
+            pl.is_closed = true;
+            pl.vertices = geometry::rect_corners(*p1, *p2)
+                .iter()
+                .map(|p| LwVertex::new(Vector2::new(p.x, p.y)))
+                .collect();
+            apply_common(&mut pl.common, e);
+            EntityType::LwPolyline(pl)
+        }
+        EntityGeometry::Circle { center, radius } => {
+            let mut c = AcadCircle::new();
+            c.center = Vector3::new(center.x, center.y, 0.0);
+            c.radius = *radius;
+            apply_common(&mut c.common, e);
+            EntityType::Circle(c)
+        }
+        EntityGeometry::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            let mut a = AcadArc::new();
+            a.center = Vector3::new(center.x, center.y, 0.0);
+            a.radius = *radius;
+            a.start_angle = *start_angle;
+            a.end_angle = *end_angle;
+            apply_common(&mut a.common, e);
+            EntityType::Arc(a)
+        }
+        EntityGeometry::Text {
+            position,
+            content,
+            height,
+            rotation_rad,
+            ..
+        } => {
+            let mut t = AcadText::new();
+            t.insertion_point = Vector3::new(position.x, position.y, 0.0);
+            t.value = content.clone();
+            t.height = *height;
+            t.rotation = *rotation_rad;
+            apply_common(&mut t.common, e);
+            EntityType::Text(t)
+        }
+        EntityGeometry::Dimension {
+            p1,
+            p2,
+            dim_line_point,
+            aligned,
+            text_override,
+            ..
+        } => {
+            if *aligned {
+                let mut d = DimensionAligned::new(
+                    Vector3::new(p1.x, p1.y, 0.0),
+                    Vector3::new(p2.x, p2.y, 0.0),
+                );
+                d.definition_point = Vector3::new(dim_line_point.x, dim_line_point.y, 0.0);
+                d.base.user_text = text_override.clone();
+                apply_common(&mut d.base.common, e);
+                EntityType::Dimension(Box::new(AcadDimension::Aligned(d)))
+            } else {
+                let mut d = DimensionLinear::new(
+                    Vector3::new(p1.x, p1.y, 0.0),
+                    Vector3::new(p2.x, p2.y, 0.0),
+                );
+                d.definition_point = Vector3::new(dim_line_point.x, dim_line_point.y, 0.0);
+                d.base.user_text = text_override.clone();
+                apply_common(&mut d.base.common, e);
+                EntityType::Dimension(Box::new(AcadDimension::Linear(d)))
+            }
+        }
+        EntityGeometry::XLine { origin, direction } => {
+            let mut xl = AcadXLine::new(
+                Vector3::new(origin.x, origin.y, 0.0),
+                Vector3::new(direction.x, direction.y, 0.0),
+            );
+            apply_common(&mut xl.common, e);
+            EntityType::XLine(xl)
+        }
+        EntityGeometry::Point { position } => {
+            let mut pt = AcadPoint::from_coords(position.x, position.y, 0.0);
+            apply_common(&mut pt.common, e);
+            EntityType::Point(pt)
+        }
+        EntityGeometry::Ellipse {
+            center,
+            major_axis_vec,
+            minor_ratio,
+            start_angle,
+            end_angle,
+        } => {
+            let mut el = AcadEllipse::from_center_axes(
+                Vector3::new(center.x, center.y, 0.0),
+                Vector3::new(major_axis_vec.x, major_axis_vec.y, 0.0),
+                *minor_ratio,
+            );
+            el.start_parameter = *start_angle;
+            el.end_parameter = *end_angle;
+            apply_common(&mut el.common, e);
+            EntityType::Ellipse(el)
+        }
+        EntityGeometry::Spline { fit_points, closed } => {
+            let mut sp = AcadSpline::new();
+            sp.degree = 3;
+            sp.flags.planar = true;
+            sp.flags.closed = *closed;
+            sp.fit_points = fit_points
+                .iter()
+                .map(|p| Vector3::new(p.x, p.y, 0.0))
+                .collect();
+            if sp.fit_points.len() >= 2 {
+                let cp: Vec<Vector3> = sp.fit_points.clone();
+                let n = cp.len();
+                let deg = (3usize).min(n - 1);
+                sp.degree = deg as i32;
+                let knot_count = n + deg + 1;
+                let mut knots = Vec::with_capacity(knot_count);
+                let interior = knot_count - 2 * (deg + 1);
+                for _ in 0..=deg {
+                    knots.push(0.0);
+                }
+                for k in 1..=interior {
+                    knots.push((k as f64) / ((interior + 1) as f64));
+                }
+                for _ in 0..=deg {
+                    knots.push(1.0);
+                }
+                sp.control_points = cp;
+                sp.knots = knots;
+            }
+            apply_common(&mut sp.common, e);
+            EntityType::Spline(sp)
+        }
+        EntityGeometry::Hatch {
+            outer_loop,
+            islands,
+            pattern,
+            scale,
+            angle_deg,
+        } => {
+            let mut h = if *pattern == HatchPattern::Solid {
+                AcadHatch::solid()
+            } else {
+                let mut pat = AcadHatchPattern::new(pattern.as_acad_name());
+                let ang = angle_deg.to_radians();
+                let s = scale.max(0.001);
+                let mut pl = HatchPatternLine {
+                    angle: ang + std::f64::consts::FRAC_PI_4,
+                    base_point: Vector2::ZERO,
+                    offset: Vector2::new(
+                        -(ang + std::f64::consts::FRAC_PI_4).sin() * 3.175 * s,
+                        (ang + std::f64::consts::FRAC_PI_4).cos() * 3.175 * s,
+                    ),
+                    dash_lengths: Vec::new(),
+                };
+                if *pattern == HatchPattern::Cross || *pattern == HatchPattern::Ansi37 {
+                    let a2 = if *pattern == HatchPattern::Cross {
+                        ang
+                    } else {
+                        ang + 3.0 * std::f64::consts::FRAC_PI_4
+                    };
+                    let sp_len = if *pattern == HatchPattern::Cross { 5.0 * s } else { 3.175 * s };
+                    pl.angle = a2;
+                    pl.offset = Vector2::new(-a2.sin() * sp_len, a2.cos() * sp_len);
+                    pat.add_line(pl.clone());
+                    let a3 = a2 + std::f64::consts::FRAC_PI_2;
+                    pat.add_line(HatchPatternLine {
+                        angle: a3,
+                        base_point: Vector2::ZERO,
+                        offset: Vector2::new(-a3.sin() * sp_len, a3.cos() * sp_len),
+                        dash_lengths: Vec::new(),
+                    });
+                } else {
+                    pat.add_line(pl);
+                }
+                let mut hp = AcadHatch::with_pattern(pat);
+                hp.pattern_type = HatchPatternType::Predefined;
+                hp.pattern_scale = s;
+                hp.pattern_angle = ang;
+                hp
+            };
+            if outer_loop.len() >= 3 {
+                let mut outer_path = BoundaryPath::external();
+                outer_path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+                    outer_loop.iter().map(|p| Vector2::new(p.x, p.y)).collect(),
+                    true,
+                )));
+                h.add_path(outer_path);
+            }
+            for hole in islands {
+                if hole.len() >= 3 {
+                    let mut hole_path = BoundaryPath::new();
+                    hole_path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+                        hole.iter().map(|p| Vector2::new(p.x, p.y)).collect(),
+                        true,
+                    )));
+                    h.add_path(hole_path);
+                }
+            }
+            apply_common(&mut h.common, e);
+            EntityType::Hatch(Box::new(h))
+        }
+        EntityGeometry::BlockReference {
+            block_name,
+            insert,
+            scale_x,
+            scale_y,
+            rotation_rad,
+        } => {
+            let mut ins = AcadInsert::new(
+                block_name.clone(),
+                Vector3::new(insert.x, insert.y, 0.0),
+            )
+            .with_scale(*scale_x, *scale_y, 1.0)
+            .with_rotation(*rotation_rad);
+            apply_common(&mut ins.common, e);
+            EntityType::Insert(ins)
+        }
+    }
 }
 
 fn register_standard_linetypes(doc: &mut CadDocument) {

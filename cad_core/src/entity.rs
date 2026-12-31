@@ -123,6 +123,14 @@ pub enum EntityGeometry {
         scale: f64,
         angle_deg: f64,
     },
+    /// Reference (insert) to a named reusable BlockDefinition.
+    BlockReference {
+        block_name: String,
+        insert: Point2D,
+        scale_x: f64,
+        scale_y: f64,
+        rotation_rad: f64,
+    },
 }
 
 /// Complete 2D CAD entity with layer and optional style overrides.
@@ -163,6 +171,7 @@ impl Entity2D {
             EntityGeometry::Ellipse { .. } => "Ellipse",
             EntityGeometry::Spline { .. } => "Spline",
             EntityGeometry::Hatch { .. } => "Hatch",
+            EntityGeometry::BlockReference { .. } => "Block Reference",
         }
     }
 
@@ -315,6 +324,12 @@ impl Entity2D {
                 }
                 b
             }
+            EntityGeometry::BlockReference { insert, .. } => {
+                if !insert.is_finite() {
+                    return None;
+                }
+                Bounds2D::new(insert.x, insert.y, insert.x, insert.y)
+            }
         };
         if b.is_finite() { Some(b) } else { None }
     }
@@ -458,6 +473,7 @@ impl Entity2D {
                 }
                 best
             }
+            EntityGeometry::BlockReference { insert, .. } => p.dist(*insert),
         }
     }
 
@@ -517,6 +533,7 @@ impl Entity2D {
                     vec![Point2D::new(cx, cy)]
                 }
             }
+            EntityGeometry::BlockReference { insert, .. } => vec![*insert],
         }
     }
 }
@@ -543,12 +560,15 @@ pub struct EntityProperties {
     pub hatch_pattern: Option<HatchPattern>,
     pub hatch_scale: Option<f64>,
     pub hatch_angle_deg: Option<f64>,
+    pub block_name: Option<String>,
+    pub scale_x: Option<f64>,
+    pub scale_y: Option<f64>,
     pub grips: Vec<Point2D>,
 }
 
 impl Entity2D {
     pub fn to_properties(&self) -> EntityProperties {
-        match &self.geometry {
+        let mut p = match &self.geometry {
             EntityGeometry::Line { start, end } => EntityProperties {
                 id: self.id,
                 kind_name: "Line".into(),
@@ -568,6 +588,9 @@ impl Entity2D {
                 hatch_pattern: None,
                 hatch_scale: None,
                 hatch_angle_deg: None,
+                block_name: None,
+                scale_x: None,
+                scale_y: None,
                 grips: self.grips(),
             },
             EntityGeometry::Polyline { points, closed } => {
@@ -597,6 +620,9 @@ impl Entity2D {
                     hatch_pattern: None,
                     hatch_scale: None,
                     hatch_angle_deg: None,
+                    block_name: None,
+                    scale_x: None,
+                    scale_y: None,
                     grips: self.grips(),
                 }
             }
@@ -619,6 +645,9 @@ impl Entity2D {
                 hatch_pattern: None,
                 hatch_scale: None,
                 hatch_angle_deg: None,
+                block_name: None,
+                scale_x: None,
+                scale_y: None,
                 grips: self.grips(),
             },
             EntityGeometry::Circle { center, radius } => EntityProperties {
@@ -640,6 +669,9 @@ impl Entity2D {
                 hatch_pattern: None,
                 hatch_scale: None,
                 hatch_angle_deg: None,
+                block_name: None,
+                scale_x: None,
+                scale_y: None,
                 grips: self.grips(),
             },
             EntityGeometry::Arc {
@@ -668,6 +700,9 @@ impl Entity2D {
                     hatch_pattern: None,
                     hatch_scale: None,
                     hatch_angle_deg: None,
+                    block_name: None,
+                    scale_x: None,
+                    scale_y: None,
                     grips: self.grips(),
                 }
             }
@@ -696,6 +731,9 @@ impl Entity2D {
                 hatch_pattern: None,
                 hatch_scale: None,
                 hatch_angle_deg: None,
+                block_name: None,
+                scale_x: None,
+                scale_y: None,
                 grips: self.grips(),
             },
             EntityGeometry::Dimension {
@@ -737,6 +775,9 @@ impl Entity2D {
                     hatch_pattern: None,
                     hatch_scale: None,
                     hatch_angle_deg: None,
+                    block_name: None,
+                    scale_x: None,
+                    scale_y: None,
                     grips: self.grips(),
                 }
             }
@@ -759,6 +800,9 @@ impl Entity2D {
                 hatch_pattern: None,
                 hatch_scale: None,
                 hatch_angle_deg: None,
+                block_name: None,
+                scale_x: None,
+                scale_y: None,
                 grips: self.grips(),
             },
             EntityGeometry::Point { position } => EntityProperties {
@@ -780,6 +824,9 @@ impl Entity2D {
                 hatch_pattern: None,
                 hatch_scale: None,
                 hatch_angle_deg: None,
+                block_name: None,
+                scale_x: None,
+                scale_y: None,
                 grips: self.grips(),
             },
             EntityGeometry::Ellipse {
@@ -810,6 +857,9 @@ impl Entity2D {
                     hatch_pattern: None,
                     hatch_scale: None,
                     hatch_angle_deg: None,
+                    block_name: None,
+                    scale_x: None,
+                    scale_y: None,
                     grips: self.grips(),
                 }
             }
@@ -838,6 +888,9 @@ impl Entity2D {
                     hatch_pattern: None,
                     hatch_scale: None,
                     hatch_angle_deg: None,
+                    block_name: None,
+                    scale_x: None,
+                    scale_y: None,
                     grips: self.grips(),
                 }
             }
@@ -872,9 +925,44 @@ impl Entity2D {
                     hatch_pattern: Some(*pattern),
                     hatch_scale: Some(*scale),
                     hatch_angle_deg: Some(*angle_deg),
+                    block_name: None,
+                    scale_x: None,
+                    scale_y: None,
                     grips: self.grips(),
                 }
             }
-        }
+            EntityGeometry::BlockReference {
+                block_name,
+                insert,
+                scale_x,
+                scale_y,
+                rotation_rad,
+            } => EntityProperties {
+                id: self.id,
+                kind_name: "Block Reference".into(),
+                layer_id: self.layer_id,
+                color_override: self.color_override,
+                lineweight_override: self.lineweight_override,
+                linetype_override: self.linetype_override,
+                p1: *insert,
+                p2: None,
+                radius: None,
+                start_angle_deg: Some(rotation_rad.to_degrees()),
+                end_angle_deg: None,
+                length_or_area: 0.0,
+                text_content: None,
+                text_height: None,
+                closed: false,
+                hatch_pattern: None,
+                hatch_scale: None,
+                hatch_angle_deg: None,
+                block_name: Some(block_name.clone()),
+                scale_x: Some(*scale_x),
+                scale_y: Some(*scale_y),
+                grips: self.grips(),
+            },
+        };
+        p.grips = self.grips();
+        p
     }
 }

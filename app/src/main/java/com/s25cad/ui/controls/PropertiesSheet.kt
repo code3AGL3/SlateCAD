@@ -58,12 +58,15 @@ fun PropertiesSheet(
     onUpdateStyle: (ULong, UInt, UInt?, Float?, LineTypeKind?) -> Unit,
     onUpdateGeometry: (ULong, Point2D, Point2D?, Double?, String?, Double?) -> Unit,
     onUpdateHatch: (ULong, HatchPattern, Double, Double) -> Unit = { _, _, _, _ -> },
+    onUpdateBlock: (ULong, Point2D, Double, Double, Double) -> Unit = { _, _, _, _, _ -> },
+    onExplode: (ULong) -> Unit = {},
     onErase: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isDimension = props.kindName.contains("Dimension", ignoreCase = true)
     val isText = props.kindName.equals("Text", ignoreCase = true)
     val isHatch = props.hatchPattern != null
+    val isBlock = props.blockName != null
     val showsTextField = isDimension || props.textContent != null
     val showsHeightField = isDimension || isText
 
@@ -81,6 +84,9 @@ fun PropertiesSheet(
     var hatchPat by remember(props.id) { mutableStateOf(props.hatchPattern ?: HatchPattern.ANSI31) }
     var hatchScaleVal by remember(props.id) { mutableStateOf("%.2f".format(props.hatchScale ?: 1.0)) }
     var hatchAngleVal by remember(props.id) { mutableStateOf("%.1f".format(props.hatchAngleDeg ?: 0.0)) }
+    var blockScaleXVal by remember(props.id) { mutableStateOf("%.3f".format(props.scaleX ?: 1.0).trimEnd('0').trimEnd('.')) }
+    var blockScaleYVal by remember(props.id) { mutableStateOf("%.3f".format(props.scaleY ?: 1.0).trimEnd('0').trimEnd('.')) }
+    var blockRotVal by remember(props.id) { mutableStateOf("%.1f".format(props.startAngleDeg ?: 0.0)) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -311,6 +317,51 @@ fun PropertiesSheet(
                 }
             }
 
+            if (isBlock) {
+                Text(
+                    "Block: ${props.blockName}",
+                    color = CadColors.AccentCyan,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = blockScaleXVal,
+                        onValueChange = { blockScaleXVal = it },
+                        label = { Text("Scale X") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = blockScaleYVal,
+                        onValueChange = { blockScaleYVal = it },
+                        label = { Text("Scale Y") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = blockRotVal,
+                        onValueChange = { blockRotVal = it },
+                        label = { Text("Rot (°)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Button(
+                    onClick = { onExplode(props.id) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CadColors.AccentAmber.copy(alpha = 0.2f),
+                        contentColor = CadColors.AccentAmber,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Explode Block (X)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
             Button(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
@@ -329,7 +380,14 @@ fun PropertiesSheet(
                             hatchAngleVal.toDoubleOrNull() ?: (props.hatchAngleDeg ?: 0.0),
                         )
                     }
-                    onUpdateGeometry(props.id, np1, np2, nr, nt, nh)
+                    if (isBlock) {
+                        val sx = blockScaleXVal.toDoubleOrNull()?.takeIf { kotlin.math.abs(it) > 1e-4 } ?: (props.scaleX ?: 1.0)
+                        val sy = blockScaleYVal.toDoubleOrNull()?.takeIf { kotlin.math.abs(it) > 1e-4 } ?: (props.scaleY ?: 1.0)
+                        val rotRad = (blockRotVal.toDoubleOrNull() ?: (props.startAngleDeg ?: 0.0)) * kotlin.math.PI / 180.0
+                        onUpdateBlock(props.id, np1, sx, sy, rotRad)
+                    } else {
+                        onUpdateGeometry(props.id, np1, np2, nr, nt, nh)
+                    }
                 },
             ) {
                 Text("Apply Geometry")

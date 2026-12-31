@@ -167,6 +167,7 @@ pub enum SnapKind {
     Node,
     Quadrant,
     Nearest,
+    Insertion,
 }
 
 /// Bitmask constants for enabling/disabling OSNAP modes.
@@ -179,6 +180,7 @@ pub mod snap_flags {
     pub const NODE: u32 = 1 << 5;
     pub const QUADRANT: u32 = 1 << 6;
     pub const NEAREST: u32 = 1 << 7;
+    pub const INSERTION: u32 = 1 << 8;
     pub const ALL: u32 = ENDPOINT
         | MIDPOINT
         | CENTER
@@ -186,7 +188,8 @@ pub mod snap_flags {
         | PERPENDICULAR
         | NODE
         | QUADRANT
-        | NEAREST;
+        | NEAREST
+        | INSERTION;
 }
 
 /// Result of a real-time OSNAP query.

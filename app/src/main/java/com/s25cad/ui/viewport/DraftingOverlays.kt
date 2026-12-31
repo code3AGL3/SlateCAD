@@ -536,35 +536,108 @@ object DraftingOverlays {
         }
     }
 
-    /** Render live preview of detected Hatch boundary (outer loop + island holes) before committing. */
-    fun DrawScope.drawHatchPreview(vp: ViewportTransform, boundary: com.s25cad.core.HatchBoundary) {
-        if (boundary.outerLoop.size < 3) return
-        val nativePath = android.graphics.Path().apply {
-            fillType = android.graphics.Path.FillType.EVEN_ODD
-            boundary.outerLoop.forEachIndexed { idx, p ->
-                val sx = vp.worldToScreenX(p.x)
-                val sy = vp.worldToScreenY(p.y)
-                if (idx == 0) moveTo(sx, sy) else lineTo(sx, sy)
+    /** Render live preview of all picked Hatch regions with actual clipped Rust pattern segments & solid fills. */
+    fun DrawScope.drawHatchPreview(vp: ViewportTransform, preview: com.s25cad.core.HatchPreview) {
+        val nc = drawContext.canvas.nativeCanvas
+        if (preview.filledPolygons.isNotEmpty()) {
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = 0x5500D4FF
             }
-            close()
-            for (hole in boundary.islands) {
-                if (hole.size < 3) continue
-                hole.forEachIndexed { idx, p ->
-                    val sx = vp.worldToScreenX(p.x)
-                    val sy = vp.worldToScreenY(p.y)
-                    if (idx == 0) moveTo(sx, sy) else lineTo(sx, sy)
+            for (poly in preview.filledPolygons) {
+                if (poly.outer.size < 6) continue
+                val nativePath = android.graphics.Path().apply {
+                    fillType = android.graphics.Path.FillType.EVEN_ODD
+                    var i = 0
+                    while (i + 1 < poly.outer.size) {
+                        val sx = vp.worldToScreenX(poly.outer[i].toDouble())
+                        val sy = vp.worldToScreenY(poly.outer[i + 1].toDouble())
+                        if (i == 0) moveTo(sx, sy) else lineTo(sx, sy)
+                        i += 2
+                    }
+                    close()
+                    for (hole in poly.holes) {
+                        if (hole.size < 6) continue
+                        var j = 0
+                        while (j + 1 < hole.size) {
+                            val sx = vp.worldToScreenX(hole[j].toDouble())
+                            val sy = vp.worldToScreenY(hole[j + 1].toDouble())
+                            if (j == 0) moveTo(sx, sy) else lineTo(sx, sy)
+                            j += 2
+                        }
+                        close()
+                    }
                 }
-                close()
+                nc.drawPath(nativePath, fillPaint)
             }
         }
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = 0x3300D4FF
+
+        // Draw actual clipped pattern line segments in translucent cyan
+        val segs = preview.segments
+        val patternColor = CadColors.AccentCyan.copy(alpha = 0.78f)
+        var s = 0
+        while (s + 3 < segs.size) {
+            drawLine(
+                color = patternColor,
+                start = Offset(vp.worldToScreenX(segs[s].toDouble()), vp.worldToScreenY(segs[s + 1].toDouble())),
+                end = Offset(vp.worldToScreenX(segs[s + 2].toDouble()), vp.worldToScreenY(segs[s + 3].toDouble())),
+                strokeWidth = 1.6f,
+            )
+            s += 4
         }
-        drawContext.canvas.nativeCanvas.drawPath(nativePath, fillPaint)
-        drawWorldPath(vp, boundary.outerLoop, CadColors.AccentCyan, 2.4f, closed = true, dashed = true)
-        for (hole in boundary.islands) {
-            drawWorldPath(vp, hole, CadColors.AccentAmber, 1.8f, closed = true, dashed = true)
+
+        // Crisp dashed boundary outlines (cyan outer loops, amber island holes)
+        for (b in preview.boundaries) {
+            if (b.outerLoop.size >= 3) {
+                drawWorldPath(vp, b.outerLoop, CadColors.AccentCyan, 2.4f, closed = true, dashed = true)
+            }
+            for (hole in b.islands) {
+                if (hole.size >= 3) {
+                    drawWorldPath(vp, hole, CadColors.AccentAmber, 1.8f, closed = true, dashed = true)
+                }
+            }
+        }
+    }
+
+    /** AutoCAD Blue Window (L→R, solid border) / Green Crossing (R→L, dashed border) selection rectangle. */
+    fun DrawScope.drawSelectionBox(startScreen: Offset, currentScreen: Offset) {
+        val crossing = currentScreen.x < startScreen.x
+        val left = minOf(startScreen.x, currentScreen.x)
+        val top = minOf(startScreen.y, currentScreen.y)
+        val width = abs(currentScreen.x - startScreen.x)
+        val height = abs(currentScreen.y - startScreen.y)
+        val fillColor = if (crossing) Color(0x3300E676) else Color(0x332196F3)
+        val borderColor = if (crossing) Color(0xFF00E676) else Color(0xFF2196F3)
+        val strokePx = 1.5f * density
+        drawRect(
+            color = fillColor,
+            topLeft = Offset(left, top),
+            size = Size(width, height),
+        )
+        drawRect(
+            color = borderColor,
+            topLeft = Offset(left, top),
+            size = Size(width, height),
+            style = Stroke(
+                width = strokePx,
+                pathEffect = if (crossing) dashedEffect else null,
+            ),
+        )
+    }
+
+    /** Render live translucent ghost segments while placing a BlockReference. */
+    fun DrawScope.drawBlockGhostPreview(vp: ViewportTransform, segments: List<Float>) {
+        val col = CadColors.AccentCyan.copy(alpha = 0.72f)
+        var i = 0
+        while (i + 3 < segments.size) {
+            drawLine(
+                color = col,
+                start = Offset(vp.worldToScreenX(segments[i].toDouble()), vp.worldToScreenY(segments[i + 1].toDouble())),
+                end = Offset(vp.worldToScreenX(segments[i + 2].toDouble()), vp.worldToScreenY(segments[i + 3].toDouble())),
+                strokeWidth = 2.0f,
+                pathEffect = dashedEffect,
+            )
+            i += 4
         }
     }
 
@@ -731,6 +804,11 @@ object DraftingOverlays {
                     close()
                 }
                 drawPath(p, color = CadColors.SnapMidpoint, style = stroke)
+            }
+            SnapKind.INSERTION -> {
+                drawRect(CadColors.SnapCenter, Offset(center.x - r, center.y - r), Size(r * 2f, r * 2f), style = stroke)
+                drawLine(CadColors.SnapCenter, Offset(center.x - r * 0.5f, center.y), Offset(center.x + r * 0.5f, center.y), 2.2f)
+                drawLine(CadColors.SnapCenter, Offset(center.x, center.y - r * 0.5f), Offset(center.x, center.y + r * 0.5f), 2.2f)
             }
         }
     }

@@ -72,7 +72,7 @@ private val DrawRailItems = listOf(
     RailItem(ClassicGlyph.REVCLOUD, "Revcloud", "REVCLOUD", DraftingTool.REVCLOUD),
     RailItem(ClassicGlyph.SPLINE, "Spline", "SPL", DraftingTool.SPLINE),
     RailItem(ClassicGlyph.ELLIPSE, "Ellipse", "EL", DraftingTool.ELLIPSE),
-    RailItem(ClassicGlyph.BLOCK, "Insert / Make Block"),
+    RailItem(ClassicGlyph.BLOCK, "Make / Insert Block", "B / I", DraftingTool.BLOCK_INSERT),
     RailItem(ClassicGlyph.POINT, "Point", "PO", DraftingTool.POINT),
     RailItem(ClassicGlyph.HATCH, "Hatch", "H", DraftingTool.HATCH),
     RailItem(ClassicGlyph.TEXT, "Text", "T", DraftingTool.TEXT),

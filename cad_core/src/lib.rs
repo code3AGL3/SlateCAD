@@ -1,3 +1,4 @@
+pub mod block;
 pub mod document;
 pub mod entity;
 pub mod ffi;
@@ -12,13 +13,14 @@ pub mod spatial;
 pub mod types;
 pub mod undo;
 
+pub use block::{BlockCreateMode, BlockDefinition, BlockSummary};
 pub use document::{CadDocument2D, DocumentStats, RenderBuffer, TextPrimitive};
 pub use entity::{
     CachedDimSegment, CachedDimText, DimensionBlockCache, Entity2D, EntityGeometry, EntityId,
     EntityProperties,
 };
 pub use ffi::CadEngine;
-pub use hatch::{FilledPolygon, HatchBoundary, HatchPattern};
+pub use hatch::{FilledPolygon, HatchBoundary, HatchPattern, HatchPreview};
 pub use io_acad::FileIoSummary;
 pub use layer::{Layer, LineTypeKind};
 pub use types::{

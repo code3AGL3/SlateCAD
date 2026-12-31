@@ -107,6 +107,19 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             scale: *scale,
             angle_deg: *angle_deg,
         },
+        EntityGeometry::BlockReference {
+            block_name,
+            insert,
+            scale_x,
+            scale_y,
+            rotation_rad,
+        } => EntityGeometry::BlockReference {
+            block_name: block_name.clone(),
+            insert: insert.add(dx, dy),
+            scale_x: *scale_x,
+            scale_y: *scale_y,
+            rotation_rad: *rotation_rad,
+        },
     };
     out
 }
@@ -240,6 +253,19 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             pattern: *pattern,
             scale: *scale,
             angle_deg: (*angle_deg + angle_rad.to_degrees()).rem_euclid(360.0),
+        },
+        EntityGeometry::BlockReference {
+            block_name,
+            insert,
+            scale_x,
+            scale_y,
+            rotation_rad,
+        } => EntityGeometry::BlockReference {
+            block_name: block_name.clone(),
+            insert: geometry::rotate_point(*insert, center, angle_rad),
+            scale_x: *scale_x,
+            scale_y: *scale_y,
+            rotation_rad: geometry::normalize_angle(rotation_rad + angle_rad),
         },
     };
     out
@@ -389,6 +415,23 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             scale: *scale,
             angle_deg: (2.0 * axis_angle.to_degrees() - angle_deg).rem_euclid(360.0),
         },
+        EntityGeometry::BlockReference {
+            block_name,
+            insert,
+            scale_x,
+            scale_y,
+            rotation_rad,
+        } => {
+            let new_insert = geometry::mirror_point(*insert, a, b);
+            let new_rot = geometry::normalize_angle(2.0 * axis_angle - rotation_rad);
+            EntityGeometry::BlockReference {
+                block_name: block_name.clone(),
+                insert: new_insert,
+                scale_x: *scale_x,
+                scale_y: -*scale_y,
+                rotation_rad: new_rot,
+            }
+        }
     };
     out
 }
@@ -1110,6 +1153,19 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             scale: (*scale * f).max(0.001),
             angle_deg: *angle_deg,
         },
+        EntityGeometry::BlockReference {
+            block_name,
+            insert,
+            scale_x,
+            scale_y,
+            rotation_rad,
+        } => EntityGeometry::BlockReference {
+            block_name: block_name.clone(),
+            insert: scale_point(*insert, base, f),
+            scale_x: scale_x * f,
+            scale_y: scale_y * f,
+            rotation_rad: *rotation_rad,
+        },
     };
     out
 }
@@ -1360,6 +1416,23 @@ pub fn stretch_entity(
                 pattern: *pattern,
                 scale: *scale,
                 angle_deg: *angle_deg,
+            }
+        }
+        EntityGeometry::BlockReference {
+            block_name,
+            insert,
+            scale_x,
+            scale_y,
+            rotation_rad,
+        } => {
+            let (ni, m) = stretch_pt(*insert, crossing, dx, dy);
+            moved_any = m;
+            EntityGeometry::BlockReference {
+                block_name: block_name.clone(),
+                insert: ni,
+                scale_x: *scale_x,
+                scale_y: *scale_y,
+                rotation_rad: *rotation_rad,
             }
         }
     };

@@ -77,6 +77,65 @@ pub struct FilledPolygon {
     pub holes: Vec<Vec<f32>>,
 }
 
+/// Live preview payload returned by `preview_hatch_boundaries` using the exact Rust clipping engine.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HatchPreview {
+    /// Flat clipped pattern segments `[x1, y1, x2, y2, ...]`.
+    pub segments: Vec<f32>,
+    /// Solid-fill polygon previews (populated when `pattern == HatchPattern::Solid`).
+    pub filled_polygons: Vec<FilledPolygon>,
+    /// Boundary loops echoed for crisp dashed outline rendering.
+    pub boundaries: Vec<HatchBoundary>,
+}
+
+/// Generate a live hatch preview across one or more picked boundaries using the exact Rust clipper.
+pub fn preview_hatch_boundaries(
+    boundaries: &[HatchBoundary],
+    pattern: HatchPattern,
+    scale: f64,
+    angle_deg: f64,
+) -> HatchPreview {
+    let mut segments = Vec::new();
+    let mut filled_polygons = Vec::new();
+    for b in boundaries {
+        if b.outer_loop.len() < 3 {
+            continue;
+        }
+        if pattern == HatchPattern::Solid {
+            let outer_flat: Vec<f32> = b
+                .outer_loop
+                .iter()
+                .flat_map(|p| [p.x as f32, p.y as f32])
+                .collect();
+            let hole_flats: Vec<Vec<f32>> = b
+                .islands
+                .iter()
+                .map(|h| h.iter().flat_map(|p| [p.x as f32, p.y as f32]).collect())
+                .collect();
+            filled_polygons.push(FilledPolygon {
+                entity_id: 0,
+                color_argb: 0x5500D4FF,
+                selected: true,
+                outer: outer_flat,
+                holes: hole_flats,
+            });
+        } else {
+            let clipped = generate_hatch_segments(&b.outer_loop, &b.islands, pattern, scale, angle_deg);
+            for (p1, p2) in clipped {
+                segments.push(p1.x as f32);
+                segments.push(p1.y as f32);
+                segments.push(p2.x as f32);
+                segments.push(p2.y as f32);
+            }
+        }
+    }
+    HatchPreview {
+        segments,
+        filled_polygons,
+        boundaries: boundaries.to_vec(),
+    }
+}
+
 /// Ray-casting even-odd point-in-polygon test.
 pub fn point_in_polygon(p: Point2D, poly: &[Point2D]) -> bool {
     let n = poly.len();

@@ -134,6 +134,19 @@ impl CadEngine {
             .select_at(world_pt, tolerance_world, additive)
     }
 
+    pub fn select_in_rect(
+        &self,
+        corner1: Point2D,
+        corner2: Point2D,
+        crossing: bool,
+        additive: bool,
+    ) -> Vec<u64> {
+        self.doc
+            .lock()
+            .unwrap()
+            .select_in_rect(corner1, corner2, crossing, additive)
+    }
+
     pub fn hit_test(&self, world_pt: Point2D, tolerance_world: f64) -> Option<u64> {
         self.doc.lock().unwrap().hit_test(world_pt, tolerance_world)
     }
@@ -350,6 +363,97 @@ impl CadEngine {
             .lock()
             .unwrap()
             .update_hatch_properties(entity_id, pattern, scale, angle_deg)
+    }
+
+    pub fn preview_hatch_boundaries(
+        &self,
+        boundaries: Vec<crate::hatch::HatchBoundary>,
+        pattern: crate::hatch::HatchPattern,
+        scale: f64,
+        angle_deg: f64,
+    ) -> crate::hatch::HatchPreview {
+        self.doc
+            .lock()
+            .unwrap()
+            .preview_hatch_boundaries(&boundaries, pattern, scale, angle_deg)
+    }
+
+    pub fn add_hatches_batch(
+        &self,
+        boundaries: Vec<crate::hatch::HatchBoundary>,
+        pattern: crate::hatch::HatchPattern,
+        scale: f64,
+        angle_deg: f64,
+    ) -> Result<Vec<u64>, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .add_hatches_batch(boundaries, pattern, scale, angle_deg)
+    }
+
+    // ---- Blocks ----
+
+    pub fn list_blocks(&self) -> Vec<crate::block::BlockSummary> {
+        self.doc.lock().unwrap().list_blocks()
+    }
+
+    pub fn create_block(
+        &self,
+        name: String,
+        base_point: Point2D,
+        entity_ids: Vec<u64>,
+        mode: crate::block::BlockCreateMode,
+    ) -> Result<Option<u64>, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .create_block(name, base_point, &entity_ids, mode)
+    }
+
+    pub fn insert_block(
+        &self,
+        block_name: String,
+        insert_point: Point2D,
+        scale_x: f64,
+        scale_y: f64,
+        rotation_rad: f64,
+    ) -> Result<u64, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .insert_block(block_name, insert_point, scale_x, scale_y, rotation_rad)
+    }
+
+    pub fn delete_block_definition(&self, name: String) -> Result<(), CadError> {
+        self.doc.lock().unwrap().delete_block_definition(name)
+    }
+
+    pub fn update_block_reference(
+        &self,
+        entity_id: u64,
+        insert: Point2D,
+        scale_x: f64,
+        scale_y: f64,
+        rotation_rad: f64,
+    ) -> Result<(), CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .update_block_reference(entity_id, insert, scale_x, scale_y, rotation_rad)
+    }
+
+    pub fn preview_block_insert(
+        &self,
+        block_name: String,
+        insert_point: Point2D,
+        scale_x: f64,
+        scale_y: f64,
+        rotation_rad: f64,
+    ) -> Vec<f32> {
+        self.doc
+            .lock()
+            .unwrap()
+            .preview_block_insert(&block_name, insert_point, scale_x, scale_y, rotation_rad)
     }
 
     // ---- Modify ----

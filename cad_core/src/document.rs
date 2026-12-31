@@ -1,8 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::block::{self, BlockCreateMode, BlockDefinition, BlockSummary};
 use crate::entity::{Entity2D, EntityGeometry, EntityId, EntityProperties};
 use crate::geometry;
-use crate::hatch::{self, FilledPolygon, HatchBoundary, HatchPattern};
+use crate::hatch::{self, FilledPolygon, HatchBoundary, HatchPattern, HatchPreview};
 use crate::io_acad::{self, FileIoSummary};
 use crate::layer::{Layer, LineTypeKind};
 use crate::modify;
@@ -98,6 +99,7 @@ pub struct CadDocument2D {
     pub layers: HashMap<u32, Layer>,
     pub layer_order: Vec<u32>,
     pub entities: HashMap<EntityId, Entity2D>,
+    pub blocks: BTreeMap<String, BlockDefinition>,
     pub spatial: SpatialIndex,
     pub undo_stack: UndoStack,
     pub selected_ids: HashSet<EntityId>,
@@ -133,6 +135,7 @@ impl CadDocument2D {
             layers,
             layer_order: vec![0],
             entities: HashMap::new(),
+            blocks: BTreeMap::new(),
             spatial: SpatialIndex::new(),
             undo_stack: UndoStack::default(),
             selected_ids: HashSet::new(),
@@ -231,9 +234,42 @@ impl CadDocument2D {
         Ok(e)
     }
 
+    /// Compute finite 2D bounds for an entity, expanding BlockReferences recursively.
+    pub fn entity_try_bounds(&self, entity: &Entity2D) -> Option<Bounds2D> {
+        if matches!(entity.geometry, EntityGeometry::BlockReference { .. }) {
+            let children = block::expand_block_reference(entity, &self.blocks);
+            let mut acc: Option<Bounds2D> = None;
+            for ch in &children {
+                if let Some(cb) = ch.try_bounds() {
+                    acc = Some(match acc {
+                        None => cb,
+                        Some(prev) => prev.union(&cb),
+                    });
+                }
+            }
+            if acc.is_some() {
+                return acc;
+            }
+        }
+        entity.try_bounds()
+    }
+
+    /// Distance from world point `p` to an entity, expanding BlockReferences recursively.
+    pub fn entity_distance_to(&self, entity: &Entity2D, p: Point2D) -> f64 {
+        if matches!(entity.geometry, EntityGeometry::BlockReference { .. }) {
+            let children = block::expand_block_reference(entity, &self.blocks);
+            let mut best = entity.distance_to(p);
+            for ch in &children {
+                best = best.min(ch.distance_to(p));
+            }
+            return best;
+        }
+        entity.distance_to(p)
+    }
+
     fn insert_entity_raw(&mut self, entity: Entity2D) {
         let id = entity.id;
-        if let Some(bounds) = entity.try_bounds() {
+        if let Some(bounds) = self.entity_try_bounds(&entity) {
             self.spatial.upsert(id, bounds);
         } else {
             self.spatial.remove(id);
@@ -541,6 +577,405 @@ impl CadDocument2D {
         Ok(())
     }
 
+    pub fn preview_hatch_boundaries(
+        &self,
+        boundaries: &[HatchBoundary],
+        pattern: HatchPattern,
+        scale: f64,
+        angle_deg: f64,
+    ) -> HatchPreview {
+        hatch::preview_hatch_boundaries(boundaries, pattern, scale, angle_deg)
+    }
+
+    /// Commit multiple picked hatch regions atomically as a single undoable operation.
+    pub fn add_hatches_batch(
+        &mut self,
+        boundaries: Vec<HatchBoundary>,
+        pattern: HatchPattern,
+        scale: f64,
+        angle_deg: f64,
+    ) -> Result<Vec<EntityId>, CadError> {
+        let layer_id = self.ensure_active_layer_editable()?;
+        let s = if scale.is_finite() && scale > 1e-4 { scale } else { 1.0 };
+        let a = if angle_deg.is_finite() {
+            angle_deg.rem_euclid(360.0)
+        } else {
+            0.0
+        };
+        let mut added = Vec::with_capacity(boundaries.len());
+        let mut ids = Vec::with_capacity(boundaries.len());
+        for b in boundaries {
+            if b.outer_loop.len() < 3 || b.outer_loop.iter().any(|p| !p.is_finite()) {
+                continue;
+            }
+            let id = self.alloc_entity_id();
+            let mut entity = Entity2D::new(
+                id,
+                layer_id,
+                EntityGeometry::Hatch {
+                    outer_loop: b.outer_loop,
+                    islands: b.islands,
+                    pattern,
+                    scale: s,
+                    angle_deg: a,
+                },
+            );
+            entity.color_override = self.active_color_override;
+            entity.lineweight_override = self.active_lineweight_override;
+            entity.linetype_override = self.active_linetype_override;
+            self.insert_entity_raw(entity.clone());
+            ids.push(id);
+            added.push(entity);
+        }
+        if added.is_empty() {
+            return Err(CadError::InvalidOperation {
+                reason: "No valid hatch boundaries to create".into(),
+            });
+        }
+        self.undo_stack.push(UndoCommand::AddEntities(added));
+        self.dirty = true;
+        Ok(ids)
+    }
+
+    // ---- Blocks ----
+
+    pub fn list_blocks(&self) -> Vec<BlockSummary> {
+        self.blocks
+            .values()
+            .map(|b| BlockSummary {
+                name: b.name.clone(),
+                entity_count: b.entities.len() as u32,
+            })
+            .collect()
+    }
+
+    pub fn create_block(
+        &mut self,
+        name: String,
+        base_point: Point2D,
+        entity_ids: &[EntityId],
+        mode: BlockCreateMode,
+    ) -> Result<Option<EntityId>, CadError> {
+        let trimmed = name.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(CadError::InvalidOperation {
+                reason: "Block name cannot be empty".into(),
+            });
+        }
+        if trimmed.starts_with('*') {
+            return Err(CadError::InvalidOperation {
+                reason: "Block name cannot start with '*'".into(),
+            });
+        }
+        if self.blocks.contains_key(&trimmed) {
+            return Err(CadError::InvalidOperation {
+                reason: format!("Block '{trimmed}' already exists"),
+            });
+        }
+        if !base_point.is_finite() {
+            return Err(CadError::InvalidOperation {
+                reason: "Block base point must be finite".into(),
+            });
+        }
+        if entity_ids.is_empty() {
+            return Err(CadError::InvalidOperation {
+                reason: "Select at least one entity to create a block".into(),
+            });
+        }
+        let layer_id = self.ensure_active_layer_editable()?;
+
+        let mut source_entities: Vec<Entity2D> = Vec::with_capacity(entity_ids.len());
+        let mut seen = HashSet::new();
+        for &id in entity_ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            let e = match mode {
+                BlockCreateMode::Retain => self
+                    .entities
+                    .get(&id)
+                    .ok_or(CadError::EntityNotFound { id })?
+                    .clone(),
+                BlockCreateMode::ConvertToBlock | BlockCreateMode::Delete => {
+                    self.ensure_entity_editable(id)?.clone()
+                }
+            };
+            source_entities.push(e);
+        }
+        if source_entities.is_empty() {
+            return Err(CadError::InvalidOperation {
+                reason: "No valid entities selected for block".into(),
+            });
+        }
+
+        // Normalize child entities so definition base_point is always (0, 0).
+        let normalized: Vec<Entity2D> = source_entities
+            .iter()
+            .map(|e| modify::translate_entity(e, -base_point.x, -base_point.y))
+            .collect();
+        let def = BlockDefinition {
+            name: trimmed.clone(),
+            base_point: Point2D::ZERO,
+            entities: normalized,
+        };
+        self.blocks.insert(trimmed.clone(), def.clone());
+
+        let mut removed_sources = Vec::new();
+        let mut added_ref = None;
+        let mut ref_id = None;
+
+        if matches!(mode, BlockCreateMode::ConvertToBlock | BlockCreateMode::Delete) {
+            for e in &source_entities {
+                if let Some(rem) = self.remove_entity_raw(e.id) {
+                    removed_sources.push(rem);
+                }
+            }
+        }
+        if mode == BlockCreateMode::ConvertToBlock {
+            let id = self.alloc_entity_id();
+            let mut br = Entity2D::new(
+                id,
+                layer_id,
+                EntityGeometry::BlockReference {
+                    block_name: trimmed,
+                    insert: base_point,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    rotation_rad: 0.0,
+                },
+            );
+            br.color_override = self.active_color_override;
+            br.lineweight_override = self.active_lineweight_override;
+            br.linetype_override = self.active_linetype_override;
+            self.insert_entity_raw(br.clone());
+            self.selected_ids.clear();
+            self.selected_ids.insert(id);
+            added_ref = Some(br);
+            ref_id = Some(id);
+        }
+
+        self.undo_stack.push(UndoCommand::CreateBlock {
+            def,
+            removed_sources,
+            added_ref,
+        });
+        self.dirty = true;
+        Ok(ref_id)
+    }
+
+    pub fn insert_block(
+        &mut self,
+        block_name: String,
+        insert_point: Point2D,
+        scale_x: f64,
+        scale_y: f64,
+        rotation_rad: f64,
+    ) -> Result<EntityId, CadError> {
+        let trimmed = block_name.trim();
+        if !self.blocks.contains_key(trimmed) {
+            return Err(CadError::InvalidOperation {
+                reason: format!("Block '{trimmed}' not found"),
+            });
+        }
+        if !insert_point.is_finite() {
+            return Err(CadError::InvalidOperation {
+                reason: "Insertion point must be finite".into(),
+            });
+        }
+        let sx = if scale_x.is_finite() && scale_x.abs() > 1e-5 { scale_x } else { 1.0 };
+        let sy = if scale_y.is_finite() && scale_y.abs() > 1e-5 { scale_y } else { 1.0 };
+        let rot = if rotation_rad.is_finite() {
+            geometry::normalize_angle(rotation_rad)
+        } else {
+            0.0
+        };
+        self.add_entity_geom(EntityGeometry::BlockReference {
+            block_name: trimmed.to_string(),
+            insert: insert_point,
+            scale_x: sx,
+            scale_y: sy,
+            rotation_rad: rot,
+        })
+    }
+
+    pub fn delete_block_definition(&mut self, name: String) -> Result<(), CadError> {
+        let trimmed = name.trim();
+        let in_use = self.entities.values().any(|e| {
+            matches!(&e.geometry, EntityGeometry::BlockReference { block_name, .. } if block_name == trimmed)
+        });
+        if in_use {
+            return Err(CadError::InvalidOperation {
+                reason: format!("Block '{trimmed}' is currently in use by drawing entities"),
+            });
+        }
+        let nested_in_use = self.blocks.values().any(|b| {
+            b.name != trimmed
+                && b.entities.iter().any(|e| {
+                    matches!(&e.geometry, EntityGeometry::BlockReference { block_name, .. } if block_name == trimmed)
+                })
+        });
+        if nested_in_use {
+            return Err(CadError::InvalidOperation {
+                reason: format!("Block '{trimmed}' is nested inside another block definition"),
+            });
+        }
+        let def = self.blocks.remove(trimmed).ok_or_else(|| CadError::InvalidOperation {
+            reason: format!("Block '{trimmed}' not found"),
+        })?;
+        self.undo_stack.push(UndoCommand::DeleteBlock { def });
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn update_block_reference(
+        &mut self,
+        entity_id: EntityId,
+        insert: Point2D,
+        scale_x: f64,
+        scale_y: f64,
+        rotation_rad: f64,
+    ) -> Result<(), CadError> {
+        let before = self.ensure_entity_editable(entity_id)?.clone();
+        let mut after = before.clone();
+        if let EntityGeometry::BlockReference {
+            insert: ins,
+            scale_x: sx,
+            scale_y: sy,
+            rotation_rad: rot,
+            ..
+        } = &mut after.geometry
+        {
+            if insert.is_finite() {
+                *ins = insert;
+            }
+            if scale_x.is_finite() && scale_x.abs() > 1e-5 {
+                *sx = scale_x;
+            }
+            if scale_y.is_finite() && scale_y.abs() > 1e-5 {
+                *sy = scale_y;
+            }
+            if rotation_rad.is_finite() {
+                *rot = geometry::normalize_angle(rotation_rad);
+            }
+        } else {
+            return Err(CadError::InvalidOperation {
+                reason: "Selected entity is not a Block Reference".into(),
+            });
+        }
+        self.insert_entity_raw(after.clone());
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![before],
+            after: vec![after],
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Generate flat world-space segment preview `[x1, y1, x2, y2, ...]` for placing a block reference.
+    pub fn preview_block_insert(
+        &self,
+        block_name: &str,
+        insert_point: Point2D,
+        scale_x: f64,
+        scale_y: f64,
+        rotation_rad: f64,
+    ) -> Vec<f32> {
+        if !self.blocks.contains_key(block_name) {
+            return Vec::new();
+        }
+        let dummy = Entity2D::new(
+            0,
+            self.active_layer_id,
+            EntityGeometry::BlockReference {
+                block_name: block_name.to_string(),
+                insert: insert_point,
+                scale_x: if scale_x.is_finite() && scale_x.abs() > 1e-5 { scale_x } else { 1.0 },
+                scale_y: if scale_y.is_finite() && scale_y.abs() > 1e-5 { scale_y } else { 1.0 },
+                rotation_rad,
+            },
+        );
+        let children = block::expand_block_reference(&dummy, &self.blocks);
+        let mut out = Vec::new();
+        for ch in &children {
+            match &ch.geometry {
+                EntityGeometry::Line { start, end } => {
+                    out.extend_from_slice(&[start.x as f32, start.y as f32, end.x as f32, end.y as f32]);
+                }
+                EntityGeometry::Polyline { points, closed } => {
+                    for w in points.windows(2) {
+                        out.extend_from_slice(&[w[0].x as f32, w[0].y as f32, w[1].x as f32, w[1].y as f32]);
+                    }
+                    if *closed && points.len() >= 2 {
+                        let last = points.last().unwrap();
+                        out.extend_from_slice(&[last.x as f32, last.y as f32, points[0].x as f32, points[0].y as f32]);
+                    }
+                }
+                EntityGeometry::Rectangle { p1, p2 } => {
+                    let c = geometry::rect_corners(*p1, *p2);
+                    for i in 0..4 {
+                        let n = (i + 1) % 4;
+                        out.extend_from_slice(&[c[i].x as f32, c[i].y as f32, c[n].x as f32, c[n].y as f32]);
+                    }
+                }
+                EntityGeometry::Circle { center, radius } => {
+                    geometry::tessellate_arc(*center, *radius, 0.0, std::f64::consts::TAU, 24, &mut out);
+                }
+                EntityGeometry::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                } => {
+                    geometry::tessellate_arc(*center, *radius, *start_angle, *end_angle, 16, &mut out);
+                }
+                EntityGeometry::Ellipse {
+                    center,
+                    major_axis_vec,
+                    minor_ratio,
+                    start_angle,
+                    end_angle,
+                } => {
+                    geometry::tessellate_ellipse(
+                        *center,
+                        *major_axis_vec,
+                        *minor_ratio,
+                        *start_angle,
+                        *end_angle,
+                        0.0,
+                        &mut out,
+                    );
+                }
+                EntityGeometry::Spline { fit_points, closed } => {
+                    let pts = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 8);
+                    for w in pts.windows(2) {
+                        out.extend_from_slice(&[w[0].x as f32, w[0].y as f32, w[1].x as f32, w[1].y as f32]);
+                    }
+                }
+                EntityGeometry::Hatch { outer_loop, .. } => {
+                    for i in 0..outer_loop.len() {
+                        let a = outer_loop[i];
+                        let b = outer_loop[(i + 1) % outer_loop.len()];
+                        out.extend_from_slice(&[a.x as f32, a.y as f32, b.x as f32, b.y as f32]);
+                    }
+                }
+                EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, block_cache, .. } => {
+                    if let Some(c) = block_cache {
+                        for s in &c.segments {
+                            out.extend_from_slice(&[s.start.x as f32, s.start.y as f32, s.end.x as f32, s.end.y as f32]);
+                        }
+                    } else {
+                        let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                        out.extend_from_slice(&[p1.x as f32, p1.y as f32, d1.x as f32, d1.y as f32]);
+                        out.extend_from_slice(&[p2.x as f32, p2.y as f32, d2.x as f32, d2.y as f32]);
+                        out.extend_from_slice(&[d1.x as f32, d1.y as f32, d2.x as f32, d2.y as f32]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     // ---- Layers ----
 
     pub fn list_layers(&self) -> Vec<Layer> {
@@ -748,7 +1183,7 @@ impl CadDocument2D {
             if !self.layers.get(&e.layer_id).is_some_and(|l| l.visible) {
                 continue;
             }
-            let d = e.distance_to(world_pt);
+            let d = self.entity_distance_to(e, world_pt);
             if d <= tolerance_world && best.is_none_or(|(bd, _)| d < bd) {
                 best = Some((d, id));
             }
@@ -767,6 +1202,170 @@ impl CadDocument2D {
             }
         }
         best.map(|(_, id)| id)
+    }
+
+    /// Exact geometric test for whether an entity lies inside or crosses `rect`.
+    /// Does NOT rely solely on AABB overlap so diagonal lines missing `rect` are rejected.
+    fn entity_intersects_rect(&self, entity: &Entity2D, rect: Bounds2D, depth: usize) -> bool {
+        if depth >= block::MAX_BLOCK_DEPTH {
+            return false;
+        }
+        match &entity.geometry {
+            EntityGeometry::Line { start, end } => geometry::segment_intersects_rect(*start, *end, rect),
+            EntityGeometry::Polyline { points, closed } => {
+                geometry::polyline_intersects_rect(points, *closed, rect)
+            }
+            EntityGeometry::Rectangle { p1, p2 } => {
+                let c = geometry::rect_corners(*p1, *p2);
+                geometry::polyline_intersects_rect(&c, true, rect)
+            }
+            EntityGeometry::Circle { center, radius } => {
+                geometry::circle_intersects_rect(*center, *radius, rect)
+            }
+            EntityGeometry::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => geometry::arc_intersects_rect(*center, *radius, *start_angle, *end_angle, rect),
+            EntityGeometry::Text { .. } => entity
+                .try_bounds()
+                .is_some_and(|b| b.intersects(&rect)),
+            EntityGeometry::Dimension {
+                p1,
+                p2,
+                dim_line_point,
+                aligned,
+                block_cache,
+                ..
+            } => {
+                if let Some(cache) = block_cache {
+                    if cache
+                        .segments
+                        .iter()
+                        .any(|s| geometry::segment_intersects_rect(s.start, s.end, rect))
+                    {
+                        return true;
+                    }
+                    if let Some(lbl) = &cache.label {
+                        if geometry::point_in_rect(lbl.position, rect) {
+                            return true;
+                        }
+                    }
+                    false
+                } else {
+                    let (d1, d2) =
+                        geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                    geometry::segment_intersects_rect(*p1, d1, rect)
+                        || geometry::segment_intersects_rect(*p2, d2, rect)
+                        || geometry::segment_intersects_rect(d1, d2, rect)
+                }
+            }
+            EntityGeometry::XLine { origin, direction } => {
+                geometry::clip_infinite_line_to_bounds(*origin, *direction, rect).is_some()
+            }
+            EntityGeometry::Point { position } => geometry::point_in_rect(*position, rect),
+            EntityGeometry::Ellipse {
+                center,
+                major_axis_vec,
+                minor_ratio,
+                start_angle,
+                end_angle,
+            } => {
+                let mut flat = Vec::new();
+                geometry::tessellate_ellipse(
+                    *center,
+                    *major_axis_vec,
+                    *minor_ratio,
+                    *start_angle,
+                    *end_angle,
+                    0.0,
+                    &mut flat,
+                );
+                flat.chunks_exact(4).any(|c| {
+                    geometry::segment_intersects_rect(
+                        Point2D::new(c[0] as f64, c[1] as f64),
+                        Point2D::new(c[2] as f64, c[3] as f64),
+                        rect,
+                    )
+                })
+            }
+            EntityGeometry::Spline { fit_points, closed } => {
+                let pts = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 10);
+                geometry::polyline_intersects_rect(&pts, false, rect)
+            }
+            EntityGeometry::Hatch {
+                outer_loop,
+                islands,
+                ..
+            } => {
+                if geometry::polyline_intersects_rect(outer_loop, true, rect) {
+                    return true;
+                }
+                if islands
+                    .iter()
+                    .any(|hole| geometry::polyline_intersects_rect(hole, true, rect))
+                {
+                    return true;
+                }
+                // Also match if the crossing box lies completely inside the hatched area.
+                let rc = Point2D::new(
+                    0.5 * (rect.min_x + rect.max_x),
+                    0.5 * (rect.min_y + rect.max_y),
+                );
+                hatch::point_in_hatch(rc, outer_loop, islands)
+            }
+            EntityGeometry::BlockReference { insert, .. } => {
+                if geometry::point_in_rect(*insert, rect) {
+                    return true;
+                }
+                let children = block::expand_block_reference(entity, &self.blocks);
+                children
+                    .iter()
+                    .any(|ch| self.entity_intersects_rect(ch, rect, depth + 1))
+            }
+        }
+    }
+
+    /// AutoCAD Blue Window (`crossing == false`) / Green Crossing (`crossing == true`) box selection.
+    /// Skips entities on hidden or locked layers.
+    pub fn select_in_rect(
+        &mut self,
+        corner1: Point2D,
+        corner2: Point2D,
+        crossing: bool,
+        additive: bool,
+    ) -> Vec<EntityId> {
+        let rect = Bounds2D::new(corner1.x, corner1.y, corner2.x, corner2.y);
+        if !additive {
+            self.selected_ids.clear();
+        }
+        let mut matched = Vec::new();
+        for e in self.entities.values() {
+            let Some(layer) = self.layers.get(&e.layer_id) else {
+                continue;
+            };
+            if !layer.visible || layer.locked {
+                continue;
+            }
+            let hit = if crossing {
+                self.entity_intersects_rect(e, rect, 0)
+            } else {
+                // Window selection strictly requires finite bounds completely enclosed in `rect`.
+                if matches!(e.geometry, EntityGeometry::XLine { .. }) {
+                    false
+                } else {
+                    self.entity_try_bounds(e)
+                        .is_some_and(|b| geometry::bounds_contains_bounds(rect, b))
+                }
+            };
+            if hit {
+                matched.push(e.id);
+                self.selected_ids.insert(e.id);
+            }
+        }
+        matched.sort();
+        matched
     }
 
     pub fn select_at(
@@ -1047,6 +1646,9 @@ impl CadDocument2D {
                     }
                 }
             }
+            EntityGeometry::BlockReference { insert, .. } => {
+                *insert = p1;
+            }
         }
         self.insert_entity_raw(after.clone());
         self.undo_stack.push(UndoCommand::ReplaceEntities {
@@ -1076,6 +1678,7 @@ impl CadDocument2D {
             &self.entities,
             &self.layers,
             &self.spatial,
+            &self.blocks,
         )
     }
 
@@ -1705,7 +2308,17 @@ impl CadDocument2D {
         let mut new_ids = Vec::new();
         for id in ids {
             let e = self.ensure_entity_editable(*id)?.clone();
-            if let Some(parts) = modify::explode_entity(&e) {
+            if matches!(e.geometry, EntityGeometry::BlockReference { .. }) {
+                let children = block::expand_block_reference(&e, &self.blocks);
+                if !children.is_empty() {
+                    before.push(e);
+                    for mut child in children {
+                        child.id = self.alloc_entity_id();
+                        new_ids.push(child.id);
+                        after.push(child);
+                    }
+                }
+            } else if let Some(parts) = modify::explode_entity(&e) {
                 before.push(e.clone());
                 for geom in parts {
                     let nid = self.alloc_entity_id();
@@ -1720,7 +2333,7 @@ impl CadDocument2D {
         }
         if before.is_empty() {
             return Err(CadError::InvalidOperation {
-                reason: "No explodable entities selected (Polyline, Rectangle, Dimension, Hatch)".into(),
+                reason: "No explodable entities selected (Polyline, Rectangle, Dimension, Hatch, Block)".into(),
             });
         }
         for e in &before {
@@ -1789,6 +2402,22 @@ impl CadDocument2D {
                 }
                 self.active_layer_id = *prev_active_layer_id;
             }
+            UndoCommand::CreateBlock {
+                def,
+                removed_sources,
+                added_ref,
+            } => {
+                if let Some(br) = added_ref {
+                    self.remove_entity_raw(br.id);
+                }
+                for src in removed_sources {
+                    self.insert_entity_raw(src.clone());
+                }
+                self.blocks.remove(&def.name);
+            }
+            UndoCommand::DeleteBlock { def } => {
+                self.blocks.insert(def.name.clone(), def.clone());
+            }
         }
         self.undo_stack.push_redo(cmd);
         self.dirty = true;
@@ -1846,6 +2475,22 @@ impl CadDocument2D {
                     self.active_layer_id = 0;
                 }
             }
+            UndoCommand::CreateBlock {
+                def,
+                removed_sources,
+                added_ref,
+            } => {
+                self.blocks.insert(def.name.clone(), def.clone());
+                for src in removed_sources {
+                    self.remove_entity_raw(src.id);
+                }
+                if let Some(br) = added_ref {
+                    self.insert_entity_raw(br.clone());
+                }
+            }
+            UndoCommand::DeleteBlock { def } => {
+                self.blocks.remove(&def.name);
+            }
         }
         self.undo_stack.push_undo_only(cmd);
         self.dirty = true;
@@ -1860,7 +2505,7 @@ impl CadDocument2D {
             if !self.layers.get(&e.layer_id).is_some_and(|l| l.visible) {
                 continue;
             }
-            let Some(b) = e.try_bounds() else {
+            let Some(b) = self.entity_try_bounds(e) else {
                 continue;
             };
             acc = Some(match acc {
@@ -2373,6 +3018,328 @@ impl CadDocument2D {
                         }
                     }
                 }
+                EntityGeometry::BlockReference { .. } => {
+                    visible_entities += 1;
+                    let children = block::expand_block_reference(e, &self.blocks);
+                    for ch in &children {
+                        let ch_layer = self.layers.get(&ch.layer_id).unwrap_or(layer);
+                        if !ch_layer.visible {
+                            continue;
+                        }
+                        let c_col = ch.color_override.unwrap_or(ch_layer.color_argb);
+                        let c_w = ch.lineweight_override.unwrap_or(ch_layer.lineweight_mm);
+                        let c_lt_kind = ch.linetype_override.unwrap_or(ch_layer.linetype);
+                        let c_lt = c_lt_kind.code();
+                        match &ch.geometry {
+                            EntityGeometry::Line { start, end } => {
+                                push_seg(
+                                    *start,
+                                    *end,
+                                    c_col,
+                                    c_w,
+                                    c_lt,
+                                    e.id,
+                                    sel_flag,
+                                    &mut segments,
+                                    &mut segment_colors,
+                                    &mut segment_widths,
+                                    &mut segment_linetypes,
+                                    &mut segment_entity_ids,
+                                    &mut segment_selected,
+                                );
+                            }
+                            EntityGeometry::Polyline { points: pts, closed } => {
+                                for w in pts.windows(2) {
+                                    push_seg(
+                                        w[0],
+                                        w[1],
+                                        c_col,
+                                        c_w,
+                                        c_lt,
+                                        e.id,
+                                        sel_flag,
+                                        &mut segments,
+                                        &mut segment_colors,
+                                        &mut segment_widths,
+                                        &mut segment_linetypes,
+                                        &mut segment_entity_ids,
+                                        &mut segment_selected,
+                                    );
+                                }
+                                if *closed && pts.len() >= 2 {
+                                    push_seg(
+                                        *pts.last().unwrap(),
+                                        pts[0],
+                                        c_col,
+                                        c_w,
+                                        c_lt,
+                                        e.id,
+                                        sel_flag,
+                                        &mut segments,
+                                        &mut segment_colors,
+                                        &mut segment_widths,
+                                        &mut segment_linetypes,
+                                        &mut segment_entity_ids,
+                                        &mut segment_selected,
+                                    );
+                                }
+                            }
+                            EntityGeometry::Rectangle { p1, p2 } => {
+                                let c = geometry::rect_corners(*p1, *p2);
+                                for i in 0..4 {
+                                    push_seg(
+                                        c[i],
+                                        c[(i + 1) % 4],
+                                        c_col,
+                                        c_w,
+                                        c_lt,
+                                        e.id,
+                                        sel_flag,
+                                        &mut segments,
+                                        &mut segment_colors,
+                                        &mut segment_widths,
+                                        &mut segment_linetypes,
+                                        &mut segment_entity_ids,
+                                        &mut segment_selected,
+                                    );
+                                }
+                            }
+                            EntityGeometry::Circle { center, radius } => {
+                                let n = geometry::adaptive_arc_segments(*radius, std::f64::consts::TAU, world_per_px);
+                                let start_len = segments.len();
+                                geometry::tessellate_arc(*center, *radius, 0.0, std::f64::consts::TAU, n, &mut segments);
+                                let added = (segments.len() - start_len) / 4;
+                                segment_colors.resize(segment_colors.len() + added, c_col);
+                                segment_widths.resize(segment_widths.len() + added, c_w);
+                                segment_linetypes.resize(segment_linetypes.len() + added, c_lt);
+                                segment_entity_ids.resize(segment_entity_ids.len() + added, e.id);
+                                segment_selected.resize(segment_selected.len() + added, sel_flag);
+                            }
+                            EntityGeometry::Arc {
+                                center,
+                                radius,
+                                start_angle,
+                                end_angle,
+                            } => {
+                                let sweep = geometry::ccw_sweep(*start_angle, *end_angle);
+                                let n = geometry::adaptive_arc_segments(*radius, sweep, world_per_px);
+                                let start_len = segments.len();
+                                geometry::tessellate_arc(*center, *radius, *start_angle, *end_angle, n, &mut segments);
+                                let added = (segments.len() - start_len) / 4;
+                                segment_colors.resize(segment_colors.len() + added, c_col);
+                                segment_widths.resize(segment_widths.len() + added, c_w);
+                                segment_linetypes.resize(segment_linetypes.len() + added, c_lt);
+                                segment_entity_ids.resize(segment_entity_ids.len() + added, e.id);
+                                segment_selected.resize(segment_selected.len() + added, sel_flag);
+                            }
+                            EntityGeometry::Text {
+                                position,
+                                content,
+                                height,
+                                rotation_rad,
+                                h_align,
+                                v_align,
+                                wrap_width,
+                            } => {
+                                texts.push(TextPrimitive {
+                                    entity_id: e.id,
+                                    x: position.x as f32,
+                                    y: position.y as f32,
+                                    height: *height as f32,
+                                    rotation_rad: *rotation_rad as f32,
+                                    color_argb: c_col,
+                                    content: content.clone(),
+                                    selected: is_sel,
+                                    h_align: *h_align,
+                                    v_align: *v_align,
+                                    wrap_width: *wrap_width as f32,
+                                });
+                            }
+                            EntityGeometry::Point { position } => {
+                                points.push(position.x as f32);
+                                points.push(position.y as f32);
+                                point_colors.push(c_col);
+                                point_entity_ids.push(e.id);
+                                point_selected.push(sel_flag);
+                            }
+                            EntityGeometry::Ellipse {
+                                center,
+                                major_axis_vec,
+                                minor_ratio,
+                                start_angle,
+                                end_angle,
+                            } => {
+                                let start_len = segments.len();
+                                geometry::tessellate_ellipse(
+                                    *center,
+                                    *major_axis_vec,
+                                    *minor_ratio,
+                                    *start_angle,
+                                    *end_angle,
+                                    world_per_px,
+                                    &mut segments,
+                                );
+                                let added = (segments.len() - start_len) / 4;
+                                segment_colors.resize(segment_colors.len() + added, c_col);
+                                segment_widths.resize(segment_widths.len() + added, c_w);
+                                segment_linetypes.resize(segment_linetypes.len() + added, c_lt);
+                                segment_entity_ids.resize(segment_entity_ids.len() + added, e.id);
+                                segment_selected.resize(segment_selected.len() + added, sel_flag);
+                            }
+                            EntityGeometry::Spline { fit_points, closed } => {
+                                let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 12);
+                                for w in sampled.windows(2) {
+                                    push_seg(
+                                        w[0],
+                                        w[1],
+                                        c_col,
+                                        c_w,
+                                        c_lt,
+                                        e.id,
+                                        sel_flag,
+                                        &mut segments,
+                                        &mut segment_colors,
+                                        &mut segment_widths,
+                                        &mut segment_linetypes,
+                                        &mut segment_entity_ids,
+                                        &mut segment_selected,
+                                    );
+                                }
+                            }
+                            EntityGeometry::Hatch {
+                                outer_loop,
+                                islands,
+                                pattern,
+                                scale,
+                                angle_deg,
+                            } => {
+                                if *pattern == HatchPattern::Solid {
+                                    filled_polygons.push(FilledPolygon {
+                                        entity_id: e.id,
+                                        color_argb: c_col,
+                                        selected: is_sel,
+                                        outer: outer_loop.iter().flat_map(|p| [p.x as f32, p.y as f32]).collect(),
+                                        holes: islands
+                                            .iter()
+                                            .map(|h| h.iter().flat_map(|p| [p.x as f32, p.y as f32]).collect())
+                                            .collect(),
+                                    });
+                                } else {
+                                    let h_w = (c_w * 0.55).max(0.11);
+                                    for (a, b) in hatch::generate_hatch_segments(outer_loop, islands, *pattern, *scale, *angle_deg) {
+                                        push_seg(
+                                            a,
+                                            b,
+                                            c_col,
+                                            h_w,
+                                            LineTypeKind::Continuous.code(),
+                                            e.id,
+                                            sel_flag,
+                                            &mut segments,
+                                            &mut segment_colors,
+                                            &mut segment_widths,
+                                            &mut segment_linetypes,
+                                            &mut segment_entity_ids,
+                                            &mut segment_selected,
+                                        );
+                                    }
+                                }
+                            }
+                            EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, text_override, text_height, block_cache } => {
+                                if let Some(cache) = block_cache {
+                                    for seg in &cache.segments {
+                                        push_seg(
+                                            seg.start,
+                                            seg.end,
+                                            seg.color_override.unwrap_or(c_col),
+                                            seg.lineweight_override.unwrap_or((c_w * 0.7).max(0.13)),
+                                            seg.linetype_override.map(|l| l.code()).unwrap_or(c_lt),
+                                            e.id,
+                                            sel_flag,
+                                            &mut segments,
+                                            &mut segment_colors,
+                                            &mut segment_widths,
+                                            &mut segment_linetypes,
+                                            &mut segment_entity_ids,
+                                            &mut segment_selected,
+                                        );
+                                    }
+                                    if let Some(lbl) = &cache.label {
+                                        texts.push(TextPrimitive {
+                                            entity_id: e.id,
+                                            x: lbl.position.x as f32,
+                                            y: lbl.position.y as f32,
+                                            height: lbl.height as f32,
+                                            rotation_rad: lbl.rotation_rad as f32,
+                                            color_argb: lbl.color_override.unwrap_or(c_col),
+                                            content: lbl.content.clone(),
+                                            selected: is_sel,
+                                            h_align: lbl.h_align,
+                                            v_align: lbl.v_align,
+                                            wrap_width: lbl.wrap_width as f32,
+                                        });
+                                    }
+                                } else {
+                                    let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                                    for (a, b) in [(*p1, d1), (*p2, d2), (d1, d2)] {
+                                        push_seg(
+                                            a,
+                                            b,
+                                            c_col,
+                                            (c_w * 0.7).max(0.13),
+                                            LineTypeKind::Continuous.code(),
+                                            e.id,
+                                            sel_flag,
+                                            &mut segments,
+                                            &mut segment_colors,
+                                            &mut segment_widths,
+                                            &mut segment_linetypes,
+                                            &mut segment_entity_ids,
+                                            &mut segment_selected,
+                                        );
+                                    }
+                                    let len = d1.dist(d2);
+                                    if len > geometry::EPS {
+                                        let label = text_override.clone().unwrap_or_else(|| mtext::format_dimension_value(len));
+                                        texts.push(TextPrimitive {
+                                            entity_id: e.id,
+                                            x: d1.midpoint(d2).x as f32,
+                                            y: d1.midpoint(d2).y as f32,
+                                            height: *text_height as f32,
+                                            rotation_rad: 0.0,
+                                            color_argb: c_col,
+                                            content: label,
+                                            selected: is_sel,
+                                            h_align: 1,
+                                            v_align: 0,
+                                            wrap_width: 0.0,
+                                        });
+                                    }
+                                }
+                            }
+                            EntityGeometry::XLine { origin, direction } => {
+                                if let Some((a, b)) = geometry::clip_infinite_line_to_bounds(*origin, *direction, viewport) {
+                                    push_seg(
+                                        a,
+                                        b,
+                                        c_col,
+                                        (c_w * 0.7).max(0.13),
+                                        LineTypeKind::Dashed.code(),
+                                        e.id,
+                                        sel_flag,
+                                        &mut segments,
+                                        &mut segment_colors,
+                                        &mut segment_widths,
+                                        &mut segment_linetypes,
+                                        &mut segment_entity_ids,
+                                        &mut segment_selected,
+                                    );
+                                }
+                            }
+                            EntityGeometry::BlockReference { .. } => {}
+                        }
+                    }
+                }
             }
         }
 
@@ -2398,10 +3365,11 @@ impl CadDocument2D {
     // ---- File I/O ----
 
     pub fn load_file(&mut self, path: &str) -> Result<FileIoSummary, CadError> {
-        let (layers, entities, summary, dim_defaults) = io_acad::read_cad_file(path)?;
+        let (layers, entities, blocks, summary, dim_defaults) = io_acad::read_cad_file(path)?;
         self.layers.clear();
         self.layer_order.clear();
         self.entities.clear();
+        self.blocks = blocks;
         self.selected_ids.clear();
         self.undo_stack.clear();
 
@@ -2427,11 +3395,13 @@ impl CadDocument2D {
 
         let mut max_eid = 0u64;
         let mut spatial_items = Vec::with_capacity(entities.len());
-        for e in entities {
+        for e in &entities {
             max_eid = max_eid.max(e.id);
-            if let Some(b) = e.try_bounds() {
+            if let Some(b) = self.entity_try_bounds(e) {
                 spatial_items.push((e.id, b));
             }
+        }
+        for e in entities {
             self.entities.insert(e.id, e);
         }
         self.next_entity_id = max_eid + 1;
@@ -2449,7 +3419,7 @@ impl CadDocument2D {
         let layers = self.list_layers();
         let mut entities: Vec<Entity2D> = self.entities.values().cloned().collect();
         entities.sort_by_key(|e| e.id);
-        let summary = io_acad::write_cad_file(path, &layers, &entities, version, force_dxf)?;
+        let summary = io_acad::write_cad_file(path, &layers, &entities, &self.blocks, version, force_dxf)?;
         self.dirty = false;
         Ok(summary)
     }
