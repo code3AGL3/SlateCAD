@@ -5,6 +5,7 @@ pub mod geometry;
 pub mod io_acad;
 pub mod layer;
 pub mod modify;
+pub mod mtext;
 pub mod osnap;
 pub mod spatial;
 pub mod types;

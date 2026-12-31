@@ -35,6 +35,12 @@ pub enum EntityGeometry {
         content: String,
         height: f64,
         rotation_rad: f64,
+        /// 0 = left, 1 = center, 2 = right
+        h_align: u8,
+        /// 0 = baseline/bottom, 1 = middle, 2 = top
+        v_align: u8,
+        /// Optional MTEXT wrap width in world units (0 = no wrap).
+        wrap_width: f64,
     },
     Dimension {
         p1: Point2D,
@@ -82,33 +88,54 @@ impl Entity2D {
         }
     }
 
-    pub fn bounds(&self) -> Bounds2D {
-        match &self.geometry {
+    /// Return tight finite 2D bounds, or `None` if empty or containing NaN/Inf.
+    /// Never synthesizes a fake `(0, 0)` origin box.
+    pub fn try_bounds(&self) -> Option<Bounds2D> {
+        let b = match &self.geometry {
             EntityGeometry::Line { start, end } => Bounds2D::new(start.x, start.y, end.x, end.y),
-            EntityGeometry::Polyline { points, .. } => {
-                Bounds2D::from_points(points).unwrap_or(Bounds2D::new(0.0, 0.0, 0.0, 0.0))
-            }
+            EntityGeometry::Polyline { points, .. } => Bounds2D::from_points(points)?,
             EntityGeometry::Rectangle { p1, p2 } => Bounds2D::new(p1.x, p1.y, p2.x, p2.y),
-            EntityGeometry::Circle { center, radius } => Bounds2D::new(
-                center.x - radius,
-                center.y - radius,
-                center.x + radius,
-                center.y + radius,
-            ),
+            EntityGeometry::Circle { center, radius } => {
+                if !radius.is_finite() || *radius < 0.0 {
+                    return None;
+                }
+                Bounds2D::new(
+                    center.x - radius,
+                    center.y - radius,
+                    center.x + radius,
+                    center.y + radius,
+                )
+            }
             EntityGeometry::Arc {
                 center,
                 radius,
                 start_angle,
                 end_angle,
-            } => geometry::arc_bounds(*center, *radius, *start_angle, *end_angle),
+            } => {
+                if !radius.is_finite() || *radius < 0.0 {
+                    return None;
+                }
+                geometry::arc_bounds(*center, *radius, *start_angle, *end_angle)
+            }
             EntityGeometry::Text {
                 position,
                 content,
                 height,
                 ..
             } => {
-                let w = (content.chars().count().max(1) as f64) * height * 0.65;
-                Bounds2D::new(position.x, position.y, position.x + w, position.y + height)
+                if !position.is_finite() || !height.is_finite() || *height <= 0.0 {
+                    return None;
+                }
+                let max_line_chars = content
+                    .split('\n')
+                    .map(|l| l.chars().count())
+                    .max()
+                    .unwrap_or(1)
+                    .max(1);
+                let line_count = content.split('\n').count().max(1);
+                let w = (max_line_chars as f64) * height * 0.6;
+                let h = (line_count as f64) * height * 1.2;
+                Bounds2D::new(position.x, position.y, position.x + w, position.y + h)
             }
             EntityGeometry::Dimension {
                 p1,
@@ -118,14 +145,31 @@ impl Entity2D {
                 text_height,
                 ..
             } => {
-                let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                if !p1.is_finite() || !p2.is_finite() {
+                    return None;
+                }
                 let mut b = Bounds2D::new(p1.x, p1.y, p2.x, p2.y);
-                b.include_point(*dim_line_point);
-                b.include_point(d1);
-                b.include_point(d2);
-                b.expand(*text_height * 1.5)
+                if dim_line_point.is_finite() {
+                    let (d1, d2) =
+                        geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                    if d1.is_finite() {
+                        b.include_point(d1);
+                    }
+                    if d2.is_finite() {
+                        b.include_point(d2);
+                    }
+                }
+                if text_height.is_finite() && *text_height > 0.0 {
+                    b = b.expand(*text_height * 1.2);
+                }
+                b
             }
-        }
+        };
+        if b.is_finite() { Some(b) } else { None }
+    }
+
+    pub fn bounds(&self) -> Bounds2D {
+        self.try_bounds().unwrap_or(Bounds2D::new(0.0, 0.0, 0.0, 0.0))
     }
 
     /// Distance from world point `p` to this entity (for hit-testing).
@@ -353,6 +397,7 @@ impl Entity2D {
                 content,
                 height,
                 rotation_rad,
+                ..
             } => EntityProperties {
                 id: self.id,
                 kind_name: "Text".into(),

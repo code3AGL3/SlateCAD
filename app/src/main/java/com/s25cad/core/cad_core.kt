@@ -1359,6 +1359,33 @@ private class JavaLangRefCleanable(
 /**
  * @suppress
  */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    fun lift(value: Int): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterUInt: FfiConverter<UInt, Int> {
     override fun lift(value: Int): UInt {
         return value.toUInt()
@@ -3163,6 +3190,21 @@ data class TextPrimitive (
     val `content`: kotlin.String
     , 
     val `selected`: kotlin.Boolean
+    , 
+    /**
+     * Horizontal alignment: 0 = left, 1 = center, 2 = right.
+     */
+    val `hAlign`: kotlin.UByte
+    , 
+    /**
+     * Vertical alignment: 0 = baseline/bottom, 1 = middle, 2 = top.
+     */
+    val `vAlign`: kotlin.UByte
+    , 
+    /**
+     * MTEXT reference wrap width in world units (0 = no wrap).
+     */
+    val `wrapWidth`: kotlin.Float
     
 ){
     
@@ -3187,6 +3229,9 @@ public object FfiConverterTypeTextPrimitive: FfiConverterRustBuffer<TextPrimitiv
             FfiConverterUInt.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterFloat.read(buf),
         )
     }
 
@@ -3198,7 +3243,10 @@ public object FfiConverterTypeTextPrimitive: FfiConverterRustBuffer<TextPrimitiv
             FfiConverterFloat.allocationSize(value.`rotationRad`) +
             FfiConverterUInt.allocationSize(value.`colorArgb`) +
             FfiConverterString.allocationSize(value.`content`) +
-            FfiConverterBoolean.allocationSize(value.`selected`)
+            FfiConverterBoolean.allocationSize(value.`selected`) +
+            FfiConverterUByte.allocationSize(value.`hAlign`) +
+            FfiConverterUByte.allocationSize(value.`vAlign`) +
+            FfiConverterFloat.allocationSize(value.`wrapWidth`)
     )
 
     override fun write(value: TextPrimitive, buf: ByteBuffer) {
@@ -3210,6 +3258,9 @@ public object FfiConverterTypeTextPrimitive: FfiConverterRustBuffer<TextPrimitiv
             FfiConverterUInt.write(value.`colorArgb`, buf)
             FfiConverterString.write(value.`content`, buf)
             FfiConverterBoolean.write(value.`selected`, buf)
+            FfiConverterUByte.write(value.`hAlign`, buf)
+            FfiConverterUByte.write(value.`vAlign`, buf)
+            FfiConverterFloat.write(value.`wrapWidth`, buf)
     }
 }
 

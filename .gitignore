@@ -1,6 +1,7 @@
 /target
 cad_core/target
 .gradle
+.kotlin/
 app/build
 dist
 *.apk

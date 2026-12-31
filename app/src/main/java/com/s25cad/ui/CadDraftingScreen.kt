@@ -1,6 +1,10 @@
 package com.s25cad.ui
 
+import android.app.Activity
 import android.content.res.Configuration
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -66,6 +70,12 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         configuration.screenHeightDp < 500
 
     var cleanScreen by remember { mutableStateOf(false) }
+    var isMenuOpen by remember { mutableStateOf(false) }
+    var dismissMenuSignal by remember { mutableStateOf(0) }
+    var showUnsavedExitDialog by remember { mutableStateOf(false) }
+    var exitAfterSave by remember { mutableStateOf(false) }
+    var lastBackPressMs by remember { mutableStateOf(0L) }
+    val activity = context as? Activity
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -92,7 +102,20 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
     val saveDxfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/dxf"),
     ) { uri ->
-        if (uri != null) vm.saveDocument(context, uri, forceDxf = true)
+        val shouldExit = exitAfterSave
+        exitAfterSave = false
+        if (uri != null) {
+            vm.saveDocument(
+                context = context,
+                uri = uri,
+                forceDxf = true,
+                onSaved = {
+                    if (shouldExit) {
+                        activity?.finish()
+                    }
+                },
+            )
+        }
     }
 
     // SAF Export As DWG
@@ -110,6 +133,30 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
     val saveDwgAction = {
         val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
         saveDwgLauncher.launch("$base.dwg")
+    }
+
+    // Intercept Back button & edge Back gesture: dismiss overlays first, then prompt if dirty or double-back to exit.
+    BackHandler(enabled = true) {
+        when {
+            isMenuOpen -> dismissMenuSignal++
+            state.radialMenuCenter != null -> vm.dismissRadialMenu()
+            state.numericDialogMode != null -> vm.dismissNumericDialog()
+            state.showTextPromptAt != null -> vm.dismissTextPrompt()
+            showUnsavedExitDialog -> showUnsavedExitDialog = false
+            state.showSettingsDialog -> vm.setSettingsDialogOpen(false)
+            state.showLayersSheet -> vm.setLayersSheetOpen(false)
+            state.showPropertiesSheet -> vm.setPropertiesSheetOpen(false)
+            state.stats.dirty -> showUnsavedExitDialog = true
+            else -> {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBackPressMs <= 2000L) {
+                    activity?.finish()
+                } else {
+                    lastBackPressMs = now
+                    Toast.makeText(context, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     // Surface non-placeholder engine status messages through the compact snackbar
@@ -153,6 +200,8 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                     onOpenLayers = { vm.setLayersSheetOpen(true) },
                     onOpenSettings = { vm.setSettingsDialogOpen(true) },
                     onComingSoon = showComingSoon,
+                    dismissMenuSignal = dismissMenuSignal,
+                    onMenuOpenChanged = { isMenuOpen = it },
                 )
             }
 
@@ -387,6 +436,47 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
             dismissButton = {
                 TextButton(onClick = vm::dismissTextPrompt) {
                     Text("Cancel", color = CadColors.TextSecondary)
+                }
+            },
+        )
+    }
+
+    // Unsaved changes confirmation dialog on Back press/gesture
+    if (showUnsavedExitDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedExitDialog = false },
+            containerColor = CadColors.SurfaceElevated,
+            title = { Text("Unsaved Changes", color = CadColors.TextPrimary) },
+            text = {
+                Text(
+                    "Save changes to ${state.activeDocumentName} before exiting?",
+                    color = CadColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showUnsavedExitDialog = false
+                        exitAfterSave = true
+                        saveDxfAction()
+                    },
+                ) {
+                    Text("Save", color = CadColors.AccentCyan)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            showUnsavedExitDialog = false
+                            activity?.finish()
+                        },
+                    ) {
+                        Text("Discard & Exit", color = CadColors.Danger)
+                    }
+                    TextButton(onClick = { showUnsavedExitDialog = false }) {
+                        Text("Cancel", color = CadColors.TextSecondary)
+                    }
                 }
             },
         )

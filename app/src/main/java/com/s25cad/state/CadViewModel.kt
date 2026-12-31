@@ -74,6 +74,9 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(CadUiState())
     val uiState: StateFlow<CadUiState> = _uiState.asStateFlow()
 
+    private var viewportMeasured = false
+    private var pendingZoomExtents = false
+
     init {
         refreshAll()
     }
@@ -81,9 +84,16 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     fun onViewportSized(widthPx: Float, heightPx: Float) {
         if (widthPx <= 0f || heightPx <= 0f) return
         val current = _uiState.value.viewport
-        if (current.widthPx == widthPx && current.heightPx == heightPx) return
+        val firstMeasure = !viewportMeasured
+        viewportMeasured = true
+        if (!firstMeasure && current.widthPx == widthPx && current.heightPx == heightPx) return
         _uiState.update { it.copy(viewport = current.copy(widthPx = widthPx, heightPx = heightPx)) }
-        refreshRenderBuffer()
+        if (pendingZoomExtents) {
+            pendingZoomExtents = false
+            zoomExtents()
+        } else {
+            refreshRenderBuffer()
+        }
     }
 
     fun panBy(dxPx: Float, dyPx: Float) {
@@ -112,7 +122,15 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun zoomExtents() {
-        val bounds = engine.getDocumentBounds() ?: run {
+        if (!viewportMeasured || _uiState.value.viewport.widthPx <= 0f || _uiState.value.viewport.heightPx <= 0f) {
+            pendingZoomExtents = true
+            return
+        }
+        val bounds = engine.getDocumentBounds()
+        if (bounds == null ||
+            !bounds.minX.isFinite() || !bounds.minY.isFinite() ||
+            !bounds.maxX.isFinite() || !bounds.maxY.isFinite()
+        ) {
             _uiState.update {
                 it.copy(
                     viewport = it.viewport.copy(centerX = 0.0, centerY = 0.0, scale = 4.0),
@@ -122,7 +140,8 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             refreshRenderBuffer()
             return
         }
-        _uiState.update { it.copy(viewport = it.viewport.fitBounds(bounds, marginFactor = 1.25)) }
+        // ~8% padding on all four sides => content spans 84% of width/height.
+        _uiState.update { it.copy(viewport = it.viewport.fitBounds(bounds, marginFactor = 1.0 / 0.84)) }
         refreshRenderBuffer()
     }
 
@@ -608,7 +627,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             confirmCommand()
             return
         }
-        val lower = text.lowercase()
+        val lower = text.lowercase().replace(Regex("\\s+"), " ")
         val state = _uiState.value
 
         // 1. Exact 2D coordinate entry: "x,y"
@@ -665,7 +684,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             "dal", "dimaln" -> selectTool(DraftingTool.DIM_ALIGNED)
             "u", "undo" -> undo()
             "redo" -> redo()
-            "z", "ze", "fit" -> zoomExtents()
+            "z", "z e", "ze", "zoom", "fit" -> zoomExtents()
             "grid" -> toggleGrid()
             "ortho" -> toggleOrtho()
             "osnap", "snap" -> toggleOsnap()
@@ -797,7 +816,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveDocument(context: Context, uri: Uri, forceDxf: Boolean) {
+    fun saveDocument(context: Context, uri: Uri, forceDxf: Boolean, onSaved: (() -> Unit)? = null) {
         viewModelScope.launch {
             val state = _uiState.value
             val ext = if (forceDxf) ".dxf" else ".dwg"
@@ -823,6 +842,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 refreshStatsAndLayers()
+                onSaved?.invoke()
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isBusy = false, statusMessage = "Save failed: ${e.message}")

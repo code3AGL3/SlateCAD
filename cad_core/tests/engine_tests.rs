@@ -128,3 +128,41 @@ fn dxf_and_dwg_round_trip() {
     let _ = std::fs::remove_file(tmp_dxf);
     let _ = std::fs::remove_file(tmp_dwg);
 }
+
+#[test]
+fn mtext_parsing_and_tight_bounds() {
+    use cad_core::mtext::{format_dimension_value, parse_mtext};
+
+    let p1 = parse_mtext("{\\fArial|b1|i0;\\C1;\\H2.5x;DIA %%c50 %%p0.2\\P45%%d \\S3/4;\\~IN\\LNOTE\\l}", 10.0);
+    assert_eq!(p1.text, "DIA Ø50 ±0.2\n45° 3/4 INNOTE");
+    assert_eq!(p1.height_override, Some(25.0));
+
+    let p2 = parse_mtext("\\pxqc;\\H12;LINE1\\P\\S+0.1^-0.1; \\{brace\\} \\\\", 5.0);
+    assert_eq!(p2.text, "LINE1\n+0.1/-0.1 {brace} \\");
+    assert_eq!(p2.height_override, Some(12.0));
+
+    assert_eq!(format_dimension_value(1300.0), "1300");
+    assert_eq!(format_dimension_value(1000.004), "1000");
+    assert_eq!(format_dimension_value(125.50), "125.5");
+
+    // Empty / NaN entities must never pull document_bounds() to (0, 0).
+    let mut doc = CadDocument2D::new();
+    doc.add_line(Point2D::new(1000.0, 2000.0), Point2D::new(1500.0, 2400.0))
+        .unwrap();
+    let bad = cad_core::Entity2D::new(
+        999,
+        0,
+        cad_core::EntityGeometry::Polyline {
+            points: vec![],
+            closed: false,
+        },
+    );
+    assert!(bad.try_bounds().is_none());
+    doc.entities.insert(bad.id, bad);
+
+    let b = doc.document_bounds().unwrap();
+    assert!((b.min_x - 1000.0).abs() < 1e-6);
+    assert!((b.min_y - 2000.0).abs() < 1e-6);
+    assert!((b.max_x - 1500.0).abs() < 1e-6);
+    assert!((b.max_y - 2400.0).abs() < 1e-6);
+}

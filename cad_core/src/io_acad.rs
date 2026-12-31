@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use acadrust::entities::{
-    Dimension as AcadDimension, DimensionAligned, DimensionLinear, EntityCommon, LwVertex,
+    AttachmentPoint, Dimension as AcadDimension, DimensionAligned, DimensionLinear, EntityCommon,
+    LwVertex, TextHorizontalAlignment, TextVerticalAlignment,
 };
 use acadrust::{
     Arc as AcadArc, CadDocument, Circle as AcadCircle, Color, DwgReader, DwgWriter, DxfReader,
@@ -13,6 +14,7 @@ use acadrust::{
 use crate::entity::{Entity2D, EntityGeometry};
 use crate::geometry;
 use crate::layer::Layer;
+use crate::mtext;
 use crate::types::{CadError, CadFileVersion, Point2D};
 
 /// Summary returned after reading or writing a CAD file.
@@ -251,63 +253,124 @@ pub fn read_cad_file(path: &str) -> Result<(Vec<Layer>, Vec<Entity2D>, FileIoSum
                     },
                 )
             }
-            EntityType::Text(t) => (
-                t.common.layer.as_str(),
-                color_override_opt(t.common.color),
-                lw_override_opt(t.common.line_weight),
-                if !t.value.is_empty() {
-                    Some(EntityGeometry::Text {
-                        position: Point2D::new(t.insertion_point.x, t.insertion_point.y),
-                        content: t.value.clone(),
-                        height: t.height.max(1.0),
-                        rotation_rad: t.rotation,
-                    })
+            EntityType::Text(t) => {
+                let style_h = doc
+                    .text_styles
+                    .get(&t.style)
+                    .map(|s| s.height)
+                    .filter(|h| h.is_finite() && *h > 0.0);
+                let header_h = Some(doc.header.text_height).filter(|h| h.is_finite() && *h > 0.0);
+                let base_h = if t.height.is_finite() && t.height > 0.0 {
+                    t.height
                 } else {
-                    None
-                },
-            ),
-            EntityType::MText(m) => (
-                m.common.layer.as_str(),
-                color_override_opt(m.common.color),
-                lw_override_opt(m.common.line_weight),
-                if !m.value.is_empty() {
-                    Some(EntityGeometry::Text {
-                        position: Point2D::new(m.insertion_point.x, m.insertion_point.y),
-                        content: m.value.clone(),
-                        height: m.height.max(1.0),
-                        rotation_rad: m.rotation,
-                    })
+                    style_h.or(header_h).unwrap_or(2.5)
+                };
+                let parsed = mtext::parse_mtext(&t.value, base_h);
+                let final_h = parsed.height_override.unwrap_or(base_h).max(0.001);
+                let (h_align, v_align) = map_text_alignment(t.horizontal_alignment, t.vertical_alignment);
+                let pos_vec = if (h_align != 0 || v_align != 0) && t.alignment_point.is_some() {
+                    t.alignment_point.unwrap()
                 } else {
-                    None
-                },
-            ),
+                    t.insertion_point
+                };
+                (
+                    t.common.layer.as_str(),
+                    color_override_opt(t.common.color),
+                    lw_override_opt(t.common.line_weight),
+                    if !parsed.text.trim().is_empty() && pos_vec.x.is_finite() && pos_vec.y.is_finite() {
+                        Some(EntityGeometry::Text {
+                            position: Point2D::new(pos_vec.x, pos_vec.y),
+                            content: parsed.text,
+                            height: final_h,
+                            rotation_rad: t.rotation,
+                            h_align,
+                            v_align,
+                            wrap_width: 0.0,
+                        })
+                    } else {
+                        None
+                    },
+                )
+            }
+            EntityType::MText(m) => {
+                let style_h = doc
+                    .text_styles
+                    .get(&m.style)
+                    .map(|s| s.height)
+                    .filter(|h| h.is_finite() && *h > 0.0);
+                let header_h = Some(doc.header.text_height).filter(|h| h.is_finite() && *h > 0.0);
+                let base_h = if m.height.is_finite() && m.height > 0.0 {
+                    m.height
+                } else {
+                    style_h.or(header_h).unwrap_or(2.5)
+                };
+                let parsed = mtext::parse_mtext(&m.value, base_h);
+                let final_h = parsed.height_override.unwrap_or(base_h).max(0.001);
+                let (h_align, v_align) = map_mtext_attachment(m.attachment_point);
+                let wrap_w = if m.rectangle_width.is_finite() && m.rectangle_width > 0.0 {
+                    m.rectangle_width
+                } else {
+                    0.0
+                };
+                (
+                    m.common.layer.as_str(),
+                    color_override_opt(m.common.color),
+                    lw_override_opt(m.common.line_weight),
+                    if !parsed.text.trim().is_empty()
+                        && m.insertion_point.x.is_finite()
+                        && m.insertion_point.y.is_finite()
+                    {
+                        Some(EntityGeometry::Text {
+                            position: Point2D::new(m.insertion_point.x, m.insertion_point.y),
+                            content: parsed.text,
+                            height: final_h,
+                            rotation_rad: m.rotation,
+                            h_align,
+                            v_align,
+                            wrap_width: wrap_w,
+                        })
+                    } else {
+                        None
+                    },
+                )
+            }
             EntityType::Dimension(dim) => match dim.as_ref() {
-                AcadDimension::Aligned(da) => (
-                    da.base.common.layer.as_str(),
-                    color_override_opt(da.base.common.color),
-                    lw_override_opt(da.base.common.line_weight),
-                    Some(EntityGeometry::Dimension {
-                        p1: Point2D::new(da.first_point.x, da.first_point.y),
-                        p2: Point2D::new(da.second_point.x, da.second_point.y),
-                        dim_line_point: Point2D::new(da.definition_point.x, da.definition_point.y),
-                        aligned: true,
-                        text_override: da.base.user_text.clone().filter(|s| !s.is_empty()),
-                        text_height: 5.0,
-                    }),
-                ),
-                AcadDimension::Linear(dl) => (
-                    dl.base.common.layer.as_str(),
-                    color_override_opt(dl.base.common.color),
-                    lw_override_opt(dl.base.common.line_weight),
-                    Some(EntityGeometry::Dimension {
-                        p1: Point2D::new(dl.first_point.x, dl.first_point.y),
-                        p2: Point2D::new(dl.second_point.x, dl.second_point.y),
-                        dim_line_point: Point2D::new(dl.definition_point.x, dl.definition_point.y),
-                        aligned: false,
-                        text_override: dl.base.user_text.clone().filter(|s| !s.is_empty()),
-                        text_height: 5.0,
-                    }),
-                ),
+                AcadDimension::Aligned(da) => {
+                    let dim_h = resolve_dim_text_height(&doc, &da.base.style_name, da.first_point, da.second_point);
+                    let raw_ov = da.base.user_text.as_deref().or(if da.base.text.is_empty() { None } else { Some(da.base.text.as_str()) });
+                    let (ov, eff_h) = clean_dim_override(raw_ov, dim_h);
+                    (
+                        da.base.common.layer.as_str(),
+                        color_override_opt(da.base.common.color),
+                        lw_override_opt(da.base.common.line_weight),
+                        Some(EntityGeometry::Dimension {
+                            p1: Point2D::new(da.first_point.x, da.first_point.y),
+                            p2: Point2D::new(da.second_point.x, da.second_point.y),
+                            dim_line_point: Point2D::new(da.definition_point.x, da.definition_point.y),
+                            aligned: true,
+                            text_override: ov,
+                            text_height: eff_h,
+                        }),
+                    )
+                }
+                AcadDimension::Linear(dl) => {
+                    let dim_h = resolve_dim_text_height(&doc, &dl.base.style_name, dl.first_point, dl.second_point);
+                    let raw_ov = dl.base.user_text.as_deref().or(if dl.base.text.is_empty() { None } else { Some(dl.base.text.as_str()) });
+                    let (ov, eff_h) = clean_dim_override(raw_ov, dim_h);
+                    (
+                        dl.base.common.layer.as_str(),
+                        color_override_opt(dl.base.common.color),
+                        lw_override_opt(dl.base.common.line_weight),
+                        Some(EntityGeometry::Dimension {
+                            p1: Point2D::new(dl.first_point.x, dl.first_point.y),
+                            p2: Point2D::new(dl.second_point.x, dl.second_point.y),
+                            dim_line_point: Point2D::new(dl.definition_point.x, dl.definition_point.y),
+                            aligned: false,
+                            text_override: ov,
+                            text_height: eff_h,
+                        }),
+                    )
+                }
                 _ => {
                     skipped += 1;
                     continue;
@@ -353,6 +416,98 @@ fn color_override_opt(c: Color) -> Option<u32> {
 
 fn lw_override_opt(lw: LineWeight) -> Option<f32> {
     lw.millimeters().map(|m| (m as f32).max(0.05))
+}
+
+fn map_text_alignment(h: TextHorizontalAlignment, v: TextVerticalAlignment) -> (u8, u8) {
+    let ha = match h {
+        TextHorizontalAlignment::Left => 0,
+        TextHorizontalAlignment::Center
+        | TextHorizontalAlignment::Middle
+        | TextHorizontalAlignment::Aligned
+        | TextHorizontalAlignment::Fit => 1,
+        TextHorizontalAlignment::Right => 2,
+    };
+    let va = match v {
+        TextVerticalAlignment::Baseline | TextVerticalAlignment::Bottom => 0,
+        TextVerticalAlignment::Middle => 1,
+        TextVerticalAlignment::Top => 2,
+    };
+    if h == TextHorizontalAlignment::Middle {
+        (1, 1)
+    } else {
+        (ha, va)
+    }
+}
+
+fn map_mtext_attachment(ap: AttachmentPoint) -> (u8, u8) {
+    match ap {
+        AttachmentPoint::TopLeft => (0, 2),
+        AttachmentPoint::TopCenter => (1, 2),
+        AttachmentPoint::TopRight => (2, 2),
+        AttachmentPoint::MiddleLeft => (0, 1),
+        AttachmentPoint::MiddleCenter => (1, 1),
+        AttachmentPoint::MiddleRight => (2, 1),
+        AttachmentPoint::BottomLeft => (0, 0),
+        AttachmentPoint::BottomCenter => (1, 0),
+        AttachmentPoint::BottomRight => (2, 0),
+    }
+}
+
+fn resolve_dim_text_height(
+    doc: &CadDocument,
+    style_name: &str,
+    p1: Vector3,
+    p2: Vector3,
+) -> f64 {
+    if let Some(ds) = doc.dim_styles.get(style_name) {
+        let base = if ds.dimtxt.is_finite() && ds.dimtxt > 0.0 {
+            ds.dimtxt
+        } else {
+            doc.header.text_height
+        };
+        let scale = if ds.dimscale.is_finite() && ds.dimscale > 0.0 {
+            ds.dimscale
+        } else if doc.header.dim_scale.is_finite() && doc.header.dim_scale > 0.0 {
+            doc.header.dim_scale
+        } else {
+            1.0
+        };
+        let h = base * scale;
+        if h.is_finite() && h > 0.0 {
+            return h;
+        }
+    }
+    if doc.header.text_height.is_finite() && doc.header.text_height > 0.0 {
+        let scale = if doc.header.dim_scale.is_finite() && doc.header.dim_scale > 0.0 {
+            doc.header.dim_scale
+        } else {
+            1.0
+        };
+        return doc.header.text_height * scale;
+    }
+    let span = (p2.x - p1.x).hypot(p2.y - p1.y);
+    if span.is_finite() && span > 0.0 {
+        (span * 0.035).clamp(0.18, 250.0)
+    } else {
+        2.5
+    }
+}
+
+fn clean_dim_override(raw: Option<&str>, base_h: f64) -> (Option<String>, f64) {
+    let Some(s) = raw else {
+        return (None, base_h);
+    };
+    if s.trim().is_empty() {
+        return (None, base_h);
+    }
+    let parsed = mtext::parse_mtext(s, base_h);
+    let h = parsed.height_override.unwrap_or(base_h).max(0.001);
+    let text = if parsed.text.trim().is_empty() {
+        None
+    } else {
+        Some(parsed.text)
+    };
+    (text, h)
 }
 
 /// Write strictly-2D entities and layers to `.dxf` (safe fallback) or `.dwg` (R13–2018) via `acadrust`.
@@ -451,6 +606,7 @@ pub fn write_cad_file(
                 content,
                 height,
                 rotation_rad,
+                ..
             } => {
                 let mut t = AcadText::new();
                 t.insertion_point = Vector3::new(position.x, position.y, 0.0);

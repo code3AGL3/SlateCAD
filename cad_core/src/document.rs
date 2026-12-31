@@ -5,6 +5,7 @@ use crate::geometry;
 use crate::io_acad::{self, FileIoSummary};
 use crate::layer::Layer;
 use crate::modify;
+use crate::mtext;
 use crate::osnap;
 use crate::spatial::SpatialIndex;
 use crate::types::{
@@ -23,6 +24,12 @@ pub struct TextPrimitive {
     pub color_argb: u32,
     pub content: String,
     pub selected: bool,
+    /// Horizontal alignment: 0 = left, 1 = center, 2 = right.
+    pub h_align: u8,
+    /// Vertical alignment: 0 = baseline/bottom, 1 = middle, 2 = top.
+    pub v_align: u8,
+    /// MTEXT reference wrap width in world units (0 = no wrap).
+    pub wrap_width: f32,
 }
 
 /// Lightweight, viewport-culled primitive buffer sent across UniFFI for 120Hz rendering.
@@ -272,12 +279,17 @@ impl CadDocument2D {
                 reason: "Text content cannot be empty".into(),
             });
         }
-        let h = height.max(0.5);
+        let base_h = if height.is_finite() && height > 0.0 { height } else { 2.5 };
+        let parsed = mtext::parse_mtext(&content, base_h);
+        let h = parsed.height_override.unwrap_or(base_h).max(0.01);
         self.add_entity_geom(EntityGeometry::Text {
             position,
-            content,
+            content: parsed.text,
             height: h,
             rotation_rad,
+            h_align: 0,
+            v_align: 0,
+            wrap_width: 0.0,
         })
     }
 
@@ -1027,7 +1039,9 @@ impl CadDocument2D {
             if !self.layers.get(&e.layer_id).is_some_and(|l| l.visible) {
                 continue;
             }
-            let b = e.bounds();
+            let Some(b) = e.try_bounds() else {
+                continue;
+            };
             acc = Some(match acc {
                 None => b,
                 Some(prev) => prev.union(&b),
@@ -1192,6 +1206,9 @@ impl CadDocument2D {
                     content,
                     height,
                     rotation_rad,
+                    h_align,
+                    v_align,
+                    wrap_width,
                 } => {
                     texts.push(TextPrimitive {
                         entity_id: e.id,
@@ -1202,6 +1219,9 @@ impl CadDocument2D {
                         color_argb: color,
                         content: content.clone(),
                         selected: is_sel,
+                        h_align: *h_align,
+                        v_align: *v_align,
+                        wrap_width: *wrap_width as f32,
                     });
                 }
                 EntityGeometry::Dimension {
@@ -1233,7 +1253,7 @@ impl CadDocument2D {
                     let dir = d2.sub(d1);
                     let len = dir.len();
                     if len > geometry::EPS {
-                        let tick = (*text_height * 0.35).max(world_per_px * 6.0);
+                        let tick = (*text_height * 0.35).max(world_per_px * 3.0);
                         let ux = dir.x / len;
                         let uy = dir.y / len;
                         let tx = (ux - uy) * 0.7071 * tick;
@@ -1253,17 +1273,37 @@ impl CadDocument2D {
                                 &mut segment_selected,
                             );
                         }
-                        let mid = d1.midpoint(d2);
-                        let label = text_override.clone().unwrap_or_else(|| format!("{:.2}", len));
+                        // Flip text rotation into (-PI/2, PI/2] so labels stay readable (never upside down).
+                        let mut rot = uy.atan2(ux);
+                        if rot > std::f64::consts::FRAC_PI_2 {
+                            rot -= std::f64::consts::PI;
+                        } else if rot <= -std::f64::consts::FRAC_PI_2 {
+                            rot += std::f64::consts::PI;
+                        }
+                        // Upward normal perpendicular to readable label baseline.
+                        let nx = -rot.sin();
+                        let ny = rot.cos();
+                        let mid = d1.midpoint(d2).add(nx * (*text_height * 0.35), ny * (*text_height * 0.35));
+                        let formatted_len = mtext::format_dimension_value(len);
+                        let label = match text_override {
+                            Some(ov) if !ov.trim().is_empty() => {
+                                let replaced = ov.replace("<>", &formatted_len);
+                                mtext::parse_mtext(&replaced, *text_height).text
+                            }
+                            _ => formatted_len,
+                        };
                         texts.push(TextPrimitive {
                             entity_id: e.id,
                             x: mid.x as f32,
                             y: mid.y as f32,
                             height: *text_height as f32,
-                            rotation_rad: uy.atan2(ux) as f32,
+                            rotation_rad: rot as f32,
                             color_argb: color,
                             content: label,
                             selected: is_sel,
+                            h_align: 1, // Center along dimension line
+                            v_align: 0, // Baseline just above line
+                            wrap_width: 0.0,
                         });
                     }
                 }
@@ -1310,7 +1350,9 @@ impl CadDocument2D {
         let mut spatial_items = Vec::with_capacity(entities.len());
         for e in entities {
             max_eid = max_eid.max(e.id);
-            spatial_items.push((e.id, e.bounds()));
+            if let Some(b) = e.try_bounds() {
+                spatial_items.push((e.id, b));
+            }
             self.entities.insert(e.id, e);
         }
         self.next_entity_id = max_eid + 1;

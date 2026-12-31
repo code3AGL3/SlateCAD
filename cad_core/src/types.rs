@@ -137,6 +137,14 @@ impl Bounds2D {
     pub fn height(&self) -> f64 {
         (self.max_y - self.min_y).max(0.0)
     }
+
+    #[inline]
+    pub fn is_finite(&self) -> bool {
+        self.min_x.is_finite()
+            && self.min_y.is_finite()
+            && self.max_x.is_finite()
+            && self.max_y.is_finite()
+    }
 }
 
 /// Drafting display units. Internal storage is always drawing units (default mm).

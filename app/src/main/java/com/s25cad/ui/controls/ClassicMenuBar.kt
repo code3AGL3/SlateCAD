@@ -81,8 +81,19 @@ fun ClassicTitleAndMenuBar(
     onOpenSettings: () -> Unit,
     onComingSoon: (String) -> Unit,
     modifier: Modifier = Modifier,
+    dismissMenuSignal: Int = 0,
+    onMenuOpenChanged: (Boolean) -> Unit = {},
 ) {
     var expandedMenu by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(dismissMenuSignal) {
+        if (dismissMenuSignal > 0 && expandedMenu != null) {
+            expandedMenu = null
+            onMenuOpenChanged(false)
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(expandedMenu) {
+        onMenuOpenChanged(expandedMenu != null)
+    }
     val displayDoc = if (dirty) "$documentName*" else documentName
     val menuScroll = rememberScrollState()
 

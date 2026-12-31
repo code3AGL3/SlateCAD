@@ -340,20 +340,54 @@ fun CadViewport(
                     )
                 }
 
-                // Text & dimension values
+                // Text & dimension values (strictly world-space raw canvas pixels — never scaled by density/sp or clamped upward)
                 val nc = drawContext.canvas.nativeCanvas
                 for (txt in renderBuffer.texts) {
+                    val pxH = (txt.height.toDouble() * viewport.scale).toFloat()
+                    if (!pxH.isFinite() || pxH < 1.5f) {
+                        continue
+                    }
                     val sx = viewport.worldToScreenX(txt.x.toDouble())
                     val sy = viewport.worldToScreenY(txt.y.toDouble())
-                    val pxH = (txt.height * viewport.scale).toFloat().coerceIn(14f, 120f)
                     entityTextPaint.textSize = pxH
                     entityTextPaint.color = if (txt.selected) 0xFF00D4FF.toInt() else txt.colorArgb.toInt()
+                    entityTextPaint.textAlign = when (txt.hAlign.toInt()) {
+                        1 -> Paint.Align.CENTER
+                        2 -> Paint.Align.RIGHT
+                        else -> Paint.Align.LEFT
+                    }
+
+                    val maxWidthPx = if (txt.wrapWidth > 0f) {
+                        (txt.wrapWidth.toDouble() * viewport.scale).toFloat()
+                    } else {
+                        0f
+                    }
+                    val lines = wrapTextLines(txt.content, maxWidthPx, entityTextPaint)
+                    if (lines.isEmpty()) continue
+
+                    val lineStepPx = pxH * 1.2f
+                    val fm = entityTextPaint.fontMetrics
+                    val startY = when (txt.vAlign.toInt()) {
+                        1 -> { // Middle
+                            val totalH = (lines.size - 1) * lineStepPx + (fm.descent - fm.ascent)
+                            -totalH * 0.5f - fm.ascent
+                        }
+                        2 -> { // Top
+                            -fm.ascent
+                        }
+                        else -> { // Baseline / Bottom
+                            -((lines.size - 1) * lineStepPx)
+                        }
+                    }
+
                     nc.save()
                     nc.translate(sx, sy)
                     if (txt.rotationRad != 0f) {
                         nc.rotate(-(txt.rotationRad * 180.0 / PI).toFloat())
                     }
-                    nc.drawText(txt.content, 0f, 0f, entityTextPaint)
+                    for (li in lines.indices) {
+                        nc.drawText(lines[li], 0f, startY + li * lineStepPx, entityTextPaint)
+                    }
                     nc.restore()
                 }
 
@@ -402,4 +436,33 @@ fun CadViewport(
             drawUcsIcon()
         }
     }
+}
+
+private fun wrapTextLines(content: String, maxWidthPx: Float, paint: Paint): List<String> {
+    val rawLines = content.split('\n')
+    if (maxWidthPx <= 0f) return rawLines
+
+    val out = ArrayList<String>(rawLines.size)
+    for (paragraph in rawLines) {
+        if (paragraph.isEmpty() || paint.measureText(paragraph) <= maxWidthPx) {
+            out.add(paragraph)
+            continue
+        }
+        val words = paragraph.split(' ')
+        var current = StringBuilder()
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (current.isEmpty() || paint.measureText(candidate) <= maxWidthPx) {
+                current.clear()
+                current.append(candidate)
+            } else {
+                out.add(current.toString())
+                current = StringBuilder(word)
+            }
+        }
+        if (current.isNotEmpty()) {
+            out.add(current.toString())
+        }
+    }
+    return out
 }
