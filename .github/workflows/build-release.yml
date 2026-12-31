@@ -2,6 +2,8 @@ name: Build & Release SlateCAD APK
 
 on:
   push:
+    branches:
+      - dev
     tags:
       - "v*"
   workflow_dispatch:
