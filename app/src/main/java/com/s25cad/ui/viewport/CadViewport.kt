@@ -3,7 +3,6 @@ package com.s25cad.ui.viewport
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,18 +10,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import com.s25cad.core.Point2D
 import com.s25cad.core.RenderBuffer
 import com.s25cad.core.SnapResult
@@ -36,10 +37,87 @@ import com.s25cad.ui.viewport.DraftingOverlays.drawUcsIcon
 import kotlin.math.PI
 import kotlin.math.hypot
 
+private const val TWO_TO_ONE_GRACE_MS = 80L
+private const val MIN_PINCH_SPAN_PX = 12f
+
+private data class FingerGestureState(
+    val activeIds: Set<Int> = emptySet(),
+    val prevCentroid: Offset? = null,
+    val prevSpan: Float? = null,
+    val panResumeAfterMs: Long = 0L,
+)
+
+private data class FingerSample(
+    val ids: Set<Int>,
+    val centroid: Offset?,
+    val span: Float?,
+)
+
+private fun sampleActiveFingers(event: MotionEvent): FingerSample {
+    val action = event.actionMasked
+    val ignoredIdx = if (
+        action == MotionEvent.ACTION_POINTER_UP ||
+        action == MotionEvent.ACTION_UP ||
+        action == MotionEvent.ACTION_CANCEL
+    ) {
+        event.actionIndex
+    } else {
+        -1
+    }
+
+    val ids = mutableSetOf<Int>()
+    var sumX = 0.0
+    var sumY = 0.0
+    var firstX = 0f
+    var firstY = 0f
+    var secondX = 0f
+    var secondY = 0f
+    var count = 0
+
+    for (i in 0 until event.pointerCount) {
+        if (action == MotionEvent.ACTION_CANCEL || i == ignoredIdx) continue
+        if (event.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue
+        val x = event.getX(i)
+        val y = event.getY(i)
+        ids.add(event.getPointerId(i))
+        sumX += x
+        sumY += y
+        if (count == 0) {
+            firstX = x
+            firstY = y
+        } else if (count == 1) {
+            secondX = x
+            secondY = y
+        }
+        count++
+    }
+
+    if (count == 0) {
+        return FingerSample(ids = emptySet(), centroid = null, span = null)
+    }
+    val centroid = Offset((sumX / count).toFloat(), (sumY / count).toFloat())
+    val span = if (count >= 2) {
+        // Compute average radial distance for >2 fingers or exact chord for 2 fingers.
+        if (count == 2) {
+            hypot(secondX - firstX, secondY - firstY)
+        } else {
+            var radialSum = 0.0
+            for (i in 0 until event.pointerCount) {
+                if (i == ignoredIdx || event.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue
+                radialSum += hypot(event.getX(i) - centroid.x, event.getY(i) - centroid.y)
+            }
+            ((radialSum / count) * 2.0).toFloat()
+        }
+    } else {
+        null
+    }
+    return FingerSample(ids = ids, centroid = centroid, span = span)
+}
+
 /**
  * Hardware-accelerated 120Hz CAD drafting viewport with strict S Pen / finger separation:
  * - `TOOL_TYPE_STYLUS`: hover crosshair, live OSNAP, rubber-band preview, draw/select, side button radial menu
- * - `TOOL_TYPE_FINGER`: 1-finger pan, 2-finger pinch zoom/pan (implicit palm rejection)
+ * - `TOOL_TYPE_FINGER`: deterministic pointer-ID-tracked 1-finger pan & 2-finger pinch-zoom (implicit palm rejection)
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -52,7 +130,7 @@ fun CadViewport(
     showGrid: Boolean,
     onViewportSized: (Float, Float) -> Unit,
     onPanBy: (Float, Float) -> Unit,
-    onZoomAt: (Float, Float, Double) -> Unit,
+    onPanAndZoomAt: (Float, Float, Float, Float, Double) -> Unit,
     onResolveDraftingPoint: (Point2D) -> Pair<Point2D, SnapResult?>,
     onHoverCoordsChanged: (Point2D?) -> Unit,
     onStylusCommit: (Point2D) -> Unit,
@@ -60,30 +138,14 @@ fun CadViewport(
     onHoverExit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
+    val currentViewport by rememberUpdatedState(viewport)
 
     var stylusScreenPos by remember { mutableStateOf<Offset?>(null) }
     var stylusEffectiveWorld by remember { mutableStateOf<Point2D?>(null) }
     var stylusButtonDown by remember { mutableStateOf(false) }
 
-    var lastPanX by remember { mutableStateOf(0f) }
-    var lastPanY by remember { mutableStateOf(0f) }
-    var isFingerPanning by remember { mutableStateOf(false) }
-
-    val scaleDetector = remember(context) {
-        ScaleGestureDetector(
-            context,
-            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                override fun onScale(detector: ScaleGestureDetector): Boolean {
-                    val factor = detector.scaleFactor.toDouble()
-                    if (factor.isFinite() && factor > 0.0) {
-                        onZoomAt(detector.focusX, detector.focusY, factor)
-                    }
-                    return true
-                }
-            },
-        )
-    }
+    // Mutable holder avoids recomposing Canvas just to track raw gesture pointer state.
+    val fingerState = remember { mutableStateOf(FingerGestureState()) }
 
     val entityTextPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -92,20 +154,31 @@ fun CadViewport(
         }
     }
 
+    fun clearHoverOverlay() {
+        if (stylusScreenPos != null || stylusEffectiveWorld != null) {
+            stylusScreenPos = null
+            stylusEffectiveWorld = null
+            onHoverCoordsChanged(null)
+            onHoverExit()
+        }
+    }
+
     Canvas(
         modifier = modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(CadColors.VoidBlack)
             .onSizeChanged { sz ->
                 onViewportSized(sz.width.toFloat(), sz.height.toFloat())
             }
             .pointerInteropFilter { event ->
-                val toolType = event.getToolType(0)
+                val action = event.actionMasked
+                val actionToolType = event.getToolType(event.actionIndex.coerceIn(0, (event.pointerCount - 1).coerceAtLeast(0)))
 
                 // Handle S Pen side button (BUTTON_STYLUS_PRIMARY)
                 val primaryDown = (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
                 if (primaryDown && !stylusButtonDown &&
-                    (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER)
+                    (actionToolType == MotionEvent.TOOL_TYPE_STYLUS || actionToolType == MotionEvent.TOOL_TYPE_ERASER)
                 ) {
                     stylusButtonDown = true
                     onStylusPrimaryButton(event.x, event.y)
@@ -114,213 +187,219 @@ fun CadViewport(
                     stylusButtonDown = false
                 }
 
-                when (toolType) {
-                    MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> {
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_HOVER_ENTER,
-                            MotionEvent.ACTION_HOVER_MOVE -> {
-                                val raw = Offset(event.x, event.y)
-                                stylusScreenPos = raw
-                                val (eff, _) = onResolveDraftingPoint(viewport.screenToWorld(raw.x, raw.y))
-                                stylusEffectiveWorld = eff
-                                onHoverCoordsChanged(eff)
-                                true
-                            }
-                            MotionEvent.ACTION_HOVER_EXIT -> {
-                                stylusScreenPos = null
-                                stylusEffectiveWorld = null
-                                onHoverCoordsChanged(null)
-                                onHoverExit()
-                                true
-                            }
-                            MotionEvent.ACTION_DOWN -> {
-                                val raw = Offset(event.x, event.y)
-                                stylusScreenPos = raw
-                                val (eff, _) = onResolveDraftingPoint(viewport.screenToWorld(raw.x, raw.y))
-                                stylusEffectiveWorld = eff
-                                onHoverCoordsChanged(eff)
-                                true
-                            }
-                            MotionEvent.ACTION_MOVE -> {
-                                val raw = Offset(event.x, event.y)
-                                stylusScreenPos = raw
-                                val (eff, _) = onResolveDraftingPoint(viewport.screenToWorld(raw.x, raw.y))
-                                stylusEffectiveWorld = eff
-                                onHoverCoordsChanged(eff)
-                                true
-                            }
-                            MotionEvent.ACTION_UP -> {
-                                val rawWorld = viewport.screenToWorld(event.x, event.y)
-                                onStylusCommit(rawWorld)
-                                val (eff, _) = onResolveDraftingPoint(rawWorld)
-                                stylusEffectiveWorld = eff
-                                onHoverCoordsChanged(eff)
-                                true
-                            }
-                            MotionEvent.ACTION_CANCEL -> {
-                                stylusScreenPos = null
-                                stylusEffectiveWorld = null
-                                onHoverCoordsChanged(null)
-                                true
-                            }
-                            else -> false
+                // Any stylus/eraser event is handled strictly for drafting & hover.
+                val hasStylus = (0 until event.pointerCount).any {
+                    val tt = event.getToolType(it)
+                    tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER
+                }
+                if (actionToolType == MotionEvent.TOOL_TYPE_STYLUS ||
+                    actionToolType == MotionEvent.TOOL_TYPE_ERASER ||
+                    (hasStylus && (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_EXIT))
+                ) {
+                    val idx = (0 until event.pointerCount).firstOrNull {
+                        val tt = event.getToolType(it)
+                        tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER
+                    } ?: 0
+                    val sx = event.getX(idx)
+                    val sy = event.getY(idx)
+                    val vp = currentViewport
+
+                    when (action) {
+                        MotionEvent.ACTION_HOVER_ENTER,
+                        MotionEvent.ACTION_HOVER_MOVE,
+                        MotionEvent.ACTION_DOWN,
+                        MotionEvent.ACTION_MOVE -> {
+                            val raw = Offset(sx, sy)
+                            stylusScreenPos = raw
+                            val (eff, _) = onResolveDraftingPoint(vp.screenToWorld(raw.x, raw.y))
+                            stylusEffectiveWorld = eff
+                            onHoverCoordsChanged(eff)
+                            true
                         }
+                        MotionEvent.ACTION_HOVER_EXIT,
+                        MotionEvent.ACTION_CANCEL -> {
+                            clearHoverOverlay()
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            val rawWorld = vp.screenToWorld(sx, sy)
+                            onStylusCommit(rawWorld)
+                            val (eff, _) = onResolveDraftingPoint(rawWorld)
+                            stylusEffectiveWorld = eff
+                            onHoverCoordsChanged(eff)
+                            true
+                        }
+                        else -> false
+                    }
+                } else if (actionToolType == MotionEvent.TOOL_TYPE_FINGER) {
+                    // Reject single-finger palm blobs with very large contact area.
+                    if (event.size > 0.35f && event.pointerCount == 1) {
+                        return@pointerInteropFilter true
                     }
 
-                    MotionEvent.TOOL_TYPE_FINGER -> {
-                        // Touch is dedicated to pan/zoom navigation (implicit palm rejection: ignore stylus draw).
-                        // Also reject palm blobs with very large touch contact area.
-                        if (event.size > 0.35f && event.pointerCount == 1) {
-                            return@pointerInteropFilter true
+                    // Immediately clear stylus crosshair/HUD whenever finger touch starts.
+                    if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                        clearHoverOverlay()
+                    }
+
+                    val sample = sampleActiveFingers(event)
+                    val prev = fingerState.value
+
+                    // Pointer count or ID set changed (0->1, 1->2, 2->1, swap, lift):
+                    // reset centroid & span and emit ZERO pan/zoom on this transition frame.
+                    if (sample.ids != prev.activeIds) {
+                        val graceUntil = if (prev.activeIds.size >= 2 && sample.ids.size == 1) {
+                            event.eventTime + TWO_TO_ONE_GRACE_MS
+                        } else if (sample.ids.isEmpty()) {
+                            0L
+                        } else {
+                            prev.panResumeAfterMs
                         }
-                        scaleDetector.onTouchEvent(event)
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> {
-                                isFingerPanning = true
-                                lastPanX = event.x
-                                lastPanY = event.y
-                                true
-                            }
-                            MotionEvent.ACTION_POINTER_DOWN -> {
-                                isFingerPanning = false
-                                true
-                            }
-                            MotionEvent.ACTION_MOVE -> {
-                                if (isFingerPanning && !scaleDetector.isInProgress && event.pointerCount == 1) {
-                                    val dx = event.x - lastPanX
-                                    val dy = event.y - lastPanY
-                                    if (hypot(dx, dy) > 0.25f) {
-                                        onPanBy(dx, dy)
-                                    }
-                                    lastPanX = event.x
-                                    lastPanY = event.y
-                                } else if (event.pointerCount >= 2) {
-                                    // Two-finger pan tracking uses average focus
-                                    val fx = (0 until event.pointerCount).sumOf { event.getX(it).toDouble() }.toFloat() / event.pointerCount
-                                    val fy = (0 until event.pointerCount).sumOf { event.getY(it).toDouble() }.toFloat() / event.pointerCount
-                                    if (lastPanX != 0f || lastPanY != 0f) {
-                                        onPanBy(fx - lastPanX, fy - lastPanY)
-                                    }
-                                    lastPanX = fx
-                                    lastPanY = fy
+                        fingerState.value = FingerGestureState(
+                            activeIds = sample.ids,
+                            prevCentroid = sample.centroid,
+                            prevSpan = sample.span,
+                            panResumeAfterMs = graceUntil,
+                        )
+                        return@pointerInteropFilter true
+                    }
+
+                    if (action == MotionEvent.ACTION_MOVE) {
+                        val curCentroid = sample.centroid
+                        val prevCentroid = prev.prevCentroid
+                        if (sample.ids.size == 1 && curCentroid != null && prevCentroid != null) {
+                            if (event.eventTime >= prev.panResumeAfterMs) {
+                                val dx = curCentroid.x - prevCentroid.x
+                                val dy = curCentroid.y - prevCentroid.y
+                                if (hypot(dx, dy) > 0.2f) {
+                                    onPanBy(dx, dy)
                                 }
-                                true
                             }
-                            MotionEvent.ACTION_POINTER_UP -> {
-                                lastPanX = 0f
-                                lastPanY = 0f
-                                isFingerPanning = false
-                                true
+                            fingerState.value = prev.copy(prevCentroid = curCentroid, prevSpan = null)
+                        } else if (sample.ids.size >= 2 && curCentroid != null && prevCentroid != null) {
+                            val dx = curCentroid.x - prevCentroid.x
+                            val dy = curCentroid.y - prevCentroid.y
+                            val curSpan = sample.span
+                            val prevSpan = prev.prevSpan
+                            val zoomFactor = if (curSpan != null && prevSpan != null &&
+                                prevSpan > MIN_PINCH_SPAN_PX && curSpan > MIN_PINCH_SPAN_PX
+                            ) {
+                                (curSpan / prevSpan).toDouble().coerceIn(0.5, 2.0)
+                            } else {
+                                1.0
                             }
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                isFingerPanning = false
-                                lastPanX = 0f
-                                lastPanY = 0f
-                                true
+                            if (hypot(dx, dy) > 0.1f || zoomFactor != 1.0) {
+                                // Viewport-local centroid pivot: pan delta then zoom around curCentroid atomically.
+                                onPanAndZoomAt(dx, dy, curCentroid.x, curCentroid.y, zoomFactor)
                             }
-                            else -> true
+                            fingerState.value = prev.copy(prevCentroid = curCentroid, prevSpan = curSpan)
                         }
                     }
-
-                    else -> false
+                    true
+                } else {
+                    false
                 }
             },
     ) {
-        // 1. Adaptive CAD grid + axes (controlled by Status Bar GRID toggle)
-        if (showGrid) {
-            drawGrid(viewport)
-        }
+        // Hard clip ALL CAD rendering (grid, geometry, text, rubber-band, crosshair, UCS) to viewport bounds.
+        clipRect {
+            // 1. Adaptive CAD grid + axes (controlled by Status Bar GRID toggle)
+            if (showGrid) {
+                drawGrid(viewport)
+            }
 
-        // 2. Viewport-culled entity primitives from Rust R*-tree flat buffers
-        if (renderBuffer != null) {
-            val segs = renderBuffer.segments
-            val colors = renderBuffer.segmentColors
-            val widths = renderBuffer.segmentWidths
-            val selectedFlags = renderBuffer.segmentSelected
-            val count = colors.size
+            // 2. Viewport-culled entity primitives from Rust R*-tree flat buffers
+            if (renderBuffer != null) {
+                val segs = renderBuffer.segments
+                val colors = renderBuffer.segmentColors
+                val widths = renderBuffer.segmentWidths
+                val selectedFlags = renderBuffer.segmentSelected
+                val count = colors.size
 
-            for (i in 0 until count) {
-                val base = i * 4
-                val sx1 = viewport.worldToScreenX(segs[base].toDouble())
-                val sy1 = viewport.worldToScreenY(segs[base + 1].toDouble())
-                val sx2 = viewport.worldToScreenX(segs[base + 2].toDouble())
-                val sy2 = viewport.worldToScreenY(segs[base + 3].toDouble())
+                for (i in 0 until count) {
+                    val base = i * 4
+                    val sx1 = viewport.worldToScreenX(segs[base].toDouble())
+                    val sy1 = viewport.worldToScreenY(segs[base + 1].toDouble())
+                    val sx2 = viewport.worldToScreenX(segs[base + 2].toDouble())
+                    val sy2 = viewport.worldToScreenY(segs[base + 3].toDouble())
 
-                val isSel = selectedFlags[i] != 0.toByte()
-                val argb = if (isSel) CadColors.AccentCyan else Color(colors[i].toInt())
-                val strokePx = if (isSel) {
-                    (widths[i] * 3.8f).coerceIn(3.2f, 9f)
-                } else {
-                    (widths[i] * 2.8f).coerceIn(1.4f, 7f)
+                    val isSel = selectedFlags[i] != 0.toByte()
+                    val argb = if (isSel) CadColors.AccentCyan else Color(colors[i].toInt())
+                    val strokePx = if (isSel) {
+                        (widths[i] * 3.8f).coerceIn(3.2f, 9f)
+                    } else {
+                        (widths[i] * 2.8f).coerceIn(1.4f, 7f)
+                    }
+
+                    drawLine(
+                        color = argb,
+                        start = Offset(sx1, sy1),
+                        end = Offset(sx2, sy2),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                    )
                 }
 
-                drawLine(
-                    color = argb,
-                    start = Offset(sx1, sy1),
-                    end = Offset(sx2, sy2),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round,
-                )
-            }
-
-            // Text & dimension values
-            val nc = drawContext.canvas.nativeCanvas
-            for (txt in renderBuffer.texts) {
-                val sx = viewport.worldToScreenX(txt.x.toDouble())
-                val sy = viewport.worldToScreenY(txt.y.toDouble())
-                val pxH = (txt.height * viewport.scale).toFloat().coerceIn(14f, 120f)
-                entityTextPaint.textSize = pxH
-                entityTextPaint.color = if (txt.selected) 0xFF38BDF8.toInt() else txt.colorArgb.toInt()
-                nc.save()
-                nc.translate(sx, sy)
-                if (txt.rotationRad != 0f) {
-                    nc.rotate(-(txt.rotationRad * 180.0 / PI).toFloat())
+                // Text & dimension values
+                val nc = drawContext.canvas.nativeCanvas
+                for (txt in renderBuffer.texts) {
+                    val sx = viewport.worldToScreenX(txt.x.toDouble())
+                    val sy = viewport.worldToScreenY(txt.y.toDouble())
+                    val pxH = (txt.height * viewport.scale).toFloat().coerceIn(14f, 120f)
+                    entityTextPaint.textSize = pxH
+                    entityTextPaint.color = if (txt.selected) 0xFF00D4FF.toInt() else txt.colorArgb.toInt()
+                    nc.save()
+                    nc.translate(sx, sy)
+                    if (txt.rotationRad != 0f) {
+                        nc.rotate(-(txt.rotationRad * 180.0 / PI).toFloat())
+                    }
+                    nc.drawText(txt.content, 0f, 0f, entityTextPaint)
+                    nc.restore()
                 }
-                nc.drawText(txt.content, 0f, 0f, entityTextPaint)
-                nc.restore()
+
+                // Selected entity grips
+                val grips = renderBuffer.selectedGrips
+                val gripHalf = 8f
+                var g = 0
+                while (g + 1 < grips.size) {
+                    val gx = viewport.worldToScreenX(grips[g].toDouble())
+                    val gy = viewport.worldToScreenY(grips[g + 1].toDouble())
+                    drawRect(
+                        color = CadColors.GripFill,
+                        topLeft = Offset(gx - gripHalf, gy - gripHalf),
+                        size = Size(gripHalf * 2f, gripHalf * 2f),
+                    )
+                    drawRect(
+                        color = CadColors.GripBorder,
+                        topLeft = Offset(gx - gripHalf, gy - gripHalf),
+                        size = Size(gripHalf * 2f, gripHalf * 2f),
+                        style = Stroke(width = 1.6f),
+                    )
+                    g += 2
+                }
             }
 
-            // Selected entity grips
-            val grips = renderBuffer.selectedGrips
-            val gripHalf = 8f
-            var g = 0
-            while (g + 1 < grips.size) {
-                val gx = viewport.worldToScreenX(grips[g].toDouble())
-                val gy = viewport.worldToScreenY(grips[g + 1].toDouble())
-                drawRect(
-                    color = CadColors.GripFill,
-                    topLeft = Offset(gx - gripHalf, gy - gripHalf),
-                    size = Size(gripHalf * 2f, gripHalf * 2f),
-                )
-                drawRect(
-                    color = CadColors.GripBorder,
-                    topLeft = Offset(gx - gripHalf, gy - gripHalf),
-                    size = Size(gripHalf * 2f, gripHalf * 2f),
-                    style = Stroke(width = 1.6f),
-                )
-                g += 2
+            // 3. Active command rubber-band preview
+            val effWorld = stylusEffectiveWorld
+            if (effWorld != null) {
+                drawRubberBand(viewport, command, effWorld)
             }
-        }
 
-        // 3. Active command rubber-band preview
-        val effWorld = stylusEffectiveWorld
-        if (effWorld != null) {
-            drawRubberBand(viewport, command, effWorld)
-        }
+            // 4. S Pen hover crosshair + OSNAP marker + coordinate readout
+            val rawPos = stylusScreenPos
+            if (rawPos != null && effWorld != null) {
+                drawStylusCrosshair(
+                    vp = viewport,
+                    rawScreen = rawPos,
+                    effectiveWorld = effWorld,
+                    snap = activeSnap,
+                    units = units,
+                    basePoint = command.basePoint,
+                )
+            }
 
-        // 4. S Pen hover crosshair + OSNAP marker + coordinate readout
-        val rawPos = stylusScreenPos
-        if (rawPos != null && effWorld != null) {
-            drawStylusCrosshair(
-                vp = viewport,
-                rawScreen = rawPos,
-                effectiveWorld = effWorld,
-                snap = activeSnap,
-                units = units,
-                basePoint = command.basePoint,
-            )
+            // 5. Classic AutoCAD 2007 bottom-left X/Y UCS axis icon
+            drawUcsIcon()
         }
-        // 5. Classic AutoCAD 2007 bottom-left X/Y UCS axis icon
-        drawUcsIcon()
     }
 }

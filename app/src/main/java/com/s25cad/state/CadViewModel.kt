@@ -96,6 +96,21 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         refreshRenderBuffer()
     }
 
+    /** Atomically pan by `(dxPx, dyPx)` and zoom by `zoomFactor` around viewport-local `(focusX, focusY)`. */
+    fun panAndZoomAt(dxPx: Float, dyPx: Float, focusX: Float, focusY: Float, zoomFactor: Double) {
+        _uiState.update { state ->
+            var vp = state.viewport
+            if (dxPx != 0f || dyPx != 0f) {
+                vp = vp.panByScreenDelta(dxPx, dyPx)
+            }
+            if (zoomFactor.isFinite() && zoomFactor > 0.0 && zoomFactor != 1.0) {
+                vp = vp.zoomAt(focusX, focusY, zoomFactor)
+            }
+            state.copy(viewport = vp)
+        }
+        refreshRenderBuffer()
+    }
+
     fun zoomExtents() {
         val bounds = engine.getDocumentBounds() ?: run {
             _uiState.update {

@@ -2,6 +2,7 @@ package com.s25cad.ui.controls
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,13 +52,15 @@ private data class MenuAction(
 )
 
 /**
- * AutoCAD 2007 Classic title bar (24dp squircle logo + "SlateCAD — [DrawingName]")
- * and compact scrollable Menu Bar.
+ * AutoCAD 2007 Classic title bar & Menu Bar:
+ * - Portrait: dedicated 34.dp title bar (`24.dp` logo + "SlateCAD — [DrawingName]") above `28.dp` menu bar.
+ * - Landscape: hides dedicated title bar and docks a compact `18.dp` logo + `[DrawingName]` chip on the right side of the `28.dp` menu bar.
  */
 @Composable
 fun ClassicTitleAndMenuBar(
     documentName: String,
     dirty: Boolean,
+    isLandscape: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
     showGrid: Boolean,
@@ -77,106 +83,144 @@ fun ClassicTitleAndMenuBar(
     modifier: Modifier = Modifier,
 ) {
     var expandedMenu by remember { mutableStateOf<String?>(null) }
+    val displayDoc = if (dirty) "$documentName*" else documentName
+    val menuScroll = rememberScrollState()
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(CadColors.SurfaceDark)
+            .background(CadColors.SurfaceBar)
             .statusBarsPadding(),
     ) {
-        // Window Title Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .background(CadColors.SurfaceElevated)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.app_logo),
-                contentDescription = "SlateCAD Logo",
-                modifier = Modifier.size(24.dp),
-            )
-            Spacer(Modifier.width(7.dp))
-            Text(
-                text = "SlateCAD — [${if (dirty) "$documentName*" else documentName}]",
-                color = CadColors.TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (!isLandscape) {
+            // Portrait Window Title Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .background(CadColors.SurfaceChrome)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.app_logo),
+                    contentDescription = "SlateCAD Logo",
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = "SlateCAD — [$displayDoc]",
+                    color = CadColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
         }
 
-        HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
-
-        // Classic AutoCAD 2007 Menu Bar
+        // Classic AutoCAD 2007 Menu Bar (28.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(28.dp)
-                .background(CadColors.SurfaceDark)
-                .horizontalScroll(rememberScrollState())
+                .background(CadColors.SurfaceBar)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            ClassicMenuNames.forEach { menuName ->
-                Box {
-                    Text(
-                        text = menuName,
-                        color = if (expandedMenu == menuName) CadColors.AccentCyan else CadColors.TextPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clickable { expandedMenu = if (expandedMenu == menuName) null else menuName }
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
-                    )
-                    DropdownMenu(
-                        expanded = expandedMenu == menuName,
-                        onDismissRequest = { expandedMenu = null },
-                        modifier = Modifier.background(CadColors.SurfaceElevated),
-                    ) {
-                        val items = buildMenuActions(
-                            menuName = menuName,
-                            canUndo = canUndo,
-                            canRedo = canRedo,
-                            showGrid = showGrid,
-                            orthoEnabled = orthoEnabled,
-                            osnapEnabled = osnapEnabled,
-                            onNew = onNew,
-                            onOpen = onOpen,
-                            onSaveDxf = onSaveDxf,
-                            onSaveDwg = onSaveDwg,
-                            onUndo = onUndo,
-                            onRedo = onRedo,
-                            onZoomExtents = onZoomExtents,
-                            onToggleGrid = onToggleGrid,
-                            onToggleOrtho = onToggleOrtho,
-                            onToggleOsnap = onToggleOsnap,
-                            onSelectTool = onSelectTool,
-                            onOpenLayers = onOpenLayers,
-                            onOpenSettings = onOpenSettings,
-                            onComingSoon = onComingSoon,
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalEdgeFade(menuScroll, edgeColor = CadColors.SurfaceBar, fadeWidthDp = 14f)
+                    .horizontalScroll(menuScroll),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                ClassicMenuNames.forEach { menuName ->
+                    Box {
+                        Text(
+                            text = menuName,
+                            color = if (expandedMenu == menuName) CadColors.AccentCyan else CadColors.TextPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier
+                                .clickable { expandedMenu = if (expandedMenu == menuName) null else menuName }
+                                .padding(horizontal = 7.dp, vertical = 4.dp),
                         )
-                        items.forEach { action ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        action.label,
-                                        fontSize = 12.5.sp,
-                                        color = if (action.enabled) CadColors.TextPrimary else CadColors.TextSecondary,
-                                    )
-                                },
-                                enabled = action.enabled,
-                                onClick = {
-                                    expandedMenu = null
-                                    action.onClick()
-                                },
+                        DropdownMenu(
+                            expanded = expandedMenu == menuName,
+                            onDismissRequest = { expandedMenu = null },
+                            modifier = Modifier.background(CadColors.SurfaceElevated),
+                        ) {
+                            val items = buildMenuActions(
+                                menuName = menuName,
+                                canUndo = canUndo,
+                                canRedo = canRedo,
+                                showGrid = showGrid,
+                                orthoEnabled = orthoEnabled,
+                                osnapEnabled = osnapEnabled,
+                                onNew = onNew,
+                                onOpen = onOpen,
+                                onSaveDxf = onSaveDxf,
+                                onSaveDwg = onSaveDwg,
+                                onUndo = onUndo,
+                                onRedo = onRedo,
+                                onZoomExtents = onZoomExtents,
+                                onToggleGrid = onToggleGrid,
+                                onToggleOrtho = onToggleOrtho,
+                                onToggleOsnap = onToggleOsnap,
+                                onSelectTool = onSelectTool,
+                                onOpenLayers = onOpenLayers,
+                                onOpenSettings = onOpenSettings,
+                                onComingSoon = onComingSoon,
                             )
+                            items.forEach { action ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            action.label,
+                                            fontSize = 12.5.sp,
+                                            color = if (action.enabled) CadColors.TextPrimary else CadColors.TextSecondary,
+                                        )
+                                    },
+                                    enabled = action.enabled,
+                                    onClick = {
+                                        expandedMenu = null
+                                        action.onClick()
+                                    },
+                                )
+                            }
                         }
                     }
+                }
+            }
+
+            if (isLandscape) {
+                Spacer(Modifier.width(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .widthIn(max = 180.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(CadColors.SurfaceChrome)
+                        .border(1.dp, CadColors.Hairline, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.app_logo),
+                        contentDescription = "SlateCAD Logo",
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "[$displayDoc]",
+                        color = CadColors.TextPrimary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

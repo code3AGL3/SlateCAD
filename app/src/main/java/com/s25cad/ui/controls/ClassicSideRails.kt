@@ -2,25 +2,24 @@ package com.s25cad.ui.controls
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -51,80 +50,96 @@ private enum class ClassicGlyph {
 private data class RailItem(
     val glyph: ClassicGlyph,
     val label: String,
+    val alias: String? = null,
     val tool: DraftingTool? = null,
-)
+) {
+    val tooltipText: String
+        get() = if (tool != null) {
+            if (alias != null) "$label ($alias)" else label
+        } else {
+            "$label — Coming soon"
+        }
+}
 
 private val DrawRailItems = listOf(
-    RailItem(ClassicGlyph.LINE, "Line", DraftingTool.LINE),
+    RailItem(ClassicGlyph.LINE, "Line", "L", DraftingTool.LINE),
     RailItem(ClassicGlyph.XLINE, "Construction Line"),
-    RailItem(ClassicGlyph.POLYLINE, "Polyline", DraftingTool.POLYLINE),
+    RailItem(ClassicGlyph.POLYLINE, "Polyline", "PL", DraftingTool.POLYLINE),
     RailItem(ClassicGlyph.POLYGON, "Polygon"),
-    RailItem(ClassicGlyph.RECT, "Rectangle", DraftingTool.RECTANGLE),
-    RailItem(ClassicGlyph.ARC, "Arc (3-Point)", DraftingTool.ARC),
-    RailItem(ClassicGlyph.CIRCLE, "Circle", DraftingTool.CIRCLE),
+    RailItem(ClassicGlyph.RECT, "Rectangle", "REC", DraftingTool.RECTANGLE),
+    RailItem(ClassicGlyph.ARC, "Arc (3-Point)", "A", DraftingTool.ARC),
+    RailItem(ClassicGlyph.CIRCLE, "Circle", "C", DraftingTool.CIRCLE),
     RailItem(ClassicGlyph.REVCLOUD, "Revcloud"),
     RailItem(ClassicGlyph.SPLINE, "Spline"),
     RailItem(ClassicGlyph.ELLIPSE, "Ellipse"),
     RailItem(ClassicGlyph.BLOCK, "Insert / Make Block"),
     RailItem(ClassicGlyph.POINT, "Point"),
     RailItem(ClassicGlyph.HATCH, "Hatch"),
-    RailItem(ClassicGlyph.TEXT, "Text", DraftingTool.TEXT),
+    RailItem(ClassicGlyph.TEXT, "Text", "T", DraftingTool.TEXT),
 )
 
 private val ModifyRailItems = listOf(
-    RailItem(ClassicGlyph.SELECT, "Select / Escape", DraftingTool.SELECT),
-    RailItem(ClassicGlyph.ERASE, "Erase", DraftingTool.ERASE),
-    RailItem(ClassicGlyph.COPY, "Copy", DraftingTool.COPY),
-    RailItem(ClassicGlyph.MIRROR, "Mirror", DraftingTool.MIRROR),
-    RailItem(ClassicGlyph.OFFSET, "Offset", DraftingTool.OFFSET),
+    RailItem(ClassicGlyph.SELECT, "Select / Escape", "ESC", DraftingTool.SELECT),
+    RailItem(ClassicGlyph.ERASE, "Erase", "E", DraftingTool.ERASE),
+    RailItem(ClassicGlyph.COPY, "Copy", "CO", DraftingTool.COPY),
+    RailItem(ClassicGlyph.MIRROR, "Mirror", "MI", DraftingTool.MIRROR),
+    RailItem(ClassicGlyph.OFFSET, "Offset", "O", DraftingTool.OFFSET),
     RailItem(ClassicGlyph.ARRAY, "Array"),
-    RailItem(ClassicGlyph.MOVE, "Move", DraftingTool.MOVE),
-    RailItem(ClassicGlyph.ROTATE, "Rotate", DraftingTool.ROTATE),
+    RailItem(ClassicGlyph.MOVE, "Move", "M", DraftingTool.MOVE),
+    RailItem(ClassicGlyph.ROTATE, "Rotate", "RO", DraftingTool.ROTATE),
     RailItem(ClassicGlyph.SCALE, "Scale"),
     RailItem(ClassicGlyph.STRETCH, "Stretch"),
-    RailItem(ClassicGlyph.TRIM, "Trim", DraftingTool.TRIM),
-    RailItem(ClassicGlyph.EXTEND, "Extend", DraftingTool.EXTEND),
+    RailItem(ClassicGlyph.TRIM, "Trim", "TR", DraftingTool.TRIM),
+    RailItem(ClassicGlyph.EXTEND, "Extend", "EX", DraftingTool.EXTEND),
     RailItem(ClassicGlyph.BREAK, "Break"),
     RailItem(ClassicGlyph.JOIN, "Join"),
     RailItem(ClassicGlyph.CHAMFER, "Chamfer"),
-    RailItem(ClassicGlyph.FILLET, "Fillet", DraftingTool.FILLET),
+    RailItem(ClassicGlyph.FILLET, "Fillet", "F", DraftingTool.FILLET),
     RailItem(ClassicGlyph.EXPLODE, "Explode"),
 )
 
 @Composable
 fun ClassicDrawRail(
     activeTool: DraftingTool,
+    isLandscape: Boolean,
     onSelectTool: (DraftingTool) -> Unit,
     onComingSoon: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ClassicVerticalRail(
-        header = "DRW",
-        items = DrawRailItems,
-        activeTool = activeTool,
-        onSelectTool = onSelectTool,
-        onComingSoon = onComingSoon,
-        borderEnd = true,
-        modifier = modifier,
-    )
+    Row(modifier = modifier.fillMaxHeight()) {
+        ClassicVerticalRail(
+            header = "DRW",
+            items = DrawRailItems,
+            activeTool = activeTool,
+            twoColumns = isLandscape,
+            tooltipPlacement = TooltipPlacement.RIGHT,
+            onSelectTool = onSelectTool,
+            onComingSoon = onComingSoon,
+        )
+        VerticalDivider(thickness = 1.dp, color = CadColors.Hairline)
+    }
 }
 
 @Composable
 fun ClassicModifyRail(
     activeTool: DraftingTool,
+    isLandscape: Boolean,
     onSelectTool: (DraftingTool) -> Unit,
     onComingSoon: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ClassicVerticalRail(
-        header = "MOD",
-        items = ModifyRailItems,
-        activeTool = activeTool,
-        onSelectTool = onSelectTool,
-        onComingSoon = onComingSoon,
-        borderEnd = false,
-        modifier = modifier,
-    )
+    Row(modifier = modifier.fillMaxHeight()) {
+        VerticalDivider(thickness = 1.dp, color = CadColors.Hairline)
+        ClassicVerticalRail(
+            header = "MOD",
+            items = ModifyRailItems,
+            activeTool = activeTool,
+            twoColumns = isLandscape,
+            tooltipPlacement = TooltipPlacement.LEFT,
+            onSelectTool = onSelectTool,
+            onComingSoon = onComingSoon,
+        )
+    }
 }
 
 @Composable
@@ -132,17 +147,19 @@ private fun ClassicVerticalRail(
     header: String,
     items: List<RailItem>,
     activeTool: DraftingTool,
+    twoColumns: Boolean,
+    tooltipPlacement: TooltipPlacement,
     onSelectTool: (DraftingTool) -> Unit,
     onComingSoon: (String) -> Unit,
-    borderEnd: Boolean,
-    modifier: Modifier = Modifier,
 ) {
+    val railWidth = if (twoColumns) 72.dp else 38.dp
+    val scrollState = rememberScrollState()
+
     Column(
-        modifier = modifier
-            .width(38.dp)
+        modifier = Modifier
+            .width(railWidth)
             .fillMaxHeight()
-            .background(CadColors.SurfaceDark)
-            .border(width = 0.75.dp, color = CadColors.Hairline),
+            .background(CadColors.SurfaceChrome),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Grip header strip like AutoCAD 2007 docked toolbar handle
@@ -158,62 +175,80 @@ private fun ClassicVerticalRail(
                 color = CadColors.TextSecondary,
                 fontSize = 8.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp,
+                letterSpacing = 0.7.sp,
             )
         }
+        HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(vertical = 3.dp),
+                .thinVerticalScrollbar(scrollState)
+                .verticalScroll(scrollState)
+                .padding(vertical = 3.dp, horizontal = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            items.forEach { item ->
-                val isWired = item.tool != null
-                val isActive = item.tool != null && item.tool == activeTool
-                val strokeColor = when {
-                    isActive -> CadColors.AccentCyan
-                    isWired -> CadColors.TextPrimary
-                    else -> CadColors.TextSecondary
-                }
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(
-                            when {
-                                isActive -> CadColors.AccentCyan.copy(alpha = 0.24f)
-                                else -> Color.Transparent
-                            },
-                        )
-                        .border(
-                            width = if (isActive) 1.dp else 0.dp,
-                            color = if (isActive) CadColors.AccentCyan else Color.Transparent,
-                            shape = RoundedCornerShape(3.dp),
-                        )
-                        .alpha(if (isWired) 1f else 0.40f)
-                        .clickable {
-                            if (item.tool != null) onSelectTool(item.tool) else onComingSoon(item.label)
-                        },
-                ) {
-                    if (item.glyph == ClassicGlyph.TEXT) {
-                        Text(
-                            text = "A",
-                            color = strokeColor,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    } else {
-                        Canvas(modifier = Modifier.size(20.dp)) {
-                            drawClassicGlyph(item.glyph, strokeColor)
+            if (twoColumns) {
+                items.chunked(2).forEach { pair ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RailIconCell(pair[0], activeTool, tooltipPlacement, onSelectTool, onComingSoon)
+                        if (pair.size > 1) {
+                            RailIconCell(pair[1], activeTool, tooltipPlacement, onSelectTool, onComingSoon)
+                        } else {
+                            Spacer(Modifier.size(32.dp))
                         }
                     }
                 }
+            } else {
+                items.forEach { item ->
+                    RailIconCell(item, activeTool, tooltipPlacement, onSelectTool, onComingSoon)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailIconCell(
+    item: RailItem,
+    activeTool: DraftingTool,
+    tooltipPlacement: TooltipPlacement,
+    onSelectTool: (DraftingTool) -> Unit,
+    onComingSoon: (String) -> Unit,
+) {
+    val isWired = item.tool != null
+    val isActive = item.tool != null && item.tool == activeTool
+    val strokeColor = when {
+        isActive -> CadColors.AccentCyan
+        isWired -> CadColors.TextPrimary
+        else -> CadColors.TextSecondary
+    }
+
+    HoverableToolButton(
+        tooltip = item.tooltipText,
+        placement = tooltipPlacement,
+        active = isActive,
+        dimmed = !isWired,
+        onClick = {
+            if (item.tool != null) onSelectTool(item.tool) else onComingSoon(item.label)
+        },
+        modifier = Modifier.size(32.dp),
+    ) {
+        if (item.glyph == ClassicGlyph.TEXT) {
+            Text(
+                text = "A",
+                color = strokeColor,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        } else {
+            Canvas(modifier = Modifier.size(20.dp)) {
+                drawClassicGlyph(item.glyph, strokeColor)
             }
         }
     }
@@ -222,14 +257,14 @@ private fun ClassicVerticalRail(
 private fun DrawScope.drawClassicGlyph(glyph: ClassicGlyph, color: Color) {
     val w = size.width
     val h = size.height
-    val stroke = Stroke(width = 1.7f, cap = StrokeCap.Round)
-    val thin = Stroke(width = 1.2f, cap = StrokeCap.Round)
+    val stroke = Stroke(width = 1.75f, cap = StrokeCap.Round)
+    val thin = Stroke(width = 1.25f, cap = StrokeCap.Round)
     val dash = Stroke(width = 1.3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 2.5f)))
-    val accent = Color(0xFF38BDF8)
+    val accent = CadColors.AccentCyan
 
     when (glyph) {
         ClassicGlyph.LINE -> {
-            drawLine(color, Offset(2f, h - 2f), Offset(w - 2f, 2f), 1.8f, StrokeCap.Round)
+            drawLine(color, Offset(2f, h - 2f), Offset(w - 2f, 2f), 1.85f, StrokeCap.Round)
             drawCircle(accent, 1.8f, Offset(2f, h - 2f))
             drawCircle(accent, 1.8f, Offset(w - 2f, 2f))
         }
@@ -340,7 +375,7 @@ private fun DrawScope.drawClassicGlyph(glyph: ClassicGlyph, color: Color) {
             drawLine(color, Offset(6f, h - 2f), Offset(w - 2f, h - 2f), 1.3f)
         }
         ClassicGlyph.COPY -> {
-            drawCircle(color.copy(alpha = 0.65f), 4.5f, Offset(7f, 7f), style = thin)
+            drawCircle(color.copy(alpha = 0.7f), 4.5f, Offset(7f, 7f), style = thin)
             drawCircle(accent, 4.5f, Offset(w - 7f, h - 7f), style = stroke)
         }
         ClassicGlyph.MIRROR -> {

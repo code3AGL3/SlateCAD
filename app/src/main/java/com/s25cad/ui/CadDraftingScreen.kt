@@ -1,5 +1,6 @@
 package com.s25cad.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -30,6 +31,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -52,12 +55,18 @@ import kotlinx.coroutines.launch
 
 /**
  * Root SlateCAD screen arranged in the **AutoCAD 2007 Classic** workspace layout,
- * adapted for AMOLED dark contrast and S Pen precision drafting on the Galaxy S25 Ultra.
+ * with automatic compact landscape adaptation, Clean Screen toggle, and strict 4-sided viewport clipping.
  */
 @Composable
 fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
     val state by vm.uiState.collectAsState()
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenHeightDp < 500
+
+    var cleanScreen by remember { mutableStateOf(false) }
+
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -119,36 +128,41 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
             .background(CadColors.VoidBlack),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Title Bar (24dp cropped logo + "SlateCAD — [Drawing1.dwg]") & Menu Bar
-            ClassicTitleAndMenuBar(
-                documentName = state.activeDocumentName,
-                dirty = state.stats.dirty,
-                canUndo = state.stats.canUndo,
-                canRedo = state.stats.canRedo,
-                showGrid = state.showGrid,
-                orthoEnabled = state.stats.orthoEnabled,
-                osnapEnabled = state.stats.osnapEnabled,
-                onNew = vm::newDocument,
-                onOpen = openAction,
-                onSaveDxf = saveDxfAction,
-                onSaveDwg = saveDwgAction,
-                onUndo = vm::undo,
-                onRedo = vm::redo,
-                onZoomExtents = vm::zoomExtents,
-                onToggleGrid = vm::toggleGrid,
-                onToggleOrtho = vm::toggleOrtho,
-                onToggleOsnap = vm::toggleOsnap,
-                onSelectTool = vm::selectTool,
-                onOpenLayers = { vm.setLayersSheetOpen(true) },
-                onOpenSettings = { vm.setSettingsDialogOpen(true) },
-                onComingSoon = showComingSoon,
-            )
+            // 1. Title & Menu Bar (hidden when Clean Screen is toggled ON)
+            if (!cleanScreen) {
+                ClassicTitleAndMenuBar(
+                    documentName = state.activeDocumentName,
+                    dirty = state.stats.dirty,
+                    isLandscape = isLandscape,
+                    canUndo = state.stats.canUndo,
+                    canRedo = state.stats.canRedo,
+                    showGrid = state.showGrid,
+                    orthoEnabled = state.stats.orthoEnabled,
+                    osnapEnabled = state.stats.osnapEnabled,
+                    onNew = vm::newDocument,
+                    onOpen = openAction,
+                    onSaveDxf = saveDxfAction,
+                    onSaveDwg = saveDwgAction,
+                    onUndo = vm::undo,
+                    onRedo = vm::redo,
+                    onZoomExtents = vm::zoomExtents,
+                    onToggleGrid = vm::toggleGrid,
+                    onToggleOrtho = vm::toggleOrtho,
+                    onToggleOsnap = vm::toggleOsnap,
+                    onSelectTool = vm::selectTool,
+                    onOpenLayers = { vm.setLayersSheetOpen(true) },
+                    onOpenSettings = { vm.setSettingsDialogOpen(true) },
+                    onComingSoon = showComingSoon,
+                )
+            }
 
-            // 2. Top Docked Toolbars (Standard/Annotate + Layer/Properties Control)
+            // 2. Top Docked Toolbars (merged single 36.dp row in landscape; 2 rows in portrait)
             ClassicToolbars(
                 activeTool = state.command.tool,
                 layers = state.layers,
                 activeLayerId = state.stats.activeLayerId,
+                isLandscape = isLandscape,
+                cleanScreen = cleanScreen,
                 canUndo = state.stats.canUndo,
                 canRedo = state.stats.canRedo,
                 hasSelection = state.selectedProps != null,
@@ -162,10 +176,11 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                 onOpenLayers = { vm.setLayersSheetOpen(true) },
                 onOpenProperties = { vm.setPropertiesSheetOpen(true) },
                 onOpenSettings = { vm.setSettingsDialogOpen(true) },
+                onToggleCleanScreen = { cleanScreen = !cleanScreen },
                 onComingSoon = showComingSoon,
             )
 
-            // 3. Main Drafting Workspace: Left DRAW Rail | Center Viewport | Right MODIFY Rail
+            // 3. Main Drafting Workspace: Left DRAW Rail | Clipped Center Viewport | Right MODIFY Rail
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -173,6 +188,7 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
             ) {
                 ClassicDrawRail(
                     activeTool = state.command.tool,
+                    isLandscape = isLandscape,
                     onSelectTool = vm::selectTool,
                     onComingSoon = showComingSoon,
                 )
@@ -181,6 +197,7 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .clipToBounds()
                         .background(CadColors.VoidBlack),
                 ) {
                     CadViewport(
@@ -192,7 +209,7 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                         showGrid = state.showGrid,
                         onViewportSized = vm::onViewportSized,
                         onPanBy = vm::panBy,
-                        onZoomAt = vm::zoomAt,
+                        onPanAndZoomAt = vm::panAndZoomAt,
                         onResolveDraftingPoint = vm::resolveDraftingPoint,
                         onHoverCoordsChanged = vm::onHoverCoordsChanged,
                         onStylusCommit = vm::onStylusCommit,
@@ -239,6 +256,7 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
 
                 ClassicModifyRail(
                     activeTool = state.command.tool,
+                    isLandscape = isLandscape,
                     onSelectTool = vm::selectTool,
                     onComingSoon = showComingSoon,
                 )
@@ -249,6 +267,7 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                 command = state.command,
                 commandHistory = state.commandPromptHistory,
                 hoverWorldCoords = state.hoverWorldCoords,
+                isLandscape = isLandscape,
                 showGrid = state.showGrid,
                 orthoEnabled = state.stats.orthoEnabled,
                 osnapEnabled = state.stats.osnapEnabled,
