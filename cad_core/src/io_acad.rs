@@ -3,8 +3,10 @@ use std::path::Path;
 
 use acadrust::entities::{
     AttachmentPoint, Dimension as AcadDimension, DimensionAligned, DimensionBase, DimensionLinear,
-    EntityCommon, LwVertex, TextHorizontalAlignment, TextVerticalAlignment,
+    Ellipse as AcadEllipse, EntityCommon, LwVertex, Point as AcadPoint, Spline as AcadSpline,
+    TextHorizontalAlignment, TextVerticalAlignment, XLine as AcadXLine,
 };
+use acadrust::tables::{LineType, LineTypeElement};
 use acadrust::{
     Arc as AcadArc, CadDocument, Circle as AcadCircle, Color, DwgReader, DwgWriter, DxfReader,
     DxfReaderConfiguration, DxfVersion, DxfWriter, EntityType, Layer as AcadLayer, Line as AcadLine,
@@ -13,7 +15,7 @@ use acadrust::{
 
 use crate::entity::{Entity2D, EntityGeometry};
 use crate::geometry;
-use crate::layer::Layer;
+use crate::layer::{Layer, LineTypeKind};
 use crate::mtext;
 use crate::types::{CadError, CadFileVersion, Point2D};
 
@@ -137,6 +139,7 @@ pub fn read_cad_file(path: &str) -> Result<(Vec<Layer>, Vec<Entity2D>, FileIoSum
             name: al.name.clone(),
             color_argb: acad_color_to_argb(al.color, 0xFFEAEFF5),
             lineweight_mm: acad_lw_to_mm(al.line_weight),
+            linetype: LineTypeKind::from_acad_name(&al.line_type),
             visible: al.is_visible() && !al.is_frozen(),
             locked: al.is_locked(),
         };
@@ -163,6 +166,7 @@ pub fn read_cad_file(path: &str) -> Result<(Vec<Layer>, Vec<Entity2D>, FileIoSum
             name: name.to_string(),
             color_argb: 0xFFEAEFF5,
             lineweight_mm: 0.25,
+            linetype: LineTypeKind::Continuous,
             visible: true,
             locked: false,
         });
@@ -644,6 +648,85 @@ fn convert_basic_entity<'a>(
                 },
             ))
         }
+        EntityType::XLine(xl) => {
+            let origin = xf.apply_pt(xl.base_point.x, xl.base_point.y);
+            let p2 = xf.apply_pt(xl.base_point.x + xl.direction.x, xl.base_point.y + xl.direction.y);
+            let dir = geometry::normalize_dir(p2.sub(origin))?;
+            if !origin.is_finite() {
+                return None;
+            }
+            let (layer, col, lw) = resolve_style(xl.common.layer.as_str(), xl.common.color, xl.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::XLine {
+                    origin,
+                    direction: dir,
+                },
+            ))
+        }
+        EntityType::Point(pt) => {
+            let pos = xf.apply_pt(pt.location.x, pt.location.y);
+            if !pos.is_finite() {
+                return None;
+            }
+            let (layer, col, lw) = resolve_style(pt.common.layer.as_str(), pt.common.color, pt.common.line_weight);
+            Some((layer, col, lw, EntityGeometry::Point { position: pos }))
+        }
+        EntityType::Ellipse(el) => {
+            let center = xf.apply_pt(el.center.x, el.center.y);
+            let maj_end = xf.apply_pt(el.center.x + el.major_axis.x, el.center.y + el.major_axis.y);
+            let major_axis_vec = maj_end.sub(center);
+            if !center.is_finite()
+                || !major_axis_vec.is_finite()
+                || major_axis_vec.len() <= geometry::EPS
+                || !el.minor_axis_ratio.is_finite()
+                || el.minor_axis_ratio <= geometry::EPS
+            {
+                return None;
+            }
+            let (layer, col, lw) = resolve_style(el.common.layer.as_str(), el.common.color, el.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::Ellipse {
+                    center,
+                    major_axis_vec,
+                    minor_ratio: el.minor_axis_ratio,
+                    start_angle: el.start_parameter,
+                    end_angle: el.end_parameter,
+                },
+            ))
+        }
+        EntityType::Spline(sp) => {
+            let raw_pts = if sp.fit_points.len() >= 2 {
+                &sp.fit_points
+            } else if sp.control_points.len() >= 2 {
+                &sp.control_points
+            } else {
+                return None;
+            };
+            let fit_points: Vec<Point2D> = raw_pts
+                .iter()
+                .map(|p| xf.apply_pt(p.x, p.y))
+                .filter(|p| p.is_finite())
+                .collect();
+            if fit_points.len() < 2 {
+                return None;
+            }
+            let (layer, col, lw) = resolve_style(sp.common.layer.as_str(), sp.common.color, sp.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::Spline {
+                    fit_points,
+                    closed: sp.flags.closed,
+                },
+            ))
+        }
         _ => None,
     }
 }
@@ -762,15 +845,34 @@ pub fn write_cad_file(
     let dxf_ver = to_dxf_version(version);
     let mut doc = CadDocument::with_version(dxf_ver);
 
+    // Ensure standard CAD linetypes exist in the document table before assigning them to layers.
+    register_standard_linetypes(&mut doc);
+
     let mut layer_id_to_name: HashMap<u32, String> = HashMap::new();
     for l in layers {
         layer_id_to_name.insert(l.id, l.name.clone());
         if l.name == "0" {
+            if let Some(al0) = doc.layers.get_mut("0") {
+                al0.color = argb_to_acad_color(l.color_argb);
+                al0.line_weight = mm_to_acad_lw(l.lineweight_mm);
+                al0.line_type = l.linetype.as_acad_name().to_string();
+                if !l.visible {
+                    al0.turn_off();
+                } else {
+                    al0.turn_on();
+                }
+                if l.locked {
+                    al0.lock();
+                } else {
+                    al0.unlock();
+                }
+            }
             continue;
         }
         let mut al = AcadLayer::new(l.name.clone());
         al.color = argb_to_acad_color(l.color_argb);
         al.line_weight = mm_to_acad_lw(l.lineweight_mm);
+        al.line_type = l.linetype.as_acad_name().to_string();
         if !l.visible {
             al.turn_off();
         }
@@ -885,6 +987,69 @@ pub fn write_cad_file(
                     EntityType::Dimension(Box::new(AcadDimension::Linear(d)))
                 }
             }
+            EntityGeometry::XLine { origin, direction } => {
+                let mut xl = AcadXLine::new(
+                    Vector3::new(origin.x, origin.y, 0.0),
+                    Vector3::new(direction.x, direction.y, 0.0),
+                );
+                apply_common(&mut xl.common, e);
+                EntityType::XLine(xl)
+            }
+            EntityGeometry::Point { position } => {
+                let mut pt = AcadPoint::from_coords(position.x, position.y, 0.0);
+                apply_common(&mut pt.common, e);
+                EntityType::Point(pt)
+            }
+            EntityGeometry::Ellipse {
+                center,
+                major_axis_vec,
+                minor_ratio,
+                start_angle,
+                end_angle,
+            } => {
+                let mut el = AcadEllipse::from_center_axes(
+                    Vector3::new(center.x, center.y, 0.0),
+                    Vector3::new(major_axis_vec.x, major_axis_vec.y, 0.0),
+                    *minor_ratio,
+                );
+                el.start_parameter = *start_angle;
+                el.end_parameter = *end_angle;
+                apply_common(&mut el.common, e);
+                EntityType::Ellipse(el)
+            }
+            EntityGeometry::Spline { fit_points, closed } => {
+                let mut sp = AcadSpline::new();
+                sp.degree = 3;
+                sp.flags.planar = true;
+                sp.flags.closed = *closed;
+                sp.fit_points = fit_points
+                    .iter()
+                    .map(|p| Vector3::new(p.x, p.y, 0.0))
+                    .collect();
+                // Populate control points + clamped uniform knots so DWG/DXF viewers without fit-point solvers render reliably.
+                if sp.fit_points.len() >= 2 {
+                    let cp: Vec<Vector3> = sp.fit_points.clone();
+                    let n = cp.len();
+                    let deg = (3usize).min(n - 1);
+                    sp.degree = deg as i32;
+                    let knot_count = n + deg + 1;
+                    let mut knots = Vec::with_capacity(knot_count);
+                    let interior = knot_count - 2 * (deg + 1);
+                    for _ in 0..=deg {
+                        knots.push(0.0);
+                    }
+                    for k in 1..=interior {
+                        knots.push((k as f64) / ((interior + 1) as f64));
+                    }
+                    for _ in 0..=deg {
+                        knots.push(1.0);
+                    }
+                    sp.control_points = cp;
+                    sp.knots = knots;
+                }
+                apply_common(&mut sp.common, e);
+                EntityType::Spline(sp)
+            }
         };
         doc.add_entity(acad_ent).map_err(|err| CadError::Format {
             reason: format!("Failed to add entity to CAD document: {err}"),
@@ -916,4 +1081,38 @@ pub fn write_cad_file(
         layers_count: layers.len() as u32,
         warnings: Vec::new(),
     })
+}
+
+fn register_standard_linetypes(doc: &mut CadDocument) {
+    if doc.line_types.get("Dashed").is_none() {
+        let _ = doc.line_types.add(LineType::dashed());
+    }
+    if doc.line_types.get("Center").is_none() {
+        let mut lt = LineType::new("Center");
+        lt.description = "Center ____ _ ____ _ ____".to_string();
+        lt.add_element(LineTypeElement::dash(1.25));
+        lt.add_element(LineTypeElement::space(0.25));
+        lt.add_element(LineTypeElement::dash(0.25));
+        lt.add_element(LineTypeElement::space(0.25));
+        lt.pattern_length = 2.0;
+        let _ = doc.line_types.add(lt);
+    }
+    if doc.line_types.get("Hidden").is_none() {
+        let mut lt = LineType::new("Hidden");
+        lt.description = "Hidden __ __ __ __".to_string();
+        lt.add_element(LineTypeElement::dash(0.25));
+        lt.add_element(LineTypeElement::space(0.125));
+        lt.pattern_length = 0.375;
+        let _ = doc.line_types.add(lt);
+    }
+    if doc.line_types.get("DashDot").is_none() {
+        let mut lt = LineType::new("DashDot");
+        lt.description = "Dash dot __ . __ . __".to_string();
+        lt.add_element(LineTypeElement::dash(0.5));
+        lt.add_element(LineTypeElement::space(0.25));
+        lt.add_element(LineTypeElement::dot());
+        lt.add_element(LineTypeElement::space(0.25));
+        lt.pattern_length = 1.0;
+        let _ = doc.line_types.add(lt);
+    }
 }

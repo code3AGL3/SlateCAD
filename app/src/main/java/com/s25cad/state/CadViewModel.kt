@@ -12,6 +12,7 @@ import com.s25cad.core.CadFileVersion
 import com.s25cad.core.DocumentStats
 import com.s25cad.core.EntityProperties
 import com.s25cad.core.Layer
+import com.s25cad.core.LineTypeKind
 import com.s25cad.core.Point2D
 import com.s25cad.core.RenderBuffer
 import com.s25cad.core.SnapResult
@@ -27,8 +28,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 data class CadUiState(
     val viewport: ViewportTransform = ViewportTransform(),
@@ -42,7 +47,7 @@ data class CadUiState(
         canRedo = false,
         orthoEnabled = false,
         osnapEnabled = true,
-        osnapMask = 0x1Fu,
+        osnapMask = 0xFFu,
         units = UnitSystem.MILLIMETERS,
         dirty = false,
     ),
@@ -159,6 +164,46 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setXLineMode(mode: XLineMode) {
+        val hint = when (mode) {
+            XLineMode.TWO_POINT -> "Tap origin point"
+            XLineMode.HORIZONTAL -> "Tap point for horizontal XLine"
+            XLineMode.VERTICAL -> "Tap point for vertical XLine"
+            XLineMode.ANGLE -> "Tap point (angle locked)"
+        }
+        _uiState.update {
+            it.copy(
+                command = it.command.copy(
+                    tool = DraftingTool.XLINE,
+                    xlineMode = mode,
+                    points = emptyList(),
+                    statusPrompt = hint,
+                ),
+                commandPromptHistory = "XLINE mode: ${mode.shortLabel}",
+            )
+        }
+    }
+
+    fun setPolygonSides(sides: Int) {
+        val clamped = sides.coerceIn(3, 64)
+        _uiState.update {
+            it.copy(
+                command = it.command.copy(polygonSides = clamped),
+                commandPromptHistory = "POLYGON sides: $clamped",
+            )
+        }
+    }
+
+    fun togglePolygonCircumscribed() {
+        _uiState.update {
+            val next = !it.command.polygonCircumscribed
+            it.copy(
+                command = it.command.copy(polygonCircumscribed = next),
+                commandPromptHistory = if (next) "POLYGON: Circumscribed" else "POLYGON: Inscribed",
+            )
+        }
+    }
+
     fun cancelCommand() {
         engine.clearSelection()
         _uiState.update {
@@ -176,7 +221,8 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun confirmCommand() {
-        val cmd = _uiState.value.command
+        val state = _uiState.value
+        val cmd = state.command
         when (cmd.tool) {
             DraftingTool.POLYLINE -> {
                 if (cmd.points.size >= 2) {
@@ -188,19 +234,52 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(command = ActiveCommandState(tool = DraftingTool.POLYLINE, statusPrompt = DraftingTool.POLYLINE.shortHint))
                 }
             }
+            DraftingTool.SPLINE -> {
+                if (cmd.points.size >= 2) {
+                    runEngineOp("Spline created") {
+                        engine.addSpline(cmd.points, closed = false)
+                    }
+                }
+                _uiState.update {
+                    it.copy(command = ActiveCommandState(tool = DraftingTool.SPLINE, statusPrompt = DraftingTool.SPLINE.shortHint))
+                }
+            }
+            DraftingTool.REVCLOUD -> {
+                if (cmd.points.size >= 2) {
+                    val arcLen = cmd.revcloudArcLength ?: (state.viewport.worldPerPx * 28.0).coerceAtLeast(1.0)
+                    val cloudPts = DraftingOverlays.buildRevcloudPolyline(cmd.points, arcLen, closed = cmd.points.size >= 3)
+                    runEngineOp("Revcloud created") {
+                        engine.addPolyline(cloudPts, closed = cmd.points.size >= 3)
+                    }
+                }
+                _uiState.update {
+                    it.copy(command = ActiveCommandState(tool = DraftingTool.REVCLOUD, revcloudArcLength = cmd.revcloudArcLength, statusPrompt = DraftingTool.REVCLOUD.shortHint))
+                }
+            }
             else -> cancelCommand()
         }
     }
 
     fun closePolyline() {
         val cmd = _uiState.value.command
-        if (cmd.tool == DraftingTool.POLYLINE && cmd.points.size >= 3) {
-            runEngineOp("Closed polyline created") {
-                engine.addPolyline(cmd.points, closed = true)
+        when (cmd.tool) {
+            DraftingTool.POLYLINE -> if (cmd.points.size >= 3) {
+                runEngineOp("Closed polyline created") {
+                    engine.addPolyline(cmd.points, closed = true)
+                }
+                _uiState.update {
+                    it.copy(command = ActiveCommandState(tool = DraftingTool.POLYLINE, statusPrompt = DraftingTool.POLYLINE.shortHint))
+                }
             }
-            _uiState.update {
-                it.copy(command = ActiveCommandState(tool = DraftingTool.POLYLINE, statusPrompt = DraftingTool.POLYLINE.shortHint))
+            DraftingTool.SPLINE -> if (cmd.points.size >= 3) {
+                runEngineOp("Closed spline created") {
+                    engine.addSpline(cmd.points, closed = true)
+                }
+                _uiState.update {
+                    it.copy(command = ActiveCommandState(tool = DraftingTool.SPLINE, statusPrompt = DraftingTool.SPLINE.shortHint))
+                }
             }
+            else -> Unit
         }
     }
 
@@ -275,6 +354,137 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                             ),
                         )
                     }
+                }
+            }
+
+            DraftingTool.XLINE -> {
+                when (cmd.xlineMode) {
+                    XLineMode.HORIZONTAL -> {
+                        runEngineOp("Horizontal XLine placed") {
+                            engine.addXline(pt, Point2D(1.0, 0.0))
+                        }
+                    }
+                    XLineMode.VERTICAL -> {
+                        runEngineOp("Vertical XLine placed") {
+                            engine.addXline(pt, Point2D(0.0, 1.0))
+                        }
+                    }
+                    XLineMode.ANGLE -> {
+                        val rad = cmd.xlineAngleDeg * PI / 180.0
+                        runEngineOp("XLine ∠${"%.1f".format(cmd.xlineAngleDeg)}° placed") {
+                            engine.addXline(pt, Point2D(cos(rad), sin(rad)))
+                        }
+                    }
+                    XLineMode.TWO_POINT -> {
+                        if (cmd.points.isEmpty()) {
+                            _uiState.update {
+                                it.copy(command = cmd.copy(points = listOf(pt), statusPrompt = "Tap through-point (Esc to exit)"))
+                            }
+                        } else {
+                            val origin = cmd.points.first()
+                            val dir = Point2D(pt.x - origin.x, pt.y - origin.y)
+                            runEngineOp("XLine placed") {
+                                engine.addXline(origin, dir)
+                            }
+                            // Multi-place mode from Point 1 like AutoCAD until Esc/Enter.
+                        }
+                    }
+                }
+            }
+
+            DraftingTool.POLYGON -> {
+                if (cmd.points.isEmpty()) {
+                    _uiState.update {
+                        it.copy(command = cmd.copy(points = listOf(pt), statusPrompt = "Tap radius point or type Radius"))
+                    }
+                } else {
+                    val center = cmd.points.first()
+                    val verts = DraftingOverlays.regularPolygonVertices(
+                        center = center,
+                        cursor = pt,
+                        sides = cmd.polygonSides,
+                        circumscribed = cmd.polygonCircumscribed,
+                        overrideRadius = cmd.lockedLength,
+                    )
+                    if (verts.size >= 3) {
+                        runEngineOp("${cmd.polygonSides}-sided polygon created") {
+                            engine.addPolyline(verts, closed = true)
+                        }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            command = ActiveCommandState(
+                                tool = DraftingTool.POLYGON,
+                                polygonSides = cmd.polygonSides,
+                                polygonCircumscribed = cmd.polygonCircumscribed,
+                                statusPrompt = DraftingTool.POLYGON.shortHint,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            DraftingTool.POINT -> {
+                runEngineOp("Point placed") {
+                    engine.addPoint(pt)
+                }
+            }
+
+            DraftingTool.ELLIPSE -> {
+                when (cmd.points.size) {
+                    0 -> _uiState.update {
+                        it.copy(command = cmd.copy(points = listOf(pt), statusPrompt = "Tap major axis endpoint"))
+                    }
+                    1 -> {
+                        val c = cmd.points[0]
+                        if (hypot(pt.x - c.x, pt.y - c.y) > 1e-4) {
+                            _uiState.update {
+                                it.copy(command = cmd.copy(points = cmd.points + pt, statusPrompt = "Tap minor radius point"))
+                            }
+                        }
+                    }
+                    else -> {
+                        val c = cmd.points[0]
+                        val majEnd = cmd.points[1]
+                        val majVec = Point2D(majEnd.x - c.x, majEnd.y - c.y)
+                        val majLen = hypot(majVec.x, majVec.y)
+                        if (majLen > 1e-4) {
+                            val nx = -majVec.y / majLen
+                            val ny = majVec.x / majLen
+                            val minLen = abs((pt.x - c.x) * nx + (pt.y - c.y) * ny).coerceAtLeast(majLen * 0.05)
+                            val ratio = minLen / majLen
+                            runEngineOp("Ellipse created") {
+                                engine.addEllipse(c, majVec, ratio, 0.0, 2.0 * PI)
+                            }
+                        }
+                        _uiState.update {
+                            it.copy(command = ActiveCommandState(tool = DraftingTool.ELLIPSE, statusPrompt = DraftingTool.ELLIPSE.shortHint))
+                        }
+                    }
+                }
+            }
+
+            DraftingTool.SPLINE -> {
+                val updated = cmd.points + pt
+                _uiState.update {
+                    it.copy(
+                        command = cmd.copy(
+                            points = updated,
+                            statusPrompt = "${updated.size} fit pts · Enter to finish",
+                        ),
+                    )
+                }
+            }
+
+            DraftingTool.REVCLOUD -> {
+                val updated = cmd.points + pt
+                _uiState.update {
+                    it.copy(
+                        command = cmd.copy(
+                            points = updated,
+                            statusPrompt = "${updated.size} pts · Enter to close cloud",
+                        ),
+                    )
                 }
             }
 
@@ -492,6 +702,39 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showTextPromptAt = null) }
     }
 
+    // ---- Revcloud Freehand S Pen Drag ----
+
+    fun onRevcloudDragStart(worldPt: Point2D) {
+        _uiState.update { it.copy(command = it.command.copy(revcloudDragPoints = listOf(worldPt))) }
+    }
+
+    fun onRevcloudDragMove(worldPt: Point2D) {
+        val state = _uiState.value
+        val cur = state.command.revcloudDragPoints
+        if (cur.isEmpty()) return
+        val last = cur.last()
+        val minStep = state.viewport.worldPerPx * 4.0
+        if (hypot(worldPt.x - last.x, worldPt.y - last.y) >= minStep) {
+            _uiState.update { it.copy(command = it.command.copy(revcloudDragPoints = cur + worldPt)) }
+        }
+    }
+
+    fun onRevcloudDragEnd(worldPt: Point2D) {
+        val state = _uiState.value
+        val dragPts = state.command.revcloudDragPoints
+        _uiState.update { it.copy(command = it.command.copy(revcloudDragPoints = emptyList())) }
+        if (dragPts.size >= 4) {
+            val arcLen = state.command.revcloudArcLength ?: (state.viewport.worldPerPx * 28.0).coerceAtLeast(1.0)
+            val cloudPts = DraftingOverlays.buildRevcloudPolyline(dragPts, arcLen, closed = true)
+            runEngineOp("Revcloud created") {
+                engine.addPolyline(cloudPts, closed = true)
+            }
+        } else {
+            // Short tap falls back cleanly to tap-point mode
+            onStylusCommit(worldPt)
+        }
+    }
+
     // ---- Numeric Input Chip ----
 
     fun openNumericDialog(mode: NumericInputMode) {
@@ -512,27 +755,114 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     statusMessage = "Length locked: $value",
                 )
                 NumericInputMode.RADIUS -> {
-                    if (cmd.tool == DraftingTool.CIRCLE && cmd.points.isNotEmpty() && value > 0.0) {
-                        val c = cmd.points.first()
-                        viewModelScope.launch {
-                            runEngineOp("Circle R=$value created") { engine.addCircle(c, value) }
+                    when {
+                        cmd.tool == DraftingTool.CIRCLE && cmd.points.isNotEmpty() && value > 0.0 -> {
+                            val c = cmd.points.first()
+                            viewModelScope.launch {
+                                runEngineOp("Circle R=$value created") { engine.addCircle(c, value) }
+                            }
+                            state.copy(
+                                command = ActiveCommandState(tool = DraftingTool.CIRCLE, statusPrompt = DraftingTool.CIRCLE.shortHint),
+                                numericDialogMode = null,
+                            )
                         }
-                        state.copy(
-                            command = ActiveCommandState(tool = DraftingTool.CIRCLE, statusPrompt = DraftingTool.CIRCLE.shortHint),
-                            numericDialogMode = null,
-                        )
-                    } else {
-                        state.copy(
+                        cmd.tool == DraftingTool.POLYGON && cmd.points.isNotEmpty() && value > 0.0 -> {
+                            val c = cmd.points.first()
+                            val verts = DraftingOverlays.regularPolygonVertices(
+                                center = c,
+                                cursor = Point2D(c.x + value, c.y),
+                                sides = cmd.polygonSides,
+                                circumscribed = cmd.polygonCircumscribed,
+                                overrideRadius = value,
+                            )
+                            if (verts.size >= 3) {
+                                viewModelScope.launch {
+                                    runEngineOp("${cmd.polygonSides}-sided polygon R=$value created") {
+                                        engine.addPolyline(verts, closed = true)
+                                    }
+                                }
+                            }
+                            state.copy(
+                                command = ActiveCommandState(
+                                    tool = DraftingTool.POLYGON,
+                                    polygonSides = cmd.polygonSides,
+                                    polygonCircumscribed = cmd.polygonCircumscribed,
+                                    statusPrompt = DraftingTool.POLYGON.shortHint,
+                                ),
+                                numericDialogMode = null,
+                            )
+                        }
+                        cmd.tool == DraftingTool.ELLIPSE && cmd.points.size == 1 && value > 0.0 -> {
+                            val c = cmd.points.first()
+                            state.copy(
+                                command = cmd.copy(
+                                    points = listOf(c, Point2D(c.x + value, c.y)),
+                                    statusPrompt = "Tap minor radius point or enter Minor R",
+                                ),
+                                numericDialogMode = null,
+                            )
+                        }
+                        else -> state.copy(
                             command = cmd.copy(lockedLength = value.coerceAtLeast(0.001)),
                             numericDialogMode = null,
                         )
                     }
                 }
-                NumericInputMode.ANGLE -> state.copy(
-                    command = cmd.copy(lockedAngleDeg = value),
+                NumericInputMode.MINOR_RADIUS -> {
+                    if (cmd.tool == DraftingTool.ELLIPSE && cmd.points.size >= 2 && value > 0.0) {
+                        val c = cmd.points[0]
+                        val majEnd = cmd.points[1]
+                        val majVec = Point2D(majEnd.x - c.x, majEnd.y - c.y)
+                        val majLen = hypot(majVec.x, majVec.y)
+                        if (majLen > 1e-4) {
+                            val ratio = (value / majLen).coerceIn(0.01, 100.0)
+                            viewModelScope.launch {
+                                runEngineOp("Ellipse created") {
+                                    engine.addEllipse(c, majVec, ratio, 0.0, 2.0 * PI)
+                                }
+                            }
+                        }
+                        state.copy(
+                            command = ActiveCommandState(tool = DraftingTool.ELLIPSE, statusPrompt = DraftingTool.ELLIPSE.shortHint),
+                            numericDialogMode = null,
+                        )
+                    } else {
+                        state.copy(numericDialogMode = null)
+                    }
+                }
+                NumericInputMode.POLYGON_SIDES -> {
+                    val sides = value.roundToInt().coerceIn(3, 64)
+                    state.copy(
+                        command = cmd.copy(polygonSides = sides),
+                        numericDialogMode = null,
+                        statusMessage = "Polygon sides: $sides",
+                    )
+                }
+                NumericInputMode.REVCLOUD_ARC_LEN -> state.copy(
+                    command = cmd.copy(revcloudArcLength = value.coerceAtLeast(0.1)),
                     numericDialogMode = null,
-                    statusMessage = "Angle locked: $value°",
+                    statusMessage = "Revcloud arc length: $value",
                 )
+                NumericInputMode.ANGLE -> {
+                    if (cmd.tool == DraftingTool.XLINE) {
+                        state.copy(
+                            command = cmd.copy(
+                                xlineMode = XLineMode.ANGLE,
+                                xlineAngleDeg = value,
+                                points = emptyList(),
+                                statusPrompt = "Tap point for XLine ∠${"%.1f".format(value)}°",
+                            ),
+                            numericDialogMode = null,
+                            statusMessage = "XLine angle: $value°",
+                        )
+                    } else {
+                        state.copy(
+                            command = cmd.copy(lockedAngleDeg = value),
+                            numericDialogMode = null,
+                            statusMessage = "Angle locked: $value°",
+                        )
+                    }
+                }
                 NumericInputMode.OFFSET_DIST -> state.copy(
                     command = cmd.copy(offsetDistance = value.coerceAtLeast(0.001)),
                     numericDialogMode = null,
@@ -620,7 +950,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Parse AutoCAD-style command line entries: tool aliases, coordinates (x,y), or numeric values. */
+    /** Parse AutoCAD-style command line entries: tool aliases, sub-options, coordinates (x,y), or numeric values. */
     fun submitCommandLineInput(rawInput: String) {
         val text = rawInput.trim()
         if (text.isEmpty()) {
@@ -629,6 +959,35 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         }
         val lower = text.lowercase().replace(Regex("\\s+"), " ")
         val state = _uiState.value
+
+        // Active-tool sub-options (XLine H/V/A, Polygon I/C, Polyline/Spline C)
+        if (state.command.tool == DraftingTool.XLINE) {
+            when (lower) {
+                "h", "hor" -> { setXLineMode(XLineMode.HORIZONTAL); return }
+                "v", "ver" -> { setXLineMode(XLineMode.VERTICAL); return }
+                "a", "ang" -> {
+                    setXLineMode(XLineMode.ANGLE)
+                    openNumericDialog(NumericInputMode.ANGLE)
+                    return
+                }
+            }
+        }
+        if (state.command.tool == DraftingTool.POLYGON) {
+            when (lower) {
+                "i" -> {
+                    _uiState.update { it.copy(command = it.command.copy(polygonCircumscribed = false), commandPromptHistory = "POLYGON: Inscribed") }
+                    return
+                }
+                "c" -> {
+                    _uiState.update { it.copy(command = it.command.copy(polygonCircumscribed = true), commandPromptHistory = "POLYGON: Circumscribed") }
+                    return
+                }
+            }
+        }
+        if (lower == "c" && (state.command.tool == DraftingTool.POLYLINE || state.command.tool == DraftingTool.SPLINE) && state.command.points.size >= 3) {
+            closePolyline()
+            return
+        }
 
         // 1. Exact 2D coordinate entry: "x,y"
         val coordParts = text.split(",")
@@ -642,11 +1001,15 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // 2. Single numeric value for active tool (length/radius/offset/fillet/angle)
+        // 2. Single numeric value for active tool
         val num = text.toDoubleOrNull()
         if (num != null && num.isFinite()) {
             val mode = when (state.command.tool) {
                 DraftingTool.CIRCLE -> NumericInputMode.RADIUS
+                DraftingTool.POLYGON -> if (state.command.points.isEmpty()) NumericInputMode.POLYGON_SIDES else NumericInputMode.RADIUS
+                DraftingTool.ELLIPSE -> if (state.command.points.size >= 2) NumericInputMode.MINOR_RADIUS else NumericInputMode.RADIUS
+                DraftingTool.XLINE -> NumericInputMode.ANGLE
+                DraftingTool.REVCLOUD -> NumericInputMode.REVCLOUD_ARC_LEN
                 DraftingTool.OFFSET -> NumericInputMode.OFFSET_DIST
                 DraftingTool.FILLET -> NumericInputMode.FILLET_RADIUS
                 DraftingTool.ROTATE -> NumericInputMode.ANGLE
@@ -660,16 +1023,16 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         // 3. Common AutoCAD command aliases
         when (lower) {
             "l", "line" -> selectTool(DraftingTool.LINE)
+            "xl", "xline" -> selectTool(DraftingTool.XLINE)
             "pl", "pline", "polyline" -> selectTool(DraftingTool.POLYLINE)
+            "pol", "polygon" -> selectTool(DraftingTool.POLYGON)
             "rec", "rect", "rectangle" -> selectTool(DraftingTool.RECTANGLE)
-            "c", "circle" -> {
-                if (state.command.tool == DraftingTool.POLYLINE && state.command.points.size >= 3) {
-                    closePolyline()
-                } else {
-                    selectTool(DraftingTool.CIRCLE)
-                }
-            }
+            "c", "circle" -> selectTool(DraftingTool.CIRCLE)
             "a", "arc" -> selectTool(DraftingTool.ARC)
+            "revcloud", "cloud" -> selectTool(DraftingTool.REVCLOUD)
+            "spl", "spline" -> selectTool(DraftingTool.SPLINE)
+            "el", "ellipse" -> selectTool(DraftingTool.ELLIPSE)
+            "po", "point" -> selectTool(DraftingTool.POINT)
             "t", "text", "dt", "mtext" -> selectTool(DraftingTool.TEXT)
             "m", "move" -> selectTool(DraftingTool.MOVE)
             "co", "cp", "copy" -> selectTool(DraftingTool.COPY)
@@ -742,9 +1105,11 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Layers ----
 
-    fun addLayer(name: String, colorArgb: UInt, lineweightMm: Float) {
+    fun countEntitiesOnLayer(layerId: UInt): UInt = engine.countEntitiesOnLayer(layerId)
+
+    fun addLayer(name: String, colorArgb: UInt, lineweightMm: Float, linetype: LineTypeKind) {
         runEngineOp("Layer '$name' created") {
-            engine.addLayer(name, colorArgb, lineweightMm)
+            engine.addLayer(name, colorArgb, lineweightMm, linetype)
         }
     }
 
@@ -752,8 +1117,27 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         runEngineOp { engine.updateLayer(layer) }
     }
 
-    fun removeLayer(layerId: UInt) {
-        runEngineOp("Layer deleted") { engine.removeLayer(layerId) }
+    fun editLayerByName(
+        oldName: String,
+        newName: String,
+        colorArgb: UInt,
+        lineweightMm: Float,
+        linetype: LineTypeKind,
+        visible: Boolean,
+        locked: Boolean,
+    ) {
+        runEngineOp("Layer '$newName' updated") {
+            engine.updateLayerByName(oldName, newName, colorArgb, lineweightMm, linetype, visible, locked)
+        }
+    }
+
+    fun deleteLayerByName(name: String) {
+        runEngineOp("Layer '$name' deleted") {
+            val moved = engine.deleteLayerByName(name)
+            if (moved > 0u) {
+                _uiState.update { it.copy(statusMessage = "Deleted '$name' ($moved moved to '0')") }
+            }
+        }
     }
 
     fun setActiveLayer(layerId: UInt) {

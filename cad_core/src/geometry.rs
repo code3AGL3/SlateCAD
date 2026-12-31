@@ -329,3 +329,262 @@ pub fn arc_from_three_points(p1: Point2D, p2: Point2D, p3: Point2D) -> Option<(P
         Some((center, radius, a3, a1))
     }
 }
+
+/// Normalize a 2D direction vector, returning `None` if zero-length or non-finite.
+#[inline]
+pub fn normalize_dir(dir: Point2D) -> Option<Point2D> {
+    if !dir.is_finite() {
+        return None;
+    }
+    let l = dir.len();
+    if l <= EPS || !l.is_finite() {
+        return None;
+    }
+    Some(Point2D::new(dir.x / l, dir.y / l))
+}
+
+/// Clip an infinite line (`origin + t * dir`, `t in (-inf, +inf)`) to an axis-aligned rectangle.
+/// Uses Liang-Barsky interval clipping with a symmetric large bound to preserve exact endpoints.
+pub fn clip_infinite_line_to_bounds(
+    origin: Point2D,
+    direction: Point2D,
+    bounds: Bounds2D,
+) -> Option<(Point2D, Point2D)> {
+    let d = normalize_dir(direction)?;
+    if !origin.is_finite() || !bounds.is_finite() {
+        return None;
+    }
+    let mut t_min = f64::NEG_INFINITY;
+    let mut t_max = f64::INFINITY;
+
+    if d.x.abs() > EPS {
+        let tx1 = (bounds.min_x - origin.x) / d.x;
+        let tx2 = (bounds.max_x - origin.x) / d.x;
+        t_min = t_min.max(tx1.min(tx2));
+        t_max = t_max.min(tx1.max(tx2));
+    } else if origin.x < bounds.min_x || origin.x > bounds.max_x {
+        return None;
+    }
+
+    if d.y.abs() > EPS {
+        let ty1 = (bounds.min_y - origin.y) / d.y;
+        let ty2 = (bounds.max_y - origin.y) / d.y;
+        t_min = t_min.max(ty1.min(ty2));
+        t_max = t_max.min(ty1.max(ty2));
+    } else if origin.y < bounds.min_y || origin.y > bounds.max_y {
+        return None;
+    }
+
+    if !t_min.is_finite() || !t_max.is_finite() || t_max < t_min {
+        return None;
+    }
+    Some((
+        Point2D::new(origin.x + d.x * t_min, origin.y + d.y * t_min),
+        Point2D::new(origin.x + d.x * t_max, origin.y + d.y * t_max),
+    ))
+}
+
+/// Evaluate a point on an ellipse at parameter `param` (radians).
+#[inline]
+pub fn ellipse_point(
+    center: Point2D,
+    major_axis_vec: Point2D,
+    minor_ratio: f64,
+    param: f64,
+) -> Point2D {
+    let minor_vec = Point2D::new(-major_axis_vec.y * minor_ratio, major_axis_vec.x * minor_ratio);
+    let (s, c) = param.sin_cos();
+    Point2D::new(
+        center.x + major_axis_vec.x * c + minor_vec.x * s,
+        center.y + major_axis_vec.y * c + minor_vec.y * s,
+    )
+}
+
+/// Return the four cardinal quadrant points of a full ellipse (0, PI/2, PI, 3*PI/2).
+pub fn ellipse_quadrants(
+    center: Point2D,
+    major_axis_vec: Point2D,
+    minor_ratio: f64,
+) -> [Point2D; 4] {
+    [
+        ellipse_point(center, major_axis_vec, minor_ratio, 0.0),
+        ellipse_point(center, major_axis_vec, minor_ratio, PI * 0.5),
+        ellipse_point(center, major_axis_vec, minor_ratio, PI),
+        ellipse_point(center, major_axis_vec, minor_ratio, PI * 1.5),
+    ]
+}
+
+/// Check if ellipse is effectively a full closed curve.
+#[inline]
+pub fn is_full_ellipse(start_angle: f64, end_angle: f64) -> bool {
+    let diff = (end_angle - start_angle).abs();
+    diff >= TAU - 1e-6 || diff <= 1e-6
+}
+
+/// Compute tight axis-aligned bounding box for an ellipse or elliptical arc.
+pub fn ellipse_bounds(
+    center: Point2D,
+    major_axis_vec: Point2D,
+    minor_ratio: f64,
+    start_angle: f64,
+    end_angle: f64,
+) -> Bounds2D {
+    let ux = major_axis_vec.x;
+    let uy = major_axis_vec.y;
+    let vx = -uy * minor_ratio;
+    let vy = ux * minor_ratio;
+
+    if is_full_ellipse(start_angle, end_angle) {
+        let half_w = ux.hypot(vx);
+        let half_h = uy.hypot(vy);
+        return Bounds2D::new(
+            center.x - half_w,
+            center.y - half_h,
+            center.x + half_w,
+            center.y + half_h,
+        );
+    }
+
+    let mut b = Bounds2D::new(
+        ellipse_point(center, major_axis_vec, minor_ratio, start_angle).x,
+        ellipse_point(center, major_axis_vec, minor_ratio, start_angle).y,
+        ellipse_point(center, major_axis_vec, minor_ratio, end_angle).x,
+        ellipse_point(center, major_axis_vec, minor_ratio, end_angle).y,
+    );
+    let tx = vx.atan2(ux);
+    let ty = vy.atan2(uy);
+    for cand in [tx, tx + PI, ty, ty + PI] {
+        if angle_on_ccw_arc(cand, start_angle, end_angle) {
+            b.include_point(ellipse_point(center, major_axis_vec, minor_ratio, cand));
+        }
+    }
+    b
+}
+
+/// Tessellate an ellipse (or elliptical arc) into flat line segments `(x1, y1, x2, y2)`.
+pub fn tessellate_ellipse(
+    center: Point2D,
+    major_axis_vec: Point2D,
+    minor_ratio: f64,
+    start_angle: f64,
+    end_angle: f64,
+    world_per_px: f64,
+    out: &mut Vec<f32>,
+) {
+    let major_len = major_axis_vec.len();
+    let full = is_full_ellipse(start_angle, end_angle);
+    let sweep = if full {
+        TAU
+    } else {
+        ccw_sweep(start_angle, end_angle)
+    };
+    let steps = adaptive_arc_segments(major_len, sweep, world_per_px).max(24);
+    let step = sweep / (steps as f64);
+    let mut prev = ellipse_point(center, major_axis_vec, minor_ratio, start_angle);
+    for i in 1..=steps {
+        let param = if full && i == steps {
+            start_angle
+        } else {
+            start_angle + (i as f64) * step
+        };
+        let next = ellipse_point(center, major_axis_vec, minor_ratio, param);
+        out.push(prev.x as f32);
+        out.push(prev.y as f32);
+        out.push(next.x as f32);
+        out.push(next.y as f32);
+        prev = next;
+    }
+}
+
+/// Approximate minimum distance from a 2D point to an ellipse/elliptical arc.
+pub fn dist_point_to_ellipse(
+    p: Point2D,
+    center: Point2D,
+    major_axis_vec: Point2D,
+    minor_ratio: f64,
+    start_angle: f64,
+    end_angle: f64,
+) -> f64 {
+    let full = is_full_ellipse(start_angle, end_angle);
+    let sweep = if full {
+        TAU
+    } else {
+        ccw_sweep(start_angle, end_angle)
+    };
+    let samples = 64usize;
+    let step = sweep / (samples as f64);
+    let mut best = f64::INFINITY;
+    let mut prev = ellipse_point(center, major_axis_vec, minor_ratio, start_angle);
+    for i in 1..=samples {
+        let param = if full && i == samples {
+            start_angle
+        } else {
+            start_angle + (i as f64) * step
+        };
+        let next = ellipse_point(center, major_axis_vec, minor_ratio, param);
+        best = best.min(dist_point_to_segment(p, prev, next));
+        prev = next;
+    }
+    best
+}
+
+/// Smoothly tessellate a cubic Catmull-Rom spline passing through `fit_points`.
+pub fn tessellate_catmull_rom_spline(
+    fit_points: &[Point2D],
+    closed: bool,
+    samples_per_span: usize,
+) -> Vec<Point2D> {
+    let n = fit_points.len();
+    if n < 2 {
+        return fit_points.to_vec();
+    }
+    if n == 2 && !closed {
+        return fit_points.to_vec();
+    }
+    let steps = samples_per_span.max(4);
+    let spans = if closed { n } else { n - 1 };
+    let mut out = Vec::with_capacity(spans * steps + 1);
+
+    let get_pt = |idx: isize| -> Point2D {
+        if closed {
+            let m = idx.rem_euclid(n as isize) as usize;
+            fit_points[m]
+        } else if idx < 0 {
+            let p0 = fit_points[0];
+            let p1 = fit_points[1];
+            Point2D::new(2.0 * p0.x - p1.x, 2.0 * p0.y - p1.y)
+        } else if idx >= n as isize {
+            let pn = fit_points[n - 1];
+            let pm = fit_points[n - 2];
+            Point2D::new(2.0 * pn.x - pm.x, 2.0 * pn.y - pm.y)
+        } else {
+            fit_points[idx as usize]
+        }
+    };
+
+    out.push(fit_points[0]);
+    for i in 0..spans {
+        let p0 = get_pt(i as isize - 1);
+        let p1 = get_pt(i as isize);
+        let p2 = get_pt(i as isize + 1);
+        let p3 = get_pt(i as isize + 2);
+
+        for s in 1..=steps {
+            let t = (s as f64) / (steps as f64);
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let x = 0.5
+                * ((2.0 * p1.x)
+                    + (-p0.x + p2.x) * t
+                    + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2
+                    + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3);
+            let y = 0.5
+                * ((2.0 * p1.y)
+                    + (-p0.y + p2.y) * t
+                    + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2
+                    + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3);
+            out.push(Point2D::new(x, y));
+        }
+    }
+    out
+}

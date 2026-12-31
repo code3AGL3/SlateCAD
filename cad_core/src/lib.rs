@@ -15,7 +15,7 @@ pub use document::{CadDocument2D, DocumentStats, RenderBuffer, TextPrimitive};
 pub use entity::{Entity2D, EntityGeometry, EntityId, EntityProperties};
 pub use ffi::CadEngine;
 pub use io_acad::FileIoSummary;
-pub use layer::Layer;
+pub use layer::{Layer, LineTypeKind};
 pub use types::{
     snap_flags, Bounds2D, CadError, CadFileVersion, Point2D, SnapKind, SnapResult, UnitSystem,
 };

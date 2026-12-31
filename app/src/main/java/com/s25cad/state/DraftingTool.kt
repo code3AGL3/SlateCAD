@@ -9,6 +9,13 @@ enum class ToolGroup(val label: String) {
     ANNOTATE("Annotate"),
 }
 
+enum class XLineMode(val shortLabel: String) {
+    TWO_POINT("2-Pt"),
+    HORIZONTAL("H"),
+    VERTICAL("V"),
+    ANGLE("A"),
+}
+
 enum class DraftingTool(
     val label: String,
     val group: ToolGroup,
@@ -18,10 +25,16 @@ enum class DraftingTool(
 
     // Draw tools
     LINE("Line", ToolGroup.DRAW, "Tap start point"),
+    XLINE("XLine", ToolGroup.DRAW, "Tap origin (or H / V / A)"),
     POLYLINE("Polyline", ToolGroup.DRAW, "Tap vertices · Confirm to finish"),
+    POLYGON("Polygon", ToolGroup.DRAW, "Tap center point"),
     RECTANGLE("Rect", ToolGroup.DRAW, "Tap first corner"),
     CIRCLE("Circle", ToolGroup.DRAW, "Tap center point"),
     ARC("Arc 3P", ToolGroup.DRAW, "Tap start point on arc"),
+    REVCLOUD("Revcloud", ToolGroup.DRAW, "Drag path or tap points · Enter to finish"),
+    SPLINE("Spline", ToolGroup.DRAW, "Tap fit points · Enter to finish"),
+    ELLIPSE("Ellipse", ToolGroup.DRAW, "Tap center point"),
+    POINT("Point", ToolGroup.DRAW, "Tap location to place point"),
     TEXT("Text", ToolGroup.DRAW, "Tap insertion point"),
 
     // Modify tools
@@ -46,6 +59,9 @@ enum class NumericInputMode(val label: String, val unitSuffix: String) {
     ANGLE("Angle", "°"),
     OFFSET_DIST("Offset", ""),
     FILLET_RADIUS("Fillet R", ""),
+    POLYGON_SIDES("Sides", ""),
+    MINOR_RADIUS("Minor R", ""),
+    REVCLOUD_ARC_LEN("Arc Len", ""),
 }
 
 enum class RadialAction(val label: String) {
@@ -66,6 +82,12 @@ data class ActiveCommandState(
     val lockedAngleDeg: Double? = null,
     val offsetDistance: Double = 10.0,
     val filletRadius: Double = 0.0,
+    val xlineMode: XLineMode = XLineMode.TWO_POINT,
+    val xlineAngleDeg: Double = 0.0,
+    val polygonSides: Int = 6,
+    val polygonCircumscribed: Boolean = false,
+    val revcloudArcLength: Double? = null,
+    val revcloudDragPoints: List<Point2D> = emptyList(),
     val statusPrompt: String = DraftingTool.SELECT.shortHint,
 ) {
     val basePoint: Point2D? get() = points.lastOrNull()

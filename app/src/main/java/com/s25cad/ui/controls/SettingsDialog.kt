@@ -26,6 +26,9 @@ private val OsnapItems = listOf(
     (1u shl 2) to "CEN",
     (1u shl 3) to "INT",
     (1u shl 4) to "PER",
+    (1u shl 5) to "NODE",
+    (1u shl 6) to "QUAD",
+    (1u shl 7) to "NEAR",
 )
 
 @Composable

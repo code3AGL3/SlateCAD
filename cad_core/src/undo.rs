@@ -17,7 +17,8 @@ pub enum UndoCommand {
     },
     RemoveLayer {
         layer: Layer,
-        removed_entities: Vec<Entity2D>,
+        reassigned_entity_ids: Vec<u64>,
+        prev_active_layer_id: u32,
     },
 }
 

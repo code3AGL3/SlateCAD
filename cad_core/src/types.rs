@@ -164,6 +164,9 @@ pub enum SnapKind {
     Center,
     Intersection,
     Perpendicular,
+    Node,
+    Quadrant,
+    Nearest,
 }
 
 /// Bitmask constants for enabling/disabling OSNAP modes.
@@ -173,7 +176,17 @@ pub mod snap_flags {
     pub const CENTER: u32 = 1 << 2;
     pub const INTERSECTION: u32 = 1 << 3;
     pub const PERPENDICULAR: u32 = 1 << 4;
-    pub const ALL: u32 = ENDPOINT | MIDPOINT | CENTER | INTERSECTION | PERPENDICULAR;
+    pub const NODE: u32 = 1 << 5;
+    pub const QUADRANT: u32 = 1 << 6;
+    pub const NEAREST: u32 = 1 << 7;
+    pub const ALL: u32 = ENDPOINT
+        | MIDPOINT
+        | CENTER
+        | INTERSECTION
+        | PERPENDICULAR
+        | NODE
+        | QUADRANT
+        | NEAREST;
 }
 
 /// Result of a real-time OSNAP query.

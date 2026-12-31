@@ -296,12 +296,18 @@ private fun buildMenuActions(
     )
     "Draw" -> listOf(
         MenuAction("Line", onClick = { onSelectTool(DraftingTool.LINE) }),
+        MenuAction("Construction Line (XL)", onClick = { onSelectTool(DraftingTool.XLINE) }),
         MenuAction("Polyline", onClick = { onSelectTool(DraftingTool.POLYLINE) }),
+        MenuAction("Polygon (POL)", onClick = { onSelectTool(DraftingTool.POLYGON) }),
         MenuAction("Rectangle", onClick = { onSelectTool(DraftingTool.RECTANGLE) }),
         MenuAction("Arc (3-Point)", onClick = { onSelectTool(DraftingTool.ARC) }),
         MenuAction("Circle", onClick = { onSelectTool(DraftingTool.CIRCLE) }),
+        MenuAction("Revcloud", onClick = { onSelectTool(DraftingTool.REVCLOUD) }),
+        MenuAction("Spline (SPL)", onClick = { onSelectTool(DraftingTool.SPLINE) }),
+        MenuAction("Ellipse (EL)", onClick = { onSelectTool(DraftingTool.ELLIPSE) }),
+        MenuAction("Point (PO)", onClick = { onSelectTool(DraftingTool.POINT) }),
         MenuAction("Text", onClick = { onSelectTool(DraftingTool.TEXT) }),
-        MenuAction("Hatch / Spline / Ellipse", onClick = { onComingSoon("Hatch / Spline / Ellipse") }),
+        MenuAction("Hatch / Block", onClick = { onComingSoon("Hatch / Block") }),
     )
     "Dimension" -> listOf(
         MenuAction("Linear Dimension", onClick = { onSelectTool(DraftingTool.DIM_LINEAR) }),

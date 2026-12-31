@@ -52,6 +52,33 @@ pub enum EntityGeometry {
         text_override: Option<String>,
         text_height: f64,
     },
+    /// Infinite construction line (excluded from document_bounds / Zoom Extents).
+    XLine {
+        origin: Point2D,
+        /// Unit direction vector.
+        direction: Point2D,
+    },
+    /// Standalone 2D drafting point marker.
+    Point {
+        position: Point2D,
+    },
+    /// 2D ellipse or elliptical arc.
+    Ellipse {
+        center: Point2D,
+        /// Vector from center to major axis endpoint.
+        major_axis_vec: Point2D,
+        /// Ratio of minor radius to major radius in `(0, 1]`.
+        minor_ratio: f64,
+        /// Start parameter in radians.
+        start_angle: f64,
+        /// End parameter in radians.
+        end_angle: f64,
+    },
+    /// 2D cubic Catmull-Rom spline through fit points.
+    Spline {
+        fit_points: Vec<Point2D>,
+        closed: bool,
+    },
 }
 
 /// Complete 2D CAD entity with layer and optional style overrides.
@@ -85,10 +112,14 @@ impl Entity2D {
             EntityGeometry::Text { .. } => "Text",
             EntityGeometry::Dimension { aligned: true, .. } => "Aligned Dimension",
             EntityGeometry::Dimension { aligned: false, .. } => "Linear Dimension",
+            EntityGeometry::XLine { .. } => "Construction Line",
+            EntityGeometry::Point { .. } => "Point",
+            EntityGeometry::Ellipse { .. } => "Ellipse",
+            EntityGeometry::Spline { .. } => "Spline",
         }
     }
 
-    /// Return tight finite 2D bounds, or `None` if empty or containing NaN/Inf.
+    /// Return tight finite 2D bounds, or `None` if infinite (`XLine`), empty, or containing NaN/Inf.
     /// Never synthesizes a fake `(0, 0)` origin box.
     pub fn try_bounds(&self) -> Option<Bounds2D> {
         let b = match &self.geometry {
@@ -164,6 +195,37 @@ impl Entity2D {
                 }
                 b
             }
+            EntityGeometry::XLine { .. } => return None,
+            EntityGeometry::Point { position } => {
+                if !position.is_finite() {
+                    return None;
+                }
+                Bounds2D::new(position.x, position.y, position.x, position.y)
+            }
+            EntityGeometry::Ellipse {
+                center,
+                major_axis_vec,
+                minor_ratio,
+                start_angle,
+                end_angle,
+            } => {
+                if !center.is_finite()
+                    || !major_axis_vec.is_finite()
+                    || major_axis_vec.len() <= geometry::EPS
+                    || !minor_ratio.is_finite()
+                    || *minor_ratio <= 0.0
+                {
+                    return None;
+                }
+                geometry::ellipse_bounds(*center, *major_axis_vec, *minor_ratio, *start_angle, *end_angle)
+            }
+            EntityGeometry::Spline { fit_points, closed } => {
+                if fit_points.len() < 2 || fit_points.iter().any(|p| !p.is_finite()) {
+                    return None;
+                }
+                let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 12);
+                Bounds2D::from_points(&sampled)?
+            }
         };
         if b.is_finite() { Some(b) } else { None }
     }
@@ -224,6 +286,38 @@ impl Entity2D {
                 let e2 = geometry::dist_point_to_segment(p, *p2, d2);
                 dm.min(e1).min(e2)
             }
+            EntityGeometry::XLine { origin, direction } => {
+                let b = origin.add(direction.x, direction.y);
+                geometry::project_point_onto_line(p, *origin, b)
+                    .map(|(proj, _)| p.dist(proj))
+                    .unwrap_or(f64::INFINITY)
+            }
+            EntityGeometry::Point { position } => p.dist(*position),
+            EntityGeometry::Ellipse {
+                center,
+                major_axis_vec,
+                minor_ratio,
+                start_angle,
+                end_angle,
+            } => geometry::dist_point_to_ellipse(
+                p,
+                *center,
+                *major_axis_vec,
+                *minor_ratio,
+                *start_angle,
+                *end_angle,
+            ),
+            EntityGeometry::Spline { fit_points, closed } => {
+                if fit_points.len() < 2 {
+                    return fit_points.first().map(|fp| p.dist(*fp)).unwrap_or(f64::INFINITY);
+                }
+                let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 12);
+                let mut best = f64::INFINITY;
+                for w in sampled.windows(2) {
+                    best = best.min(geometry::dist_point_to_segment(p, w[0], w[1]));
+                }
+                best
+            }
         }
     }
 
@@ -262,6 +356,18 @@ impl Entity2D {
                 dim_line_point,
                 ..
             } => vec![*p1, *p2, *dim_line_point],
+            EntityGeometry::XLine { origin, .. } => vec![*origin],
+            EntityGeometry::Point { position } => vec![*position],
+            EntityGeometry::Ellipse {
+                center,
+                major_axis_vec,
+                minor_ratio,
+                ..
+            } => {
+                let q = geometry::ellipse_quadrants(*center, *major_axis_vec, *minor_ratio);
+                vec![*center, q[0], q[1], q[2], q[3]]
+            }
+            EntityGeometry::Spline { fit_points, .. } => fit_points.clone(),
         }
     }
 }
@@ -443,6 +549,91 @@ impl Entity2D {
                     text_content: text_override.clone(),
                     text_height: Some(*text_height),
                     closed: false,
+                    grips: self.grips(),
+                }
+            }
+            EntityGeometry::XLine { origin, direction } => EntityProperties {
+                id: self.id,
+                kind_name: "Construction Line".into(),
+                layer_id: self.layer_id,
+                color_override: self.color_override,
+                lineweight_override: self.lineweight_override,
+                p1: *origin,
+                p2: Some(origin.add(direction.x, direction.y)),
+                radius: None,
+                start_angle_deg: Some(direction.y.atan2(direction.x).to_degrees()),
+                end_angle_deg: None,
+                length_or_area: f64::INFINITY,
+                text_content: None,
+                text_height: None,
+                closed: false,
+                grips: self.grips(),
+            },
+            EntityGeometry::Point { position } => EntityProperties {
+                id: self.id,
+                kind_name: "Point".into(),
+                layer_id: self.layer_id,
+                color_override: self.color_override,
+                lineweight_override: self.lineweight_override,
+                p1: *position,
+                p2: None,
+                radius: None,
+                start_angle_deg: None,
+                end_angle_deg: None,
+                length_or_area: 0.0,
+                text_content: None,
+                text_height: None,
+                closed: false,
+                grips: self.grips(),
+            },
+            EntityGeometry::Ellipse {
+                center,
+                major_axis_vec,
+                minor_ratio,
+                start_angle,
+                end_angle,
+            } => {
+                let a = major_axis_vec.len();
+                let b = a * minor_ratio;
+                EntityProperties {
+                    id: self.id,
+                    kind_name: "Ellipse".into(),
+                    layer_id: self.layer_id,
+                    color_override: self.color_override,
+                    lineweight_override: self.lineweight_override,
+                    p1: *center,
+                    p2: Some(center.add(major_axis_vec.x, major_axis_vec.y)),
+                    radius: Some(a),
+                    start_angle_deg: Some(start_angle.to_degrees()),
+                    end_angle_deg: Some(end_angle.to_degrees()),
+                    length_or_area: std::f64::consts::PI * a * b,
+                    text_content: None,
+                    text_height: None,
+                    closed: geometry::is_full_ellipse(*start_angle, *end_angle),
+                    grips: self.grips(),
+                }
+            }
+            EntityGeometry::Spline { fit_points, closed } => {
+                let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 12);
+                let mut len = 0.0;
+                for w in sampled.windows(2) {
+                    len += w[0].dist(w[1]);
+                }
+                EntityProperties {
+                    id: self.id,
+                    kind_name: "Spline".into(),
+                    layer_id: self.layer_id,
+                    color_override: self.color_override,
+                    lineweight_override: self.lineweight_override,
+                    p1: fit_points.first().copied().unwrap_or(Point2D::ZERO),
+                    p2: fit_points.last().copied(),
+                    radius: None,
+                    start_angle_deg: None,
+                    end_angle_deg: None,
+                    length_or_area: len,
+                    text_content: None,
+                    text_height: None,
+                    closed: *closed,
                     grips: self.grips(),
                 }
             }

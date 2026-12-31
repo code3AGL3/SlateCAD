@@ -262,15 +262,23 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                         onResolveDraftingPoint = vm::resolveDraftingPoint,
                         onHoverCoordsChanged = vm::onHoverCoordsChanged,
                         onStylusCommit = vm::onStylusCommit,
+                        onRevcloudDragStart = vm::onRevcloudDragStart,
+                        onRevcloudDragMove = vm::onRevcloudDragMove,
+                        onRevcloudDragEnd = vm::onRevcloudDragEnd,
                         onStylusPrimaryButton = vm::onStylusPrimaryButton,
                         onHoverExit = vm::onHoverExit,
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    // Floating tap-to-type numeric dimension chip when active tool supports locking
+                    // Floating tap-to-type numeric dimension chip & quick mode chips
                     NumericInputChipBar(
                         command = state.command,
                         onOpenMode = vm::openNumericDialog,
+                        onSetXLineMode = vm::setXLineMode,
+                        onSetPolygonSides = vm::setPolygonSides,
+                        onTogglePolygonCircumscribed = vm::togglePolygonCircumscribed,
+                        onConfirmCommand = vm::confirmCommand,
+                        onCloseCurve = vm::closePolyline,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 8.dp),
@@ -346,11 +354,13 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         LayersSheet(
             layers = state.layers,
             activeLayerId = state.stats.activeLayerId,
+            entityCountOnLayer = vm::countEntitiesOnLayer,
             onSelectActive = vm::setActiveLayer,
             onToggleVisible = { l -> vm.updateLayer(l.copy(visible = !l.visible)) },
             onToggleLocked = { l -> vm.updateLayer(l.copy(locked = !l.locked)) },
             onAddLayer = vm::addLayer,
-            onDeleteLayer = vm::removeLayer,
+            onEditLayer = vm::editLayerByName,
+            onDeleteLayer = vm::deleteLayerByName,
             onDismiss = { vm.setLayersSheetOpen(false) },
         )
     }
@@ -389,9 +399,16 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         val initVal = when (numMode) {
             NumericInputMode.LENGTH -> state.command.lockedLength?.toString() ?: ""
             NumericInputMode.RADIUS -> state.command.lockedLength?.toString() ?: ""
-            NumericInputMode.ANGLE -> state.command.lockedAngleDeg?.toString() ?: ""
+            NumericInputMode.ANGLE -> if (state.command.tool == com.s25cad.state.DraftingTool.XLINE) {
+                state.command.xlineAngleDeg.toString()
+            } else {
+                state.command.lockedAngleDeg?.toString() ?: ""
+            }
             NumericInputMode.OFFSET_DIST -> state.command.offsetDistance.toString()
             NumericInputMode.FILLET_RADIUS -> state.command.filletRadius.toString()
+            NumericInputMode.POLYGON_SIDES -> state.command.polygonSides.toString()
+            NumericInputMode.MINOR_RADIUS -> ""
+            NumericInputMode.REVCLOUD_ARC_LEN -> state.command.revcloudArcLength?.toString() ?: ""
         }
         NumericInputDialog(
             mode = numMode,

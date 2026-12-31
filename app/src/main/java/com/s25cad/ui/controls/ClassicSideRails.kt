@@ -63,17 +63,17 @@ private data class RailItem(
 
 private val DrawRailItems = listOf(
     RailItem(ClassicGlyph.LINE, "Line", "L", DraftingTool.LINE),
-    RailItem(ClassicGlyph.XLINE, "Construction Line"),
+    RailItem(ClassicGlyph.XLINE, "Construction Line", "XL", DraftingTool.XLINE),
     RailItem(ClassicGlyph.POLYLINE, "Polyline", "PL", DraftingTool.POLYLINE),
-    RailItem(ClassicGlyph.POLYGON, "Polygon"),
+    RailItem(ClassicGlyph.POLYGON, "Polygon", "POL", DraftingTool.POLYGON),
     RailItem(ClassicGlyph.RECT, "Rectangle", "REC", DraftingTool.RECTANGLE),
     RailItem(ClassicGlyph.ARC, "Arc (3-Point)", "A", DraftingTool.ARC),
     RailItem(ClassicGlyph.CIRCLE, "Circle", "C", DraftingTool.CIRCLE),
-    RailItem(ClassicGlyph.REVCLOUD, "Revcloud"),
-    RailItem(ClassicGlyph.SPLINE, "Spline"),
-    RailItem(ClassicGlyph.ELLIPSE, "Ellipse"),
+    RailItem(ClassicGlyph.REVCLOUD, "Revcloud", "REVCLOUD", DraftingTool.REVCLOUD),
+    RailItem(ClassicGlyph.SPLINE, "Spline", "SPL", DraftingTool.SPLINE),
+    RailItem(ClassicGlyph.ELLIPSE, "Ellipse", "EL", DraftingTool.ELLIPSE),
     RailItem(ClassicGlyph.BLOCK, "Insert / Make Block"),
-    RailItem(ClassicGlyph.POINT, "Point"),
+    RailItem(ClassicGlyph.POINT, "Point", "PO", DraftingTool.POINT),
     RailItem(ClassicGlyph.HATCH, "Hatch"),
     RailItem(ClassicGlyph.TEXT, "Text", "T", DraftingTool.TEXT),
 )

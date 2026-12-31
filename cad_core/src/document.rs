@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::entity::{Entity2D, EntityGeometry, EntityId, EntityProperties};
 use crate::geometry;
 use crate::io_acad::{self, FileIoSummary};
-use crate::layer::Layer;
+use crate::layer::{Layer, LineTypeKind};
 use crate::modify;
 use crate::mtext;
 use crate::osnap;
@@ -36,16 +36,26 @@ pub struct TextPrimitive {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct RenderBuffer {
     /// Flat array of world-space line segments: `[x1, y1, x2, y2, x1, y1, x2, y2, ...]`.
-    /// Circles, arcs, rectangles, polylines, and dimension lines are tessellated here in Rust.
+    /// Circles, arcs, rectangles, polylines, ellipses, splines, XLines, and dimension lines are tessellated here in Rust.
     pub segments: Vec<f32>,
     /// One packed ARGB color per line segment (`segments.len() / 4`).
     pub segment_colors: Vec<u32>,
     /// One stroke lineweight (mm) per line segment (`segments.len() / 4`).
     pub segment_widths: Vec<f32>,
+    /// One linetype code per segment: `0=Continuous`, `1=Dashed`, `2=Center`, `3=Hidden`, `4=DashDot`.
+    pub segment_linetypes: Vec<u8>,
     /// One entity ID per line segment (`segments.len() / 4`).
     pub segment_entity_ids: Vec<u64>,
     /// Bit flag per segment: `1` = selected, `0` = normal.
     pub segment_selected: Vec<u8>,
+    /// Flat world-space point entity markers: `[x, y, x, y, ...]`.
+    pub points: Vec<f32>,
+    /// One packed ARGB color per point marker (`points.len() / 2`).
+    pub point_colors: Vec<u32>,
+    /// One entity ID per point marker (`points.len() / 2`).
+    pub point_entity_ids: Vec<u64>,
+    /// Bit flag per point marker: `1` = selected, `0` = normal.
+    pub point_selected: Vec<u8>,
     /// Culled text and dimension-value labels.
     pub texts: Vec<TextPrimitive>,
     /// Control grip points for currently selected entities (`[x, y, x, y, ...]`).
@@ -169,9 +179,12 @@ impl CadDocument2D {
     }
 
     fn insert_entity_raw(&mut self, entity: Entity2D) {
-        let bounds = entity.bounds();
         let id = entity.id;
-        self.spatial.upsert(id, bounds);
+        if let Some(bounds) = entity.try_bounds() {
+            self.spatial.upsert(id, bounds);
+        } else {
+            self.spatial.remove(id);
+        }
         self.entities.insert(id, entity);
     }
 
@@ -316,6 +329,70 @@ impl CadDocument2D {
         })
     }
 
+    pub fn add_xline(&mut self, origin: Point2D, direction: Point2D) -> Result<EntityId, CadError> {
+        if !origin.is_finite() {
+            return Err(CadError::InvalidOperation {
+                reason: "Construction line origin must be finite".into(),
+            });
+        }
+        let dir = geometry::normalize_dir(direction).ok_or_else(|| CadError::InvalidOperation {
+            reason: "Construction line direction must be non-zero".into(),
+        })?;
+        self.add_entity_geom(EntityGeometry::XLine {
+            origin,
+            direction: dir,
+        })
+    }
+
+    pub fn add_point(&mut self, position: Point2D) -> Result<EntityId, CadError> {
+        if !position.is_finite() {
+            return Err(CadError::InvalidOperation {
+                reason: "Point coordinates must be finite".into(),
+            });
+        }
+        self.add_entity_geom(EntityGeometry::Point { position })
+    }
+
+    pub fn add_ellipse(
+        &mut self,
+        center: Point2D,
+        major_axis_vec: Point2D,
+        minor_ratio: f64,
+        start_angle_rad: f64,
+        end_angle_rad: f64,
+    ) -> Result<EntityId, CadError> {
+        if !center.is_finite() || !major_axis_vec.is_finite() || major_axis_vec.len() <= geometry::EPS {
+            return Err(CadError::InvalidOperation {
+                reason: "Ellipse major axis must be non-zero".into(),
+            });
+        }
+        if !minor_ratio.is_finite() || minor_ratio <= geometry::EPS {
+            return Err(CadError::InvalidOperation {
+                reason: "Ellipse minor ratio must be positive".into(),
+            });
+        }
+        self.add_entity_geom(EntityGeometry::Ellipse {
+            center,
+            major_axis_vec,
+            minor_ratio: minor_ratio.clamp(1e-4, 100.0),
+            start_angle: start_angle_rad,
+            end_angle: end_angle_rad,
+        })
+    }
+
+    pub fn add_spline(
+        &mut self,
+        fit_points: Vec<Point2D>,
+        closed: bool,
+    ) -> Result<EntityId, CadError> {
+        if fit_points.len() < 2 || fit_points.iter().any(|p| !p.is_finite()) {
+            return Err(CadError::InvalidOperation {
+                reason: "Spline requires at least 2 finite fit points".into(),
+            });
+        }
+        self.add_entity_geom(EntityGeometry::Spline { fit_points, closed })
+    }
+
     // ---- Layers ----
 
     pub fn list_layers(&self) -> Vec<Layer> {
@@ -325,16 +402,37 @@ impl CadDocument2D {
             .collect()
     }
 
+    pub fn count_entities_on_layer(&self, layer_id: u32) -> u32 {
+        self.entities
+            .values()
+            .filter(|e| e.layer_id == layer_id)
+            .count() as u32
+    }
+
+    fn find_layer_id_by_name(&self, name: &str) -> Option<u32> {
+        let target = name.trim();
+        self.layers
+            .values()
+            .find(|l| l.name.eq_ignore_ascii_case(target))
+            .map(|l| l.id)
+    }
+
     pub fn add_layer(
         &mut self,
         name: String,
         color_argb: u32,
         lineweight_mm: f32,
+        linetype: LineTypeKind,
     ) -> Result<Layer, CadError> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err(CadError::InvalidOperation {
                 reason: "Layer name cannot be empty".into(),
+            });
+        }
+        if self.find_layer_id_by_name(trimmed).is_some() {
+            return Err(CadError::InvalidOperation {
+                reason: format!("Layer '{trimmed}' already exists"),
             });
         }
         let id = self.next_layer_id;
@@ -344,6 +442,7 @@ impl CadDocument2D {
             name: trimmed.to_string(),
             color_argb,
             lineweight_mm: lineweight_mm.max(0.05),
+            linetype,
             visible: true,
             locked: false,
         };
@@ -354,17 +453,37 @@ impl CadDocument2D {
         Ok(layer)
     }
 
-    pub fn update_layer(&mut self, updated: Layer) -> Result<(), CadError> {
+    pub fn update_layer(&mut self, mut updated: Layer) -> Result<(), CadError> {
         let before = self
             .layers
             .get(&updated.id)
             .cloned()
             .ok_or(CadError::LayerNotFound { id: updated.id })?;
+        let trimmed = updated.name.trim().to_string();
+        if trimmed.is_empty() {
+            return Err(CadError::InvalidOperation {
+                reason: "Layer name cannot be empty".into(),
+            });
+        }
+        if updated.id == 0 && trimmed != "0" {
+            return Err(CadError::InvalidOperation {
+                reason: "Layer 0 cannot be renamed".into(),
+            });
+        }
+        if let Some(existing_id) = self.find_layer_id_by_name(&trimmed) {
+            if existing_id != updated.id {
+                return Err(CadError::InvalidOperation {
+                    reason: format!("Layer '{trimmed}' already exists"),
+                });
+            }
+        }
+        updated.name = trimmed;
+        updated.lineweight_mm = updated.lineweight_mm.max(0.05);
         if before == updated {
             return Ok(());
         }
         self.layers.insert(updated.id, updated.clone());
-        if !updated.visible {
+        if !updated.visible || updated.locked {
             self.selected_ids.retain(|eid| {
                 self.entities
                     .get(eid)
@@ -379,7 +498,52 @@ impl CadDocument2D {
         Ok(())
     }
 
-    pub fn remove_layer(&mut self, layer_id: u32) -> Result<(), CadError> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_layer_by_name(
+        &mut self,
+        old_name: String,
+        new_name: String,
+        color_argb: u32,
+        lineweight_mm: f32,
+        linetype: LineTypeKind,
+        visible: bool,
+        locked: bool,
+    ) -> Result<Layer, CadError> {
+        let id = self
+            .find_layer_id_by_name(&old_name)
+            .ok_or_else(|| CadError::InvalidOperation {
+                reason: format!("Layer '{}' not found", old_name.trim()),
+            })?;
+        let updated = Layer {
+            id,
+            name: new_name,
+            color_argb,
+            lineweight_mm,
+            linetype,
+            visible,
+            locked,
+        };
+        self.update_layer(updated.clone())?;
+        Ok(self.layers.get(&id).cloned().unwrap_or(updated))
+    }
+
+    /// Delete a layer by name, rejecting `"0"`, switching active layer to `"0"` if needed,
+    /// and reassigning any entities on the deleted layer to layer `"0"`. Returns reassigned count.
+    pub fn delete_layer_by_name(&mut self, name: String) -> Result<u32, CadError> {
+        let trimmed = name.trim();
+        let id = self
+            .find_layer_id_by_name(trimmed)
+            .ok_or_else(|| CadError::InvalidOperation {
+                reason: format!("Layer '{trimmed}' not found"),
+            })?;
+        self.remove_layer_reassign(id)
+    }
+
+    pub fn remove_layer(&mut self, layer_id: u32) -> Result<u32, CadError> {
+        self.remove_layer_reassign(layer_id)
+    }
+
+    fn remove_layer_reassign(&mut self, layer_id: u32) -> Result<u32, CadError> {
         if layer_id == 0 {
             return Err(CadError::InvalidOperation {
                 reason: "Layer 0 cannot be deleted".into(),
@@ -390,27 +554,25 @@ impl CadDocument2D {
             .remove(&layer_id)
             .ok_or(CadError::LayerNotFound { id: layer_id })?;
         self.layer_order.retain(|id| *id != layer_id);
-        let to_remove: Vec<EntityId> = self
-            .entities
-            .values()
-            .filter(|e| e.layer_id == layer_id)
-            .map(|e| e.id)
-            .collect();
-        let mut removed_entities = Vec::with_capacity(to_remove.len());
-        for eid in to_remove {
-            if let Some(e) = self.remove_entity_raw(eid) {
-                removed_entities.push(e);
+        let mut reassigned_entity_ids = Vec::new();
+        for e in self.entities.values_mut() {
+            if e.layer_id == layer_id {
+                e.layer_id = 0;
+                reassigned_entity_ids.push(e.id);
             }
         }
+        let prev_active_layer_id = self.active_layer_id;
         if self.active_layer_id == layer_id {
-            self.active_layer_id = *self.layer_order.first().unwrap_or(&0);
+            self.active_layer_id = 0;
         }
+        let count = reassigned_entity_ids.len() as u32;
         self.undo_stack.push(UndoCommand::RemoveLayer {
             layer,
-            removed_entities,
+            reassigned_entity_ids,
+            prev_active_layer_id,
         });
         self.dirty = true;
-        Ok(())
+        Ok(count)
     }
 
     pub fn set_active_layer(&mut self, layer_id: u32) -> Result<(), CadError> {
@@ -439,10 +601,21 @@ impl CadDocument2D {
                 continue;
             }
             let d = e.distance_to(world_pt);
-            if d <= tolerance_world {
-                if best.is_none_or(|(bd, _)| d < bd) {
-                    best = Some((d, id));
-                }
+            if d <= tolerance_world && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, id));
+            }
+        }
+        // Check infinite XLines directly since they are excluded from the R-tree.
+        for e in self.entities.values() {
+            if !matches!(e.geometry, EntityGeometry::XLine { .. }) {
+                continue;
+            }
+            if !self.layers.get(&e.layer_id).is_some_and(|l| l.visible) {
+                continue;
+            }
+            let d = e.distance_to(world_pt);
+            if d <= tolerance_world && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, e.id));
             }
         }
         best.map(|(_, id)| id)
@@ -459,6 +632,12 @@ impl CadDocument2D {
             self.selected_ids.clear();
         }
         if let Some(id) = hit {
+            // Locked layers cannot be selected on the canvas.
+            if let Some(e) = self.entities.get(&id) {
+                if self.layers.get(&e.layer_id).is_some_and(|l| l.locked) {
+                    return None;
+                }
+            }
             if additive && self.selected_ids.contains(&id) {
                 self.selected_ids.remove(&id);
             } else {
@@ -576,6 +755,40 @@ impl CadDocument2D {
                 }
                 if text_content.is_some() {
                     *text_override = text_content;
+                }
+            }
+            EntityGeometry::XLine { origin, direction } => {
+                *origin = p1;
+                if let Some(np2) = p2 {
+                    if let Some(d) = geometry::normalize_dir(np2.sub(p1)) {
+                        *direction = d;
+                    }
+                }
+            }
+            EntityGeometry::Point { position } => {
+                *position = p1;
+            }
+            EntityGeometry::Ellipse {
+                center,
+                major_axis_vec,
+                ..
+            } => {
+                *center = p1;
+                if let Some(r) = radius {
+                    if r.is_finite() && r > geometry::EPS {
+                        if let Some(d) = geometry::normalize_dir(*major_axis_vec) {
+                            *major_axis_vec = Point2D::new(d.x * r, d.y * r);
+                        }
+                    }
+                }
+            }
+            EntityGeometry::Spline { fit_points, .. } => {
+                if let Some(first) = fit_points.first().copied() {
+                    let dx = p1.x - first.x;
+                    let dy = p1.y - first.y;
+                    for pt in fit_points.iter_mut() {
+                        *pt = pt.add(dx, dy);
+                    }
                 }
             }
         }
@@ -964,15 +1177,19 @@ impl CadDocument2D {
             }
             UndoCommand::RemoveLayer {
                 layer,
-                removed_entities,
+                reassigned_entity_ids,
+                prev_active_layer_id,
             } => {
                 self.layers.insert(layer.id, layer.clone());
                 if !self.layer_order.contains(&layer.id) {
                     self.layer_order.push(layer.id);
                 }
-                for e in removed_entities {
-                    self.insert_entity_raw(e.clone());
+                for eid in reassigned_entity_ids {
+                    if let Some(e) = self.entities.get_mut(eid) {
+                        e.layer_id = layer.id;
+                    }
                 }
+                self.active_layer_id = *prev_active_layer_id;
             }
         }
         self.undo_stack.push_redo(cmd);
@@ -1017,12 +1234,18 @@ impl CadDocument2D {
             }
             UndoCommand::RemoveLayer {
                 layer,
-                removed_entities,
+                reassigned_entity_ids,
+                ..
             } => {
                 self.layers.remove(&layer.id);
                 self.layer_order.retain(|id| *id != layer.id);
-                for e in removed_entities {
-                    self.remove_entity_raw(e.id);
+                for eid in reassigned_entity_ids {
+                    if let Some(e) = self.entities.get_mut(eid) {
+                        e.layer_id = 0;
+                    }
+                }
+                if self.active_layer_id == layer.id {
+                    self.active_layer_id = 0;
                 }
             }
         }
@@ -1051,26 +1274,41 @@ impl CadDocument2D {
     }
 
     pub fn build_render_buffer(&self, viewport: Bounds2D, world_per_px: f64) -> RenderBuffer {
-        let ids = self.spatial.query_bounds(viewport);
+        let mut ids = self.spatial.query_bounds(viewport);
+        // Append all XLines since they are infinite and excluded from the R-tree.
+        for e in self.entities.values() {
+            if matches!(e.geometry, EntityGeometry::XLine { .. }) {
+                ids.push(e.id);
+            }
+        }
+
         let mut seen = HashSet::with_capacity(ids.len());
         let mut segments: Vec<f32> = Vec::with_capacity(ids.len() * 8);
         let mut segment_colors: Vec<u32> = Vec::with_capacity(ids.len() * 2);
         let mut segment_widths: Vec<f32> = Vec::with_capacity(ids.len() * 2);
+        let mut segment_linetypes: Vec<u8> = Vec::with_capacity(ids.len() * 2);
         let mut segment_entity_ids: Vec<u64> = Vec::with_capacity(ids.len() * 2);
         let mut segment_selected: Vec<u8> = Vec::with_capacity(ids.len() * 2);
+        let mut points: Vec<f32> = Vec::new();
+        let mut point_colors: Vec<u32> = Vec::new();
+        let mut point_entity_ids: Vec<u64> = Vec::new();
+        let mut point_selected: Vec<u8> = Vec::new();
         let mut texts: Vec<TextPrimitive> = Vec::new();
         let mut selected_grips: Vec<f32> = Vec::new();
         let mut visible_entities = 0u32;
 
+        #[allow(clippy::too_many_arguments)]
         let push_seg = |a: Point2D,
                         b: Point2D,
                         color: u32,
                         width: f32,
+                        lt: u8,
                         eid: u64,
                         sel: u8,
                         segs: &mut Vec<f32>,
                         cols: &mut Vec<u32>,
                         wids: &mut Vec<f32>,
+                        lts: &mut Vec<u8>,
                         eids: &mut Vec<u64>,
                         sels: &mut Vec<u8>| {
             segs.push(a.x as f32);
@@ -1079,6 +1317,7 @@ impl CadDocument2D {
             segs.push(b.y as f32);
             cols.push(color);
             wids.push(width);
+            lts.push(lt);
             eids.push(eid);
             sels.push(sel);
         };
@@ -1096,13 +1335,13 @@ impl CadDocument2D {
             if !layer.visible {
                 continue;
             }
-            visible_entities += 1;
             let color = e.color_override.unwrap_or(layer.color_argb);
             let width = e.lineweight_override.unwrap_or(layer.lineweight_mm);
+            let lt_code = layer.linetype.code();
             let is_sel = self.selected_ids.contains(&e.id);
             let sel_flag = if is_sel { 1u8 } else { 0u8 };
 
-            if is_sel {
+            if is_sel && !matches!(e.geometry, EntityGeometry::XLine { .. }) {
                 for g in e.grips() {
                     selected_grips.push(g.x as f32);
                     selected_grips.push(g.y as f32);
@@ -1111,53 +1350,65 @@ impl CadDocument2D {
 
             match &e.geometry {
                 EntityGeometry::Line { start, end } => {
+                    visible_entities += 1;
                     push_seg(
                         *start,
                         *end,
                         color,
                         width,
+                        lt_code,
                         e.id,
                         sel_flag,
                         &mut segments,
                         &mut segment_colors,
                         &mut segment_widths,
+                        &mut segment_linetypes,
                         &mut segment_entity_ids,
                         &mut segment_selected,
                     );
                 }
-                EntityGeometry::Polyline { points, closed } => {
-                    for w in points.windows(2) {
+                EntityGeometry::Polyline {
+                    points: pts,
+                    closed,
+                } => {
+                    visible_entities += 1;
+                    for w in pts.windows(2) {
                         push_seg(
                             w[0],
                             w[1],
                             color,
                             width,
+                            lt_code,
                             e.id,
                             sel_flag,
                             &mut segments,
                             &mut segment_colors,
                             &mut segment_widths,
+                            &mut segment_linetypes,
                             &mut segment_entity_ids,
                             &mut segment_selected,
                         );
                     }
-                    if *closed && points.len() >= 2 {
+                    if *closed && pts.len() >= 2 {
                         push_seg(
-                            *points.last().unwrap(),
-                            points[0],
+                            *pts.last().unwrap(),
+                            pts[0],
                             color,
                             width,
+                            lt_code,
                             e.id,
                             sel_flag,
                             &mut segments,
                             &mut segment_colors,
                             &mut segment_widths,
+                            &mut segment_linetypes,
                             &mut segment_entity_ids,
                             &mut segment_selected,
                         );
                     }
                 }
                 EntityGeometry::Rectangle { p1, p2 } => {
+                    visible_entities += 1;
                     let c = geometry::rect_corners(*p1, *p2);
                     for i in 0..4 {
                         push_seg(
@@ -1165,23 +1416,27 @@ impl CadDocument2D {
                             c[(i + 1) % 4],
                             color,
                             width,
+                            lt_code,
                             e.id,
                             sel_flag,
                             &mut segments,
                             &mut segment_colors,
                             &mut segment_widths,
+                            &mut segment_linetypes,
                             &mut segment_entity_ids,
                             &mut segment_selected,
                         );
                     }
                 }
                 EntityGeometry::Circle { center, radius } => {
+                    visible_entities += 1;
                     let n = geometry::adaptive_arc_segments(*radius, std::f64::consts::TAU, world_per_px);
                     let start_len = segments.len();
                     geometry::tessellate_arc(*center, *radius, 0.0, std::f64::consts::TAU, n, &mut segments);
                     let added = (segments.len() - start_len) / 4;
                     segment_colors.resize(segment_colors.len() + added, color);
                     segment_widths.resize(segment_widths.len() + added, width);
+                    segment_linetypes.resize(segment_linetypes.len() + added, lt_code);
                     segment_entity_ids.resize(segment_entity_ids.len() + added, e.id);
                     segment_selected.resize(segment_selected.len() + added, sel_flag);
                 }
@@ -1191,6 +1446,7 @@ impl CadDocument2D {
                     start_angle,
                     end_angle,
                 } => {
+                    visible_entities += 1;
                     let sweep = geometry::ccw_sweep(*start_angle, *end_angle);
                     let n = geometry::adaptive_arc_segments(*radius, sweep, world_per_px);
                     let start_len = segments.len();
@@ -1198,6 +1454,7 @@ impl CadDocument2D {
                     let added = (segments.len() - start_len) / 4;
                     segment_colors.resize(segment_colors.len() + added, color);
                     segment_widths.resize(segment_widths.len() + added, width);
+                    segment_linetypes.resize(segment_linetypes.len() + added, lt_code);
                     segment_entity_ids.resize(segment_entity_ids.len() + added, e.id);
                     segment_selected.resize(segment_selected.len() + added, sel_flag);
                 }
@@ -1210,6 +1467,7 @@ impl CadDocument2D {
                     v_align,
                     wrap_width,
                 } => {
+                    visible_entities += 1;
                     texts.push(TextPrimitive {
                         entity_id: e.id,
                         x: position.x as f32,
@@ -1232,24 +1490,25 @@ impl CadDocument2D {
                     text_override,
                     text_height,
                 } => {
+                    visible_entities += 1;
                     let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
-                    // Extension lines + dimension line
                     for (a, b) in [(*p1, d1), (*p2, d2), (d1, d2)] {
                         push_seg(
                             a,
                             b,
                             color,
                             (width * 0.7).max(0.13),
+                            LineTypeKind::Continuous.code(),
                             e.id,
                             sel_flag,
                             &mut segments,
                             &mut segment_colors,
                             &mut segment_widths,
+                            &mut segment_linetypes,
                             &mut segment_entity_ids,
                             &mut segment_selected,
                         );
                     }
-                    // Architectural tick marks at d1 and d2
                     let dir = d2.sub(d1);
                     let len = dir.len();
                     if len > geometry::EPS {
@@ -1264,23 +1523,23 @@ impl CadDocument2D {
                                 d.add(tx, ty),
                                 color,
                                 (width * 0.9).max(0.18),
+                                LineTypeKind::Continuous.code(),
                                 e.id,
                                 sel_flag,
                                 &mut segments,
                                 &mut segment_colors,
                                 &mut segment_widths,
+                                &mut segment_linetypes,
                                 &mut segment_entity_ids,
                                 &mut segment_selected,
                             );
                         }
-                        // Flip text rotation into (-PI/2, PI/2] so labels stay readable (never upside down).
                         let mut rot = uy.atan2(ux);
                         if rot > std::f64::consts::FRAC_PI_2 {
                             rot -= std::f64::consts::PI;
                         } else if rot <= -std::f64::consts::FRAC_PI_2 {
                             rot += std::f64::consts::PI;
                         }
-                        // Upward normal perpendicular to readable label baseline.
                         let nx = -rot.sin();
                         let ny = rot.cos();
                         let mid = d1.midpoint(d2).add(nx * (*text_height * 0.35), ny * (*text_height * 0.35));
@@ -1301,10 +1560,98 @@ impl CadDocument2D {
                             color_argb: color,
                             content: label,
                             selected: is_sel,
-                            h_align: 1, // Center along dimension line
-                            v_align: 0, // Baseline just above line
+                            h_align: 1,
+                            v_align: 0,
                             wrap_width: 0.0,
                         });
+                    }
+                }
+                EntityGeometry::XLine { origin, direction } => {
+                    if let Some((a, b)) =
+                        geometry::clip_infinite_line_to_bounds(*origin, *direction, viewport)
+                    {
+                        visible_entities += 1;
+                        if is_sel {
+                            for g in e.grips() {
+                                selected_grips.push(g.x as f32);
+                                selected_grips.push(g.y as f32);
+                            }
+                        }
+                        // Use subtle dashed construction linetype when layer is Continuous.
+                        let xline_lt = if layer.linetype == LineTypeKind::Continuous {
+                            LineTypeKind::Dashed.code()
+                        } else {
+                            lt_code
+                        };
+                        push_seg(
+                            a,
+                            b,
+                            color,
+                            (width * 0.7).max(0.13),
+                            xline_lt,
+                            e.id,
+                            sel_flag,
+                            &mut segments,
+                            &mut segment_colors,
+                            &mut segment_widths,
+                            &mut segment_linetypes,
+                            &mut segment_entity_ids,
+                            &mut segment_selected,
+                        );
+                    }
+                }
+                EntityGeometry::Point { position } => {
+                    visible_entities += 1;
+                    points.push(position.x as f32);
+                    points.push(position.y as f32);
+                    point_colors.push(color);
+                    point_entity_ids.push(e.id);
+                    point_selected.push(sel_flag);
+                }
+                EntityGeometry::Ellipse {
+                    center,
+                    major_axis_vec,
+                    minor_ratio,
+                    start_angle,
+                    end_angle,
+                } => {
+                    visible_entities += 1;
+                    let start_len = segments.len();
+                    geometry::tessellate_ellipse(
+                        *center,
+                        *major_axis_vec,
+                        *minor_ratio,
+                        *start_angle,
+                        *end_angle,
+                        world_per_px,
+                        &mut segments,
+                    );
+                    let added = (segments.len() - start_len) / 4;
+                    segment_colors.resize(segment_colors.len() + added, color);
+                    segment_widths.resize(segment_widths.len() + added, width);
+                    segment_linetypes.resize(segment_linetypes.len() + added, lt_code);
+                    segment_entity_ids.resize(segment_entity_ids.len() + added, e.id);
+                    segment_selected.resize(segment_selected.len() + added, sel_flag);
+                }
+                EntityGeometry::Spline { fit_points, closed } => {
+                    visible_entities += 1;
+                    let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 12);
+                    for w in sampled.windows(2) {
+                        push_seg(
+                            w[0],
+                            w[1],
+                            color,
+                            width,
+                            lt_code,
+                            e.id,
+                            sel_flag,
+                            &mut segments,
+                            &mut segment_colors,
+                            &mut segment_widths,
+                            &mut segment_linetypes,
+                            &mut segment_entity_ids,
+                            &mut segment_selected,
+                        );
                     }
                 }
             }
@@ -1314,8 +1661,13 @@ impl CadDocument2D {
             segments,
             segment_colors,
             segment_widths,
+            segment_linetypes,
             segment_entity_ids,
             segment_selected,
+            points,
+            point_colors,
+            point_entity_ids,
+            point_selected,
             texts,
             selected_grips,
             total_entities: self.entities.len() as u32,

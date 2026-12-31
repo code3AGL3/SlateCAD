@@ -10,12 +10,14 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import com.s25cad.core.Bounds2D
 import com.s25cad.core.Point2D
 import com.s25cad.core.SnapKind
 import com.s25cad.core.SnapResult
 import com.s25cad.core.UnitSystem
 import com.s25cad.state.ActiveCommandState
 import com.s25cad.state.DraftingTool
+import com.s25cad.state.XLineMode
 import com.s25cad.ui.theme.CadColors
 import kotlin.math.PI
 import kotlin.math.abs
@@ -97,7 +99,6 @@ object DraftingOverlays {
         val startY = floor(bounds.minY / minorStep) * minorStep
         val endY = ceil(bounds.maxY / minorStep) * minorStep
 
-        // Guard against extreme iteration counts
         if ((endX - startX) / minorStep > 200 || (endY - startY) / minorStep > 200) return
 
         var x = startX
@@ -145,6 +146,183 @@ object DraftingOverlays {
         }
     }
 
+    /** Generate regular N-gon vertices (inscribed or circumscribed) centered at `center`. */
+    fun regularPolygonVertices(
+        center: Point2D,
+        cursor: Point2D,
+        sides: Int,
+        circumscribed: Boolean,
+        overrideRadius: Double? = null,
+    ): List<Point2D> {
+        val n = sides.coerceIn(3, 64)
+        val dx = cursor.x - center.x
+        val dy = cursor.y - center.y
+        val rawDist = overrideRadius ?: hypot(dx, dy)
+        if (rawDist <= 1e-6 || !rawDist.isFinite()) return emptyList()
+        val baseAngle = if (hypot(dx, dy) > 1e-6) atan2(dy, dx) else 0.0
+        val vertexRadius = if (circumscribed) rawDist / cos(PI / n) else rawDist
+        val startAngle = if (circumscribed) baseAngle + PI / n else baseAngle
+        return List(n) { i ->
+            val a = startAngle + (2.0 * PI * i) / n
+            Point2D(center.x + vertexRadius * cos(a), center.y + vertexRadius * sin(a))
+        }
+    }
+
+    /** Clip an infinite line (`origin + t * dir`) to a visible world bounding box. */
+    fun clipInfiniteLine(origin: Point2D, dir: Point2D, bounds: Bounds2D): Pair<Point2D, Point2D>? {
+        val len = hypot(dir.x, dir.y)
+        if (len <= 1e-9 || !len.isFinite()) return null
+        val ux = dir.x / len
+        val uy = dir.y / len
+        var tMin = Double.NEGATIVE_INFINITY
+        var tMax = Double.POSITIVE_INFINITY
+
+        if (abs(ux) > 1e-9) {
+            val t1 = (bounds.minX - origin.x) / ux
+            val t2 = (bounds.maxX - origin.x) / ux
+            tMin = maxOf(tMin, minOf(t1, t2))
+            tMax = minOf(tMax, maxOf(t1, t2))
+        } else if (origin.x < bounds.minX || origin.x > bounds.maxX) {
+            return null
+        }
+
+        if (abs(uy) > 1e-9) {
+            val t1 = (bounds.minY - origin.y) / uy
+            val t2 = (bounds.maxY - origin.y) / uy
+            tMin = maxOf(tMin, minOf(t1, t2))
+            tMax = minOf(tMax, maxOf(t1, t2))
+        } else if (origin.y < bounds.minY || origin.y > bounds.maxY) {
+            return null
+        }
+
+        if (!tMin.isFinite() || !tMax.isFinite() || tMax < tMin) return null
+        return Point2D(origin.x + ux * tMin, origin.y + uy * tMin) to
+            Point2D(origin.x + ux * tMax, origin.y + uy * tMax)
+    }
+
+    /** Smooth cubic Catmull-Rom curve points for live Spline preview. */
+    fun sampleCatmullRom(fitPoints: List<Point2D>, closed: Boolean = false, samplesPerSpan: Int = 10): List<Point2D> {
+        val n = fitPoints.size
+        if (n < 2) return fitPoints
+        if (n == 2 && !closed) return fitPoints
+        val spans = if (closed) n else n - 1
+        val out = ArrayList<Point2D>(spans * samplesPerSpan + 1)
+
+        fun get(idx: Int): Point2D = when {
+            closed -> fitPoints[((idx % n) + n) % n]
+            idx < 0 -> Point2D(
+                2 * fitPoints[0].x - fitPoints[1].x,
+                2 * fitPoints[0].y - fitPoints[1].y,
+            )
+            idx >= n -> Point2D(
+                2 * fitPoints[n - 1].x - fitPoints[n - 2].x,
+                2 * fitPoints[n - 1].y - fitPoints[n - 2].y,
+            )
+            else -> fitPoints[idx]
+        }
+
+        out.add(fitPoints[0])
+        for (i in 0 until spans) {
+            val p0 = get(i - 1)
+            val p1 = get(i)
+            val p2 = get(i + 1)
+            val p3 = get(i + 2)
+            for (s in 1..samplesPerSpan) {
+                val t = s.toDouble() / samplesPerSpan
+                val t2 = t * t
+                val t3 = t2 * t
+                val x = 0.5 * (
+                    (2 * p1.x) +
+                        (-p0.x + p2.x) * t +
+                        (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+                        (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3
+                    )
+                val y = 0.5 * (
+                    (2 * p1.y) +
+                        (-p0.y + p2.y) * t +
+                        (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+                        (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3
+                    )
+                out.add(Point2D(x, y))
+            }
+        }
+        return out
+    }
+
+    /** Generate a closed scalloped revision-cloud polyline with outward circular arc bulges. */
+    fun buildRevcloudPolyline(rawPoints: List<Point2D>, arcLength: Double, closed: Boolean = true): List<Point2D> {
+        if (rawPoints.size < 2 || arcLength <= 1e-4) return rawPoints
+        // 1. Resample the path at roughly `arcLength` chord spacing
+        val resampled = mutableListOf(rawPoints.first())
+        val work = if (closed && rawPoints.size >= 3) rawPoints + rawPoints.first() else rawPoints
+        var accum = 0.0
+        for (i in 0 until work.size - 1) {
+            var a = work[i]
+            val b = work[i + 1]
+            var segLen = hypot(b.x - a.x, b.y - a.y)
+            while (segLen > 1e-6 && accum + segLen >= arcLength) {
+                val remain = arcLength - accum
+                val t = remain / segLen
+                val p = Point2D(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+                resampled.add(p)
+                a = p
+                segLen -= remain
+                accum = 0.0
+            }
+            accum += segLen
+        }
+        if (resampled.size < 2) return rawPoints
+        if (closed && resampled.size >= 3) {
+            val d = hypot(resampled.last().x - resampled.first().x, resampled.last().y - resampled.first().y)
+            if (d < arcLength * 0.4) {
+                resampled.removeAt(resampled.lastIndex)
+            }
+        } else if (!closed) {
+            resampled.add(rawPoints.last())
+        }
+
+        // Determine polygon signed area to orient bulges consistently outward.
+        val areaSign = if (closed && resampled.size >= 3) {
+            var area = 0.0
+            for (i in resampled.indices) {
+                val p1 = resampled[i]
+                val p2 = resampled[(i + 1) % resampled.size]
+                area += (p1.x * p2.y - p2.x * p1.y)
+            }
+            // CCW (area > 0) => outward normal is (dy, -dx); CW => (-dy, dx).
+            if (area >= 0.0) 1.0 else -1.0
+        } else {
+            1.0
+        }
+
+        // 2. Replace each chord with a smooth semicircular outward arc bulge.
+        val out = ArrayList<Point2D>(resampled.size * 6)
+        val count = if (closed && resampled.size >= 3) resampled.size else resampled.size - 1
+        val segsPerArc = 6
+        for (i in 0 until count) {
+            val p1 = resampled[i]
+            val p2 = resampled[(i + 1) % resampled.size]
+            val dx = p2.x - p1.x
+            val dy = p2.y - p1.y
+            val chord = hypot(dx, dy)
+            if (chord <= 1e-6) continue
+            val mx = 0.5 * (p1.x + p2.x)
+            val my = 0.5 * (p1.y + p2.y)
+            val nx = (dy / chord) * areaSign
+            val ny = (-dx / chord) * areaSign
+            val bulgeH = chord * 0.36
+            val ux = dx / chord
+            val uy = dy / chord
+            for (s in 0 until segsPerArc) {
+                val ang = PI * s / segsPerArc
+                val along = -0.5 * chord * cos(ang)
+                val outH = bulgeH * sin(ang)
+                out.add(Point2D(mx + ux * along + nx * outH, my + uy * along + ny * outH))
+            }
+        }
+        return if (out.size >= 2) out else rawPoints
+    }
+
     /** Live rubber-band preview of the active drawing or modify command. */
     fun DrawScope.drawRubberBand(
         vp: ViewportTransform,
@@ -152,18 +330,112 @@ object DraftingOverlays {
         cursorWorld: Point2D,
     ) {
         val pts = command.points
+        val visBounds = vp.visibleWorldBounds(0f)
+
+        // Revcloud freehand drag preview (no committed points required yet)
+        if (command.tool == DraftingTool.REVCLOUD && command.revcloudDragPoints.size >= 2) {
+            val arcLen = command.revcloudArcLength ?: (vp.worldPerPx * 28.0).coerceAtLeast(1.0)
+            val preview = buildRevcloudPolyline(command.revcloudDragPoints, arcLen, closed = true)
+            drawWorldPath(vp, preview, CadColors.RubberBand, 2.4f, closed = true, dashed = false)
+            return
+        }
+
+        // XLine H / V / A modes preview immediately on hover even before Point 1 is tapped.
+        if (command.tool == DraftingTool.XLINE && command.xlineMode != XLineMode.TWO_POINT) {
+            val dir = when (command.xlineMode) {
+                XLineMode.HORIZONTAL -> Point2D(1.0, 0.0)
+                XLineMode.VERTICAL -> Point2D(0.0, 1.0)
+                XLineMode.ANGLE -> {
+                    val rad = command.xlineAngleDeg * PI / 180.0
+                    Point2D(cos(rad), sin(rad))
+                }
+                XLineMode.TWO_POINT -> Point2D(1.0, 0.0)
+            }
+            clipInfiniteLine(cursorWorld, dir, visBounds)?.let { (a, b) ->
+                drawWorldDashedLine(vp, a, b, CadColors.RubberBand)
+            }
+            return
+        }
+
         if (pts.isEmpty()) return
 
         when (command.tool) {
             DraftingTool.LINE -> {
-                val p0 = pts.last()
-                drawWorldDashedLine(vp, p0, cursorWorld, CadColors.RubberBand)
+                drawWorldDashedLine(vp, pts.last(), cursorWorld, CadColors.RubberBand)
+            }
+            DraftingTool.XLINE -> {
+                val origin = pts.first()
+                val dir = Point2D(cursorWorld.x - origin.x, cursorWorld.y - origin.y)
+                clipInfiniteLine(origin, dir, visBounds)?.let { (a, b) ->
+                    drawWorldDashedLine(vp, a, b, CadColors.RubberBand)
+                }
             }
             DraftingTool.POLYLINE -> {
                 for (i in 0 until pts.size - 1) {
                     drawWorldSolidLine(vp, pts[i], pts[i + 1], CadColors.RubberBand, 2.6f)
                 }
                 drawWorldDashedLine(vp, pts.last(), cursorWorld, CadColors.RubberBand)
+            }
+            DraftingTool.POLYGON -> {
+                val verts = regularPolygonVertices(
+                    center = pts.first(),
+                    cursor = cursorWorld,
+                    sides = command.polygonSides,
+                    circumscribed = command.polygonCircumscribed,
+                    overrideRadius = command.lockedLength,
+                )
+                if (verts.size >= 3) {
+                    drawWorldPath(vp, verts, CadColors.RubberBand, 2.4f, closed = true, dashed = true)
+                    drawWorldDashedLine(vp, pts.first(), cursorWorld, CadColors.AccentAmber.copy(alpha = 0.65f))
+                }
+            }
+            DraftingTool.SPLINE -> {
+                val live = pts + cursorWorld
+                val sampled = sampleCatmullRom(live, closed = false, samplesPerSpan = 10)
+                drawWorldPath(vp, sampled, CadColors.RubberBand, 2.4f, closed = false, dashed = true)
+                for (p in pts) {
+                    drawCircle(
+                        color = CadColors.AccentAmber,
+                        radius = 4f,
+                        center = Offset(vp.worldToScreenX(p.x), vp.worldToScreenY(p.y)),
+                    )
+                }
+            }
+            DraftingTool.REVCLOUD -> {
+                val live = pts + cursorWorld
+                val arcLen = command.revcloudArcLength ?: (vp.worldPerPx * 28.0).coerceAtLeast(1.0)
+                val preview = buildRevcloudPolyline(live, arcLen, closed = live.size >= 3)
+                drawWorldPath(vp, preview, CadColors.RubberBand, 2.4f, closed = live.size >= 3, dashed = true)
+            }
+            DraftingTool.ELLIPSE -> {
+                val c = pts.first()
+                if (pts.size == 1) {
+                    drawWorldDashedLine(vp, c, cursorWorld, CadColors.AccentAmber)
+                } else {
+                    val majEnd = pts[1]
+                    val majVec = Point2D(majEnd.x - c.x, majEnd.y - c.y)
+                    val majLen = hypot(majVec.x, majVec.y)
+                    if (majLen > 1e-6) {
+                        val nx = -majVec.y / majLen
+                        val ny = majVec.x / majLen
+                        val minLen = abs((cursorWorld.x - c.x) * nx + (cursorWorld.y - c.y) * ny)
+                            .coerceAtLeast(majLen * 0.05)
+                        val ratio = minLen / majLen
+                        val steps = 48
+                        val elPts = List(steps) { i ->
+                            val a = 2.0 * PI * i / steps
+                            Point2D(
+                                c.x + majVec.x * cos(a) + nx * minLen * sin(a),
+                                c.y + majVec.y * cos(a) + ny * minLen * sin(a),
+                            )
+                        }
+                        drawWorldPath(vp, elPts, CadColors.RubberBand, 2.4f, closed = true, dashed = true)
+                        drawWorldDashedLine(vp, c, majEnd, CadColors.AccentAmber.copy(alpha = 0.6f))
+                        if (ratio > 0) {
+                            drawWorldDashedLine(vp, c, cursorWorld, CadColors.AccentAmber.copy(alpha = 0.45f))
+                        }
+                    }
+                }
             }
             DraftingTool.RECTANGLE -> {
                 val p0 = pts.first()
@@ -235,7 +507,6 @@ object DraftingOverlays {
         val sx = vp.worldToScreenX(effectiveWorld.x)
         val sy = vp.worldToScreenY(effectiveWorld.y)
 
-        // Full-span hairline crosshair centered at the snapped/ortho point
         drawLine(
             color = CadColors.Crosshair,
             start = Offset(0f, sy),
@@ -251,7 +522,6 @@ object DraftingOverlays {
             pathEffect = crosshairEffect,
         )
 
-        // Center aperture box (classic AutoCAD pickbox feel)
         val boxHalf = 9f
         drawRect(
             color = CadColors.AccentCyan.copy(alpha = 0.85f),
@@ -260,12 +530,10 @@ object DraftingOverlays {
             style = Stroke(width = 1.8f),
         )
 
-        // Visual OSNAP marker
         if (snap != null) {
             drawSnapMarker(Offset(sx, sy), snap.kind)
         }
 
-        // Coordinate readout offset above-left of the S Pen nib so the hand doesn't obscure it
         val coordLine = "X:${formatCoord(effectiveWorld.x, units)}  Y:${formatCoord(effectiveWorld.y, units)}"
         val metaLine = buildString {
             if (snap != null) {
@@ -314,60 +582,17 @@ object DraftingOverlays {
         val arrow = 9f
         val boxHalf = 7f
 
-        // Y axis (green)
-        drawLine(
-            color = Color(0xFF34D399),
-            start = Offset(originX, originY),
-            end = Offset(originX, originY - axisLen),
-            strokeWidth = 2.6f,
-        )
-        drawLine(
-            color = Color(0xFF34D399),
-            start = Offset(originX - arrow * 0.65f, originY - axisLen + arrow),
-            end = Offset(originX, originY - axisLen),
-            strokeWidth = 2.4f,
-        )
-        drawLine(
-            color = Color(0xFF34D399),
-            start = Offset(originX + arrow * 0.65f, originY - axisLen + arrow),
-            end = Offset(originX, originY - axisLen),
-            strokeWidth = 2.4f,
-        )
+        drawLine(Color(0xFF34D399), Offset(originX, originY), Offset(originX, originY - axisLen), 2.6f)
+        drawLine(Color(0xFF34D399), Offset(originX - arrow * 0.65f, originY - axisLen + arrow), Offset(originX, originY - axisLen), 2.4f)
+        drawLine(Color(0xFF34D399), Offset(originX + arrow * 0.65f, originY - axisLen + arrow), Offset(originX, originY - axisLen), 2.4f)
 
-        // X axis (red)
-        drawLine(
-            color = Color(0xFFF87171),
-            start = Offset(originX, originY),
-            end = Offset(originX + axisLen, originY),
-            strokeWidth = 2.6f,
-        )
-        drawLine(
-            color = Color(0xFFF87171),
-            start = Offset(originX + axisLen - arrow, originY - arrow * 0.65f),
-            end = Offset(originX + axisLen, originY),
-            strokeWidth = 2.4f,
-        )
-        drawLine(
-            color = Color(0xFFF87171),
-            start = Offset(originX + axisLen - arrow, originY + arrow * 0.65f),
-            end = Offset(originX + axisLen, originY),
-            strokeWidth = 2.4f,
-        )
+        drawLine(Color(0xFFF87171), Offset(originX, originY), Offset(originX + axisLen, originY), 2.6f)
+        drawLine(Color(0xFFF87171), Offset(originX + axisLen - arrow, originY - arrow * 0.65f), Offset(originX + axisLen, originY), 2.4f)
+        drawLine(Color(0xFFF87171), Offset(originX + axisLen - arrow, originY + arrow * 0.65f), Offset(originX + axisLen, originY), 2.4f)
 
-        // Origin square
-        drawRect(
-            color = CadColors.VoidBlack,
-            topLeft = Offset(originX - boxHalf, originY - boxHalf),
-            size = Size(boxHalf * 2f, boxHalf * 2f),
-        )
-        drawRect(
-            color = CadColors.TextPrimary,
-            topLeft = Offset(originX - boxHalf, originY - boxHalf),
-            size = Size(boxHalf * 2f, boxHalf * 2f),
-            style = Stroke(width = 1.8f),
-        )
+        drawRect(CadColors.VoidBlack, Offset(originX - boxHalf, originY - boxHalf), Size(boxHalf * 2f, boxHalf * 2f))
+        drawRect(CadColors.TextPrimary, Offset(originX - boxHalf, originY - boxHalf), Size(boxHalf * 2f, boxHalf * 2f), style = Stroke(width = 1.8f))
 
-        // X and Y labels
         val nc = drawContext.canvas.nativeCanvas
         ucsLabelPaint.color = 0xFF34D399.toInt()
         nc.drawText("Y", originX - 8f, originY - axisLen - 10f, ucsLabelPaint)
@@ -380,12 +605,7 @@ object DraftingOverlays {
         val stroke = Stroke(width = 3f)
         when (kind) {
             SnapKind.ENDPOINT -> {
-                drawRect(
-                    color = CadColors.SnapEndpoint,
-                    topLeft = Offset(center.x - r, center.y - r),
-                    size = Size(r * 2f, r * 2f),
-                    style = stroke,
-                )
+                drawRect(CadColors.SnapEndpoint, Offset(center.x - r, center.y - r), Size(r * 2f, r * 2f), style = stroke)
             }
             SnapKind.MIDPOINT -> {
                 val p = Path().apply {
@@ -397,12 +617,7 @@ object DraftingOverlays {
                 drawPath(p, color = CadColors.SnapMidpoint, style = stroke)
             }
             SnapKind.CENTER -> {
-                drawCircle(
-                    color = CadColors.SnapCenter,
-                    radius = r,
-                    center = center,
-                    style = stroke,
-                )
+                drawCircle(CadColors.SnapCenter, r, center, style = stroke)
             }
             SnapKind.INTERSECTION -> {
                 drawLine(CadColors.SnapIntersection, Offset(center.x - r, center.y - r), Offset(center.x + r, center.y + r), 3f)
@@ -419,7 +634,55 @@ object DraftingOverlays {
                 }
                 drawPath(p, color = CadColors.SnapPerp, style = stroke)
             }
+            SnapKind.NODE -> {
+                drawCircle(CadColors.SnapEndpoint, r * 0.85f, center, style = stroke)
+                drawLine(CadColors.SnapEndpoint, Offset(center.x - r, center.y - r), Offset(center.x + r, center.y + r), 2.5f)
+                drawLine(CadColors.SnapEndpoint, Offset(center.x + r, center.y - r), Offset(center.x - r, center.y + r), 2.5f)
+            }
+            SnapKind.QUADRANT -> {
+                val p = Path().apply {
+                    moveTo(center.x, center.y - r)
+                    lineTo(center.x + r, center.y)
+                    lineTo(center.x, center.y + r)
+                    lineTo(center.x - r, center.y)
+                    close()
+                }
+                drawPath(p, color = CadColors.SnapCenter, style = stroke)
+            }
+            SnapKind.NEAREST -> {
+                val p = Path().apply {
+                    moveTo(center.x - r * 0.9f, center.y - r * 0.9f)
+                    lineTo(center.x + r * 0.9f, center.y - r * 0.9f)
+                    lineTo(center.x - r * 0.9f, center.y + r * 0.9f)
+                    lineTo(center.x + r * 0.9f, center.y + r * 0.9f)
+                    close()
+                }
+                drawPath(p, color = CadColors.SnapMidpoint, style = stroke)
+            }
         }
+    }
+
+    private fun DrawScope.drawWorldPath(
+        vp: ViewportTransform,
+        pts: List<Point2D>,
+        color: Color,
+        width: Float,
+        closed: Boolean,
+        dashed: Boolean,
+    ) {
+        if (pts.size < 2) return
+        val path = Path().apply {
+            moveTo(vp.worldToScreenX(pts[0].x), vp.worldToScreenY(pts[0].y))
+            for (i in 1 until pts.size) {
+                lineTo(vp.worldToScreenX(pts[i].x), vp.worldToScreenY(pts[i].y))
+            }
+            if (closed) close()
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = width, pathEffect = if (dashed) dashedEffect else null),
+        )
     }
 
     private fun DrawScope.drawWorldSolidLine(

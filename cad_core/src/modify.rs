@@ -65,6 +65,30 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             text_override: text_override.clone(),
             text_height: *text_height,
         },
+        EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
+            origin: origin.add(dx, dy),
+            direction: *direction,
+        },
+        EntityGeometry::Point { position } => EntityGeometry::Point {
+            position: position.add(dx, dy),
+        },
+        EntityGeometry::Ellipse {
+            center,
+            major_axis_vec,
+            minor_ratio,
+            start_angle,
+            end_angle,
+        } => EntityGeometry::Ellipse {
+            center: center.add(dx, dy),
+            major_axis_vec: *major_axis_vec,
+            minor_ratio: *minor_ratio,
+            start_angle: *start_angle,
+            end_angle: *end_angle,
+        },
+        EntityGeometry::Spline { fit_points, closed } => EntityGeometry::Spline {
+            fit_points: fit_points.iter().map(|p| p.add(dx, dy)).collect(),
+            closed: *closed,
+        },
     };
     out
 }
@@ -145,6 +169,33 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             text_override: text_override.clone(),
             text_height: *text_height,
         },
+        EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
+            origin: geometry::rotate_point(*origin, center, angle_rad),
+            direction: geometry::rotate_point(*direction, Point2D::ZERO, angle_rad),
+        },
+        EntityGeometry::Point { position } => EntityGeometry::Point {
+            position: geometry::rotate_point(*position, center, angle_rad),
+        },
+        EntityGeometry::Ellipse {
+            center: c,
+            major_axis_vec,
+            minor_ratio,
+            start_angle,
+            end_angle,
+        } => EntityGeometry::Ellipse {
+            center: geometry::rotate_point(*c, center, angle_rad),
+            major_axis_vec: geometry::rotate_point(*major_axis_vec, Point2D::ZERO, angle_rad),
+            minor_ratio: *minor_ratio,
+            start_angle: *start_angle,
+            end_angle: *end_angle,
+        },
+        EntityGeometry::Spline { fit_points, closed } => EntityGeometry::Spline {
+            fit_points: fit_points
+                .iter()
+                .map(|p| geometry::rotate_point(*p, center, angle_rad))
+                .collect(),
+            closed: *closed,
+        },
     };
     out
 }
@@ -224,6 +275,49 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             aligned: *aligned,
             text_override: text_override.clone(),
             text_height: *text_height,
+        },
+        EntityGeometry::XLine { origin, direction } => {
+            let p2 = origin.add(direction.x, direction.y);
+            let mo = geometry::mirror_point(*origin, a, b);
+            let mp = geometry::mirror_point(p2, a, b);
+            let md = geometry::normalize_dir(mp.sub(mo)).unwrap_or(*direction);
+            EntityGeometry::XLine {
+                origin: mo,
+                direction: md,
+            }
+        }
+        EntityGeometry::Point { position } => EntityGeometry::Point {
+            position: geometry::mirror_point(*position, a, b),
+        },
+        EntityGeometry::Ellipse {
+            center,
+            major_axis_vec,
+            minor_ratio,
+            start_angle,
+            end_angle,
+        } => {
+            let mc = geometry::mirror_point(*center, a, b);
+            let maj_end = center.add(major_axis_vec.x, major_axis_vec.y);
+            let mmaj = geometry::mirror_point(maj_end, a, b).sub(mc);
+            let (ms, me) = if geometry::is_full_ellipse(*start_angle, *end_angle) {
+                (*start_angle, *end_angle)
+            } else {
+                (-end_angle, -start_angle)
+            };
+            EntityGeometry::Ellipse {
+                center: mc,
+                major_axis_vec: mmaj,
+                minor_ratio: *minor_ratio,
+                start_angle: ms,
+                end_angle: me,
+            }
+        }
+        EntityGeometry::Spline { fit_points, closed } => EntityGeometry::Spline {
+            fit_points: fit_points
+                .iter()
+                .map(|p| geometry::mirror_point(*p, a, b))
+                .collect(),
+            closed: *closed,
         },
     };
     out
@@ -398,6 +492,19 @@ pub fn offset_geometry(
                 closed: *closed,
             })
         }
+        EntityGeometry::XLine { origin, direction } => {
+            let d = geometry::normalize_dir(*direction)?;
+            let n = Point2D::new(-d.y, d.x);
+            let sign = if side_point.sub(*origin).dot(n) >= 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
+            Some(EntityGeometry::XLine {
+                origin: origin.add(n.x * distance * sign, n.y * distance * sign),
+                direction: d,
+            })
+        }
         _ => None,
     }
 }
@@ -435,6 +542,16 @@ pub fn trim_line_at_pick(
     let mut ts: Vec<f64> = vec![0.0, 1.0];
     for cutter in cutters {
         match &cutter.geometry {
+            EntityGeometry::XLine { origin, direction } => {
+                let c2 = origin.add(direction.x, direction.y);
+                if let Some((_, t, _)) =
+                    geometry::line_line_intersection_infinite(target_start, target_end, *origin, c2)
+                {
+                    if t > 1e-6 && t < 1.0 - 1e-6 {
+                        ts.push(t);
+                    }
+                }
+            }
             EntityGeometry::Circle { center, radius } => {
                 for (_, t) in geometry::line_circle_intersections(target_start, target_end, *center, *radius) {
                     if t > 1e-6 && t < 1.0 - 1e-6 {
@@ -532,6 +649,20 @@ pub fn extend_line_at_pick(
 
     for b in boundaries {
         match &b.geometry {
+            EntityGeometry::XLine { origin, direction } => {
+                let c2 = origin.add(direction.x, direction.y);
+                if let Some((ip, t, _)) =
+                    geometry::line_line_intersection_infinite(start, end, *origin, c2)
+                {
+                    if extend_end && t > 1.0 + 1e-6 && t < best_t {
+                        best_t = t;
+                        best_pt = Some(ip);
+                    } else if !extend_end && t < -1e-6 && t.abs() < best_t {
+                        best_t = t.abs();
+                        best_pt = Some(ip);
+                    }
+                }
+            }
             EntityGeometry::Circle { center, radius } => {
                 for (ip, t) in geometry::line_circle_intersections(start, end, *center, *radius) {
                     if extend_end && t > 1.0 + 1e-6 && t < best_t {

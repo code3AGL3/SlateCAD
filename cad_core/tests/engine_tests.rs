@@ -1,4 +1,4 @@
-use cad_core::{Bounds2D, CadDocument2D, CadFileVersion, Point2D, SnapKind};
+use cad_core::{Bounds2D, CadDocument2D, CadFileVersion, LineTypeKind, Point2D, SnapKind};
 
 #[test]
 fn draw_spatial_culling_and_osnap() {
@@ -45,7 +45,9 @@ fn draw_spatial_culling_and_osnap() {
 #[test]
 fn modify_offset_trim_extend_fillet_and_layers() {
     let mut doc = CadDocument2D::new();
-    let walls = doc.add_layer("Walls".into(), 0xFF38BDF8, 0.35).unwrap();
+    let walls = doc
+        .add_layer("Walls".into(), 0xFF38BDF8, 0.35, LineTypeKind::Continuous)
+        .unwrap();
     doc.set_active_layer(walls.id).unwrap();
 
     let h = doc
@@ -88,7 +90,9 @@ fn modify_offset_trim_extend_fillet_and_layers() {
 #[test]
 fn dxf_and_dwg_round_trip() {
     let mut doc = CadDocument2D::new();
-    let layer = doc.add_layer("PLAN".into(), 0xFF22C55E, 0.35).unwrap();
+    let layer = doc
+        .add_layer("PLAN".into(), 0xFF22C55E, 0.35, LineTypeKind::Dashed)
+        .unwrap();
     doc.set_active_layer(layer.id).unwrap();
     doc.add_line(Point2D::new(0.0, 0.0), Point2D::new(120.0, 45.0))
         .unwrap();
@@ -247,6 +251,208 @@ fn imported_dimension_with_d_block_has_single_label() {
             2,
             "expected 2 total labels in {path}, got labels={labels:?}"
         );
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn layer_crud_linetypes_and_zero_protection() {
+    let mut doc = CadDocument2D::new();
+    // Reject empty and duplicate names
+    assert!(doc
+        .add_layer("   ".into(), 0xFFFF0000, 0.25, LineTypeKind::Continuous)
+        .is_err());
+    assert!(doc
+        .add_layer("0".into(), 0xFFFF0000, 0.25, LineTypeKind::Continuous)
+        .is_err());
+
+    let walls = doc
+        .add_layer("Walls".into(), 0xFF22C55E, 0.35, LineTypeKind::Dashed)
+        .unwrap();
+    assert!(doc
+        .add_layer("walls".into(), 0xFF0000FF, 0.25, LineTypeKind::Center)
+        .is_err());
+
+    doc.set_active_layer(walls.id).unwrap();
+    let l1 = doc
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(50.0, 0.0))
+        .unwrap();
+
+    // Layer 0 cannot be renamed or deleted, but style can be edited.
+    assert!(doc
+        .update_layer_by_name(
+            "0".into(),
+            "Zero".into(),
+            0xFFFFFFFF,
+            0.25,
+            LineTypeKind::Continuous,
+            true,
+            false
+        )
+        .is_err());
+    assert!(doc.delete_layer_by_name("0".into()).is_err());
+    let l0 = doc
+        .update_layer_by_name(
+            "0".into(),
+            "0".into(),
+            0xFF00FF00,
+            0.50,
+            LineTypeKind::Hidden,
+            true,
+            false,
+        )
+        .unwrap();
+    assert_eq!(l0.linetype, LineTypeKind::Hidden);
+
+    // Rename Walls -> Structure and update linetype + lock.
+    let renamed = doc
+        .update_layer_by_name(
+            "Walls".into(),
+            "Structure".into(),
+            0xFFEF4444,
+            0.70,
+            LineTypeKind::Center,
+            true,
+            true,
+        )
+        .unwrap();
+    assert_eq!(renamed.name, "Structure");
+    assert_eq!(renamed.linetype, LineTypeKind::Center);
+    assert_eq!(doc.entities.get(&l1).unwrap().layer_id, walls.id);
+
+    // Locked layer cannot be selected or erased.
+    assert!(doc.select_at(Point2D::new(25.0, 0.0), 2.0, false).is_none());
+    assert!(doc.erase_entities(&[l1]).is_err());
+
+    // Deleting active layer switches active to 0 and reassigns entities to 0.
+    let reassigned = doc.delete_layer_by_name("Structure".into()).unwrap();
+    assert_eq!(reassigned, 1);
+    assert_eq!(doc.active_layer_id, 0);
+    assert_eq!(doc.entities.get(&l1).unwrap().layer_id, 0);
+    assert!(doc.dirty);
+
+    // Undo restores layer and entity assignment.
+    assert!(doc.undo());
+    assert_eq!(doc.entities.get(&l1).unwrap().layer_id, walls.id);
+    assert_eq!(doc.active_layer_id, walls.id);
+}
+
+#[test]
+fn xline_excluded_from_bounds_and_round_trips() {
+    let mut doc = CadDocument2D::new();
+    let _l = doc
+        .add_line(Point2D::new(100.0, 100.0), Point2D::new(200.0, 150.0))
+        .unwrap();
+    let xl = doc
+        .add_xline(Point2D::new(50.0, 50.0), Point2D::new(1.0, 0.0))
+        .unwrap();
+    let xl2 = doc
+        .add_xline(Point2D::new(150.0, 50.0), Point2D::new(0.0, 1.0))
+        .unwrap();
+
+    // XLine must NEVER affect document_bounds().
+    let b = doc.document_bounds().unwrap();
+    assert!((b.min_x - 100.0).abs() < 1e-6);
+    assert!((b.min_y - 100.0).abs() < 1e-6);
+    assert!((b.max_x - 200.0).abs() < 1e-6);
+    assert!((b.max_y - 150.0).abs() < 1e-6);
+
+    // XLines still clip into render buffer and support Intersection OSNAP.
+    let buf = doc.build_render_buffer(Bounds2D::new(0.0, 0.0, 300.0, 300.0), 1.0);
+    assert_eq!(buf.visible_entities, 3);
+    let snap = doc.query_snap(Point2D::new(150.5, 50.5), 5.0, None).unwrap();
+    assert_eq!(snap.kind, SnapKind::Intersection);
+    assert!((snap.point.x - 150.0).abs() < 1e-5);
+    assert!((snap.point.y - 50.0).abs() < 1e-5);
+
+    // XLine can act as cutting edge for Trim.
+    let v_line = doc
+        .add_line(Point2D::new(120.0, 0.0), Point2D::new(120.0, 100.0))
+        .unwrap();
+    assert!(doc.trim_at(Point2D::new(120.0, 10.0), 2.0).unwrap());
+    assert!(!doc.entities.contains_key(&v_line));
+    let _ = (xl, xl2);
+
+    // Round-trip XLine through DXF and DWG.
+    for (path, force_dxf) in [
+        ("/tmp/s25cad_xline_rt.dxf", true),
+        ("/tmp/s25cad_xline_rt.dwg", false),
+    ] {
+        doc.save_file(path, CadFileVersion::R2018, force_dxf).unwrap();
+        let mut loaded = CadDocument2D::new();
+        loaded.load_file(path).unwrap();
+        let xline_count = loaded
+            .entities
+            .values()
+            .filter(|e| matches!(e.geometry, cad_core::EntityGeometry::XLine { .. }))
+            .count();
+        assert_eq!(xline_count, 2, "expected 2 XLines after round-trip in {path}");
+        let lb = loaded.document_bounds().unwrap();
+        assert!((lb.min_x - 100.0).abs() < 1e-4 && (lb.min_y - 50.0).abs() < 1e-4);
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn point_ellipse_spline_bounds_and_round_trip() {
+    let mut doc = CadDocument2D::new();
+    let p_id = doc.add_point(Point2D::new(10.0, 20.0)).unwrap();
+    let e_id = doc
+        .add_ellipse(
+            Point2D::new(100.0, 50.0),
+            Point2D::new(30.0, 0.0),
+            0.5,
+            0.0,
+            std::f64::consts::TAU,
+        )
+        .unwrap();
+    let s_id = doc
+        .add_spline(
+            vec![
+                Point2D::new(0.0, 0.0),
+                Point2D::new(40.0, 30.0),
+                Point2D::new(80.0, -10.0),
+                Point2D::new(120.0, 20.0),
+            ],
+            false,
+        )
+        .unwrap();
+
+    // Verify finite bounds
+    assert!(doc.entities.get(&p_id).unwrap().try_bounds().is_some());
+    let eb = doc.entities.get(&e_id).unwrap().try_bounds().unwrap();
+    assert!((eb.min_x - 70.0).abs() < 1e-5 && (eb.max_x - 130.0).abs() < 1e-5);
+    assert!((eb.min_y - 35.0).abs() < 1e-5 && (eb.max_y - 65.0).abs() < 1e-5);
+    assert!(doc.entities.get(&s_id).unwrap().try_bounds().is_some());
+
+    // Node & Quadrant OSNAP
+    let ns = doc.query_snap(Point2D::new(10.5, 20.2), 3.0, None).unwrap();
+    assert_eq!(ns.kind, SnapKind::Node);
+    let qs = doc.query_snap(Point2D::new(100.2, 65.3), 3.0, None).unwrap();
+    assert_eq!(qs.kind, SnapKind::Quadrant);
+
+    // Round-trip through DXF and DWG
+    for (path, force_dxf) in [
+        ("/tmp/s25cad_new_ents_rt.dxf", true),
+        ("/tmp/s25cad_new_ents_rt.dwg", false),
+    ] {
+        doc.save_file(path, CadFileVersion::R2018, force_dxf).unwrap();
+        let mut loaded = CadDocument2D::new();
+        let sum = loaded.load_file(path).unwrap();
+        assert_eq!(sum.entities_count, 3, "expected 3 entities in {path}");
+        let has_pt = loaded
+            .entities
+            .values()
+            .any(|e| matches!(e.geometry, cad_core::EntityGeometry::Point { .. }));
+        let has_el = loaded
+            .entities
+            .values()
+            .any(|e| matches!(e.geometry, cad_core::EntityGeometry::Ellipse { .. }));
+        let has_sp = loaded
+            .entities
+            .values()
+            .any(|e| matches!(e.geometry, cad_core::EntityGeometry::Spline { .. }));
+        assert!(has_pt && has_el && has_sp, "missing entity kind in {path}");
         let _ = std::fs::remove_file(path);
     }
 }

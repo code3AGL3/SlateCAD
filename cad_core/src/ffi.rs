@@ -223,6 +223,35 @@ impl CadEngine {
             .add_dimension(p1, p2, dim_line_point, aligned, text_height)
     }
 
+    pub fn add_xline(&self, origin: Point2D, direction: Point2D) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_xline(origin, direction)
+    }
+
+    pub fn add_point(&self, position: Point2D) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_point(position)
+    }
+
+    pub fn add_ellipse(
+        &self,
+        center: Point2D,
+        major_axis_vec: Point2D,
+        minor_ratio: f64,
+        start_angle_rad: f64,
+        end_angle_rad: f64,
+    ) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_ellipse(
+            center,
+            major_axis_vec,
+            minor_ratio,
+            start_angle_rad,
+            end_angle_rad,
+        )
+    }
+
+    pub fn add_spline(&self, fit_points: Vec<Point2D>, closed: bool) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_spline(fit_points, closed)
+    }
+
     // ---- Modify ----
 
     pub fn erase_selected(&self) -> Result<u32, CadError> {
@@ -314,23 +343,54 @@ impl CadEngine {
         self.doc.lock().unwrap().list_layers()
     }
 
+    pub fn count_entities_on_layer(&self, layer_id: u32) -> u32 {
+        self.doc.lock().unwrap().count_entities_on_layer(layer_id)
+    }
+
     pub fn add_layer(
         &self,
         name: String,
         color_argb: u32,
         lineweight_mm: f32,
+        linetype: crate::layer::LineTypeKind,
     ) -> Result<Layer, CadError> {
         self.doc
             .lock()
             .unwrap()
-            .add_layer(name, color_argb, lineweight_mm)
+            .add_layer(name, color_argb, lineweight_mm, linetype)
     }
 
     pub fn update_layer(&self, layer: Layer) -> Result<(), CadError> {
         self.doc.lock().unwrap().update_layer(layer)
     }
 
-    pub fn remove_layer(&self, layer_id: u32) -> Result<(), CadError> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_layer_by_name(
+        &self,
+        old_name: String,
+        new_name: String,
+        color_argb: u32,
+        lineweight_mm: f32,
+        linetype: crate::layer::LineTypeKind,
+        visible: bool,
+        locked: bool,
+    ) -> Result<Layer, CadError> {
+        self.doc.lock().unwrap().update_layer_by_name(
+            old_name,
+            new_name,
+            color_argb,
+            lineweight_mm,
+            linetype,
+            visible,
+            locked,
+        )
+    }
+
+    pub fn delete_layer_by_name(&self, name: String) -> Result<u32, CadError> {
+        self.doc.lock().unwrap().delete_layer_by_name(name)
+    }
+
+    pub fn remove_layer(&self, layer_id: u32) -> Result<u32, CadError> {
         self.doc.lock().unwrap().remove_layer(layer_id)
     }
 

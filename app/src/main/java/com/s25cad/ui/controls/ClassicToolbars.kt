@@ -324,13 +324,13 @@ private fun LayerAndPropertiesControls(
         onClick = { if (hasSelection) onOpenProperties() else onOpenLayers() },
     )
 
-    // Linetype control (ByLayer placeholder)
+    // Linetype control (ByLayer synced to active layer)
     PropertyControlChip(
         swatch = null,
-        label = "ByLayer ──",
-        tooltip = "Linetype manager — Coming soon",
-        dimmed = true,
-        onClick = { onComingSoon("Linetype manager") },
+        label = activeLayer?.linetype?.let { "${it.previewGlyph()} ${it.displayName()}" } ?: "──── Continuous",
+        tooltip = "Linetype (ByLayer)",
+        dimmed = false,
+        onClick = onOpenLayers,
     )
 }
 

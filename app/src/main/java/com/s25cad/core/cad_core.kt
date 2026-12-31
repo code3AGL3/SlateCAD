@@ -741,21 +741,33 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_dimension(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_add_ellipse(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_layer(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_line(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_add_point(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_polyline(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_rectangle(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_add_spline(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_text(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_add_xline(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_apply_ortho_point(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_clear_selection(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_copy_entities(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_count_entities_on_layer(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_delete_layer_by_name(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_erase_entity(
     ): Int
@@ -821,6 +833,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_update_layer(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_update_layer_by_name(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_version(
     ): Int
     external fun uniffi_cad_core_checksum_constructor_cadengine_new(
@@ -860,15 +874,23 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_dimension(`ptr`: Long,`p1`: RustBuffer.ByValue,`p2`: RustBuffer.ByValue,`dimLinePoint`: RustBuffer.ByValue,`aligned`: Byte,`textHeight`: Double,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_cad_core_fn_method_cadengine_add_layer(`ptr`: Long,`name`: RustBuffer.ByValue,`colorArgb`: Int,`lineweightMm`: Float,uniffi_out_err: Pointer, 
+    external fun uniffi_cad_core_fn_method_cadengine_add_ellipse(`ptr`: Long,`center`: RustBuffer.ByValue,`majorAxisVec`: RustBuffer.ByValue,`minorRatio`: Double,`startAngleRad`: Double,`endAngleRad`: Double,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_cad_core_fn_method_cadengine_add_layer(`ptr`: Long,`name`: RustBuffer.ByValue,`colorArgb`: Int,`lineweightMm`: Float,`linetype`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_add_line(`ptr`: Long,`start`: RustBuffer.ByValue,`end`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_cad_core_fn_method_cadengine_add_point(`ptr`: Long,`position`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_polyline(`ptr`: Long,`points`: RustBuffer.ByValue,`closed`: Byte,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_rectangle(`ptr`: Long,`p1`: RustBuffer.ByValue,`p2`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_cad_core_fn_method_cadengine_add_spline(`ptr`: Long,`fitPoints`: RustBuffer.ByValue,`closed`: Byte,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_text(`ptr`: Long,`position`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`height`: Double,`rotationRad`: Double,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_cad_core_fn_method_cadengine_add_xline(`ptr`: Long,`origin`: RustBuffer.ByValue,`direction`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_apply_ortho_point(`ptr`: Long,`base`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -876,6 +898,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_copy_entities(`ptr`: Long,`ids`: RustBuffer.ByValue,`dx`: Double,`dy`: Double,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_count_entities_on_layer(`ptr`: Long,`layerId`: Int,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_cad_core_fn_method_cadengine_delete_layer_by_name(`ptr`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Int
     external fun uniffi_cad_core_fn_method_cadengine_erase_entity(`ptr`: Long,`entityId`: Long,uniffi_out_err: Pointer, 
     ): Int
     external fun uniffi_cad_core_fn_method_cadengine_erase_selected(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -911,7 +937,7 @@ internal object UniffiLib {
     external fun uniffi_cad_core_fn_method_cadengine_redo(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_cad_core_fn_method_cadengine_remove_layer(`ptr`: Long,`layerId`: Int,uniffi_out_err: Pointer, 
-    ): Unit
+    ): Int
     external fun uniffi_cad_core_fn_method_cadengine_reset_document(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_rotate_entities(`ptr`: Long,`ids`: RustBuffer.ByValue,`center`: RustBuffer.ByValue,`angleRad`: Double,uniffi_out_err: Pointer, 
@@ -940,6 +966,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_update_layer(`ptr`: Long,`layer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_update_layer_by_name(`ptr`: Long,`oldName`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,`colorArgb`: Int,`lineweightMm`: Float,`linetype`: RustBuffer.ByValue,`visible`: Byte,`locked`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_version(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_cad_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
@@ -1073,10 +1101,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_dimension() and 0xFFFF) != 23770) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_layer() and 0xFFFF) != 17226) {
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_ellipse() and 0xFFFF) != 23703) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_layer() and 0xFFFF) != 659) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_line() and 0xFFFF) != 3342) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_point() and 0xFFFF) != 15030) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_polyline() and 0xFFFF) != 14237) {
@@ -1085,7 +1119,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_rectangle() and 0xFFFF) != 5157) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_spline() and 0xFFFF) != 36537) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_text() and 0xFFFF) != 39110) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_xline() and 0xFFFF) != 39268) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_apply_ortho_point() and 0xFFFF) != 36500) {
@@ -1095,6 +1135,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_copy_entities() and 0xFFFF) != 60340) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_count_entities_on_layer() and 0xFFFF) != 6010) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_delete_layer_by_name() and 0xFFFF) != 33807) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_erase_entity() and 0xFFFF) != 12806) {
@@ -1148,7 +1194,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_redo() and 0xFFFF) != 39635) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cad_core_checksum_method_cadengine_remove_layer() and 0xFFFF) != 10329) {
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_remove_layer() and 0xFFFF) != 37787) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_reset_document() and 0xFFFF) != 45073) {
@@ -1191,6 +1237,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_update_layer() and 0xFFFF) != 45792) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_layer_by_name() and 0xFFFF) != 2982) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_version() and 0xFFFF) != 27244) {
@@ -1683,21 +1732,33 @@ public interface CadEngineInterface {
     
     fun `addDimension`(`p1`: Point2D, `p2`: Point2D, `dimLinePoint`: Point2D, `aligned`: kotlin.Boolean, `textHeight`: kotlin.Double): kotlin.ULong
     
-    fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float): Layer
+    fun `addEllipse`(`center`: Point2D, `majorAxisVec`: Point2D, `minorRatio`: kotlin.Double, `startAngleRad`: kotlin.Double, `endAngleRad`: kotlin.Double): kotlin.ULong
+    
+    fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind): Layer
     
     fun `addLine`(`start`: Point2D, `end`: Point2D): kotlin.ULong
+    
+    fun `addPoint`(`position`: Point2D): kotlin.ULong
     
     fun `addPolyline`(`points`: List<Point2D>, `closed`: kotlin.Boolean): kotlin.ULong
     
     fun `addRectangle`(`p1`: Point2D, `p2`: Point2D): kotlin.ULong
     
+    fun `addSpline`(`fitPoints`: List<Point2D>, `closed`: kotlin.Boolean): kotlin.ULong
+    
     fun `addText`(`position`: Point2D, `content`: kotlin.String, `height`: kotlin.Double, `rotationRad`: kotlin.Double): kotlin.ULong
+    
+    fun `addXline`(`origin`: Point2D, `direction`: Point2D): kotlin.ULong
     
     fun `applyOrthoPoint`(`base`: Point2D, `cursor`: Point2D): Point2D
     
     fun `clearSelection`()
     
     fun `copyEntities`(`ids`: List<kotlin.ULong>, `dx`: kotlin.Double, `dy`: kotlin.Double): List<kotlin.ULong>
+    
+    fun `countEntitiesOnLayer`(`layerId`: kotlin.UInt): kotlin.UInt
+    
+    fun `deleteLayerByName`(`name`: kotlin.String): kotlin.UInt
     
     fun `eraseEntity`(`entityId`: kotlin.ULong): kotlin.UInt
     
@@ -1733,7 +1794,7 @@ public interface CadEngineInterface {
     
     fun `redo`(): kotlin.Boolean
     
-    fun `removeLayer`(`layerId`: kotlin.UInt)
+    fun `removeLayer`(`layerId`: kotlin.UInt): kotlin.UInt
     
     fun `resetDocument`()
     
@@ -1762,6 +1823,8 @@ public interface CadEngineInterface {
     fun `updateEntityStyle`(`entityId`: kotlin.ULong, `layerId`: kotlin.UInt, `colorOverride`: kotlin.UInt?, `lineweightOverride`: kotlin.Float?)
     
     fun `updateLayer`(`layer`: Layer)
+    
+    fun `updateLayerByName`(`oldName`: kotlin.String, `newName`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `visible`: kotlin.Boolean, `locked`: kotlin.Boolean): Layer
     
     fun `version`(): kotlin.String
     
@@ -1956,7 +2019,26 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
-    @Throws(CadException::class)override fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float): Layer {
+    @Throws(CadException::class)override fun `addEllipse`(`center`: Point2D, `majorAxisVec`: Point2D, `minorRatio`: kotlin.Double, `startAngleRad`: kotlin.Double, `endAngleRad`: kotlin.Double): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_add_ellipse(
+        it,
+        
+        FfiConverterTypePoint2D.lower(`center`),
+        FfiConverterTypePoint2D.lower(`majorAxisVec`),
+        FfiConverterDouble.lower(`minorRatio`),
+        FfiConverterDouble.lower(`startAngleRad`),
+        FfiConverterDouble.lower(`endAngleRad`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind): Layer {
             return FfiConverterTypeLayer.lift(
     callWithHandle {
     uniffiRustCallWithError(CadException) { _status ->
@@ -1965,7 +2047,8 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         
         FfiConverterString.lower(`name`),
         FfiConverterUInt.lower(`colorArgb`),
-        FfiConverterFloat.lower(`lineweightMm`),_status)
+        FfiConverterFloat.lower(`lineweightMm`),
+        FfiConverterTypeLineTypeKind.lower(`linetype`),_status)
 }
     }
     )
@@ -1982,6 +2065,21 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         
         FfiConverterTypePoint2D.lower(`start`),
         FfiConverterTypePoint2D.lower(`end`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `addPoint`(`position`: Point2D): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_add_point(
+        it,
+        
+        FfiConverterTypePoint2D.lower(`position`),_status)
 }
     }
     )
@@ -2021,6 +2119,22 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
+    @Throws(CadException::class)override fun `addSpline`(`fitPoints`: List<Point2D>, `closed`: kotlin.Boolean): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_add_spline(
+        it,
+        
+        FfiConverterSequenceTypePoint2D.lower(`fitPoints`),
+        FfiConverterBoolean.lower(`closed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CadException::class)override fun `addText`(`position`: Point2D, `content`: kotlin.String, `height`: kotlin.Double, `rotationRad`: kotlin.Double): kotlin.ULong {
             return FfiConverterULong.lift(
     callWithHandle {
@@ -2032,6 +2146,22 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterString.lower(`content`),
         FfiConverterDouble.lower(`height`),
         FfiConverterDouble.lower(`rotationRad`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `addXline`(`origin`: Point2D, `direction`: Point2D): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_add_xline(
+        it,
+        
+        FfiConverterTypePoint2D.lower(`origin`),
+        FfiConverterTypePoint2D.lower(`direction`),_status)
 }
     }
     )
@@ -2076,6 +2206,35 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterSequenceULong.lower(`ids`),
         FfiConverterDouble.lower(`dx`),
         FfiConverterDouble.lower(`dy`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `countEntitiesOnLayer`(`layerId`: kotlin.UInt): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_count_entities_on_layer(
+        it,
+        
+        FfiConverterUInt.lower(`layerId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `deleteLayerByName`(`name`: kotlin.String): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_delete_layer_by_name(
+        it,
+        
+        FfiConverterString.lower(`name`),_status)
 }
     }
     )
@@ -2340,8 +2499,8 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
-    @Throws(CadException::class)override fun `removeLayer`(`layerId`: kotlin.UInt)
-        = 
+    @Throws(CadException::class)override fun `removeLayer`(`layerId`: kotlin.UInt): kotlin.UInt {
+            return FfiConverterUInt.lift(
     callWithHandle {
     uniffiRustCallWithError(CadException) { _status ->
     UniffiLib.uniffi_cad_core_fn_method_cadengine_remove_layer(
@@ -2350,7 +2509,8 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterUInt.lower(`layerId`),_status)
 }
     }
-    
+    )
+    }
     
 
     override fun `resetDocument`()
@@ -2556,6 +2716,27 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
 }
     }
     
+    
+
+    
+    @Throws(CadException::class)override fun `updateLayerByName`(`oldName`: kotlin.String, `newName`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `visible`: kotlin.Boolean, `locked`: kotlin.Boolean): Layer {
+            return FfiConverterTypeLayer.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_update_layer_by_name(
+        it,
+        
+        FfiConverterString.lower(`oldName`),
+        FfiConverterString.lower(`newName`),
+        FfiConverterUInt.lower(`colorArgb`),
+        FfiConverterFloat.lower(`lineweightMm`),
+        FfiConverterTypeLineTypeKind.lower(`linetype`),
+        FfiConverterBoolean.lower(`visible`),
+        FfiConverterBoolean.lower(`locked`),_status)
+}
+    }
+    )
+    }
     
 
     override fun `version`(): kotlin.String {
@@ -2931,6 +3112,11 @@ data class Layer (
      */
     val `lineweightMm`: kotlin.Float
     , 
+    /**
+     * Standard linetype assigned to this layer.
+     */
+    val `linetype`: LineTypeKind
+    , 
     val `visible`: kotlin.Boolean
     , 
     val `locked`: kotlin.Boolean
@@ -2954,6 +3140,7 @@ public object FfiConverterTypeLayer: FfiConverterRustBuffer<Layer> {
             FfiConverterString.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterFloat.read(buf),
+            FfiConverterTypeLineTypeKind.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
         )
@@ -2964,6 +3151,7 @@ public object FfiConverterTypeLayer: FfiConverterRustBuffer<Layer> {
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterUInt.allocationSize(value.`colorArgb`) +
             FfiConverterFloat.allocationSize(value.`lineweightMm`) +
+            FfiConverterTypeLineTypeKind.allocationSize(value.`linetype`) +
             FfiConverterBoolean.allocationSize(value.`visible`) +
             FfiConverterBoolean.allocationSize(value.`locked`)
     )
@@ -2973,6 +3161,7 @@ public object FfiConverterTypeLayer: FfiConverterRustBuffer<Layer> {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterUInt.write(value.`colorArgb`, buf)
             FfiConverterFloat.write(value.`lineweightMm`, buf)
+            FfiConverterTypeLineTypeKind.write(value.`linetype`, buf)
             FfiConverterBoolean.write(value.`visible`, buf)
             FfiConverterBoolean.write(value.`locked`, buf)
     }
@@ -3027,7 +3216,7 @@ public object FfiConverterTypePoint2D: FfiConverterRustBuffer<Point2D> {
 data class RenderBuffer (
     /**
      * Flat array of world-space line segments: `[x1, y1, x2, y2, x1, y1, x2, y2, ...]`.
-     * Circles, arcs, rectangles, polylines, and dimension lines are tessellated here in Rust.
+     * Circles, arcs, rectangles, polylines, ellipses, splines, XLines, and dimension lines are tessellated here in Rust.
      */
     val `segments`: List<kotlin.Float>
     , 
@@ -3042,6 +3231,11 @@ data class RenderBuffer (
     val `segmentWidths`: List<kotlin.Float>
     , 
     /**
+     * One linetype code per segment: `0=Continuous`, `1=Dashed`, `2=Center`, `3=Hidden`, `4=DashDot`.
+     */
+    val `segmentLinetypes`: kotlin.ByteArray
+    , 
+    /**
      * One entity ID per line segment (`segments.len() / 4`).
      */
     val `segmentEntityIds`: List<kotlin.ULong>
@@ -3050,6 +3244,26 @@ data class RenderBuffer (
      * Bit flag per segment: `1` = selected, `0` = normal.
      */
     val `segmentSelected`: kotlin.ByteArray
+    , 
+    /**
+     * Flat world-space point entity markers: `[x, y, x, y, ...]`.
+     */
+    val `points`: List<kotlin.Float>
+    , 
+    /**
+     * One packed ARGB color per point marker (`points.len() / 2`).
+     */
+    val `pointColors`: List<kotlin.UInt>
+    , 
+    /**
+     * One entity ID per point marker (`points.len() / 2`).
+     */
+    val `pointEntityIds`: List<kotlin.ULong>
+    , 
+    /**
+     * Bit flag per point marker: `1` = selected, `0` = normal.
+     */
+    val `pointSelected`: kotlin.ByteArray
     , 
     /**
      * Culled text and dimension-value labels.
@@ -3089,6 +3303,11 @@ public object FfiConverterTypeRenderBuffer: FfiConverterRustBuffer<RenderBuffer>
             FfiConverterSequenceFloat.read(buf),
             FfiConverterSequenceUInt.read(buf),
             FfiConverterSequenceFloat.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterSequenceULong.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterSequenceFloat.read(buf),
+            FfiConverterSequenceUInt.read(buf),
             FfiConverterSequenceULong.read(buf),
             FfiConverterByteArray.read(buf),
             FfiConverterSequenceTypeTextPrimitive.read(buf),
@@ -3102,8 +3321,13 @@ public object FfiConverterTypeRenderBuffer: FfiConverterRustBuffer<RenderBuffer>
             FfiConverterSequenceFloat.allocationSize(value.`segments`) +
             FfiConverterSequenceUInt.allocationSize(value.`segmentColors`) +
             FfiConverterSequenceFloat.allocationSize(value.`segmentWidths`) +
+            FfiConverterByteArray.allocationSize(value.`segmentLinetypes`) +
             FfiConverterSequenceULong.allocationSize(value.`segmentEntityIds`) +
             FfiConverterByteArray.allocationSize(value.`segmentSelected`) +
+            FfiConverterSequenceFloat.allocationSize(value.`points`) +
+            FfiConverterSequenceUInt.allocationSize(value.`pointColors`) +
+            FfiConverterSequenceULong.allocationSize(value.`pointEntityIds`) +
+            FfiConverterByteArray.allocationSize(value.`pointSelected`) +
             FfiConverterSequenceTypeTextPrimitive.allocationSize(value.`texts`) +
             FfiConverterSequenceFloat.allocationSize(value.`selectedGrips`) +
             FfiConverterUInt.allocationSize(value.`totalEntities`) +
@@ -3114,8 +3338,13 @@ public object FfiConverterTypeRenderBuffer: FfiConverterRustBuffer<RenderBuffer>
             FfiConverterSequenceFloat.write(value.`segments`, buf)
             FfiConverterSequenceUInt.write(value.`segmentColors`, buf)
             FfiConverterSequenceFloat.write(value.`segmentWidths`, buf)
+            FfiConverterByteArray.write(value.`segmentLinetypes`, buf)
             FfiConverterSequenceULong.write(value.`segmentEntityIds`, buf)
             FfiConverterByteArray.write(value.`segmentSelected`, buf)
+            FfiConverterSequenceFloat.write(value.`points`, buf)
+            FfiConverterSequenceUInt.write(value.`pointColors`, buf)
+            FfiConverterSequenceULong.write(value.`pointEntityIds`, buf)
+            FfiConverterByteArray.write(value.`pointSelected`, buf)
             FfiConverterSequenceTypeTextPrimitive.write(value.`texts`, buf)
             FfiConverterSequenceFloat.write(value.`selectedGrips`, buf)
             FfiConverterUInt.write(value.`totalEntities`, buf)
@@ -3480,6 +3709,46 @@ public object FfiConverterTypeCadFileVersion: FfiConverterRustBuffer<CadFileVers
 
 
 /**
+ * Standard CAD linetypes supported in viewport rendering and DXF/DWG I/O.
+ */
+
+enum class LineTypeKind {
+    
+    CONTINUOUS,
+    DASHED,
+    CENTER,
+    HIDDEN,
+    DASH_DOT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLineTypeKind: FfiConverterRustBuffer<LineTypeKind> {
+    override fun read(buf: ByteBuffer) = try {
+        LineTypeKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: LineTypeKind) = 4UL
+
+    override fun write(value: LineTypeKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Supported OSNAP modes.
  */
 
@@ -3489,7 +3758,10 @@ enum class SnapKind {
     MIDPOINT,
     CENTER,
     INTERSECTION,
-    PERPENDICULAR;
+    PERPENDICULAR,
+    NODE,
+    QUADRANT,
+    NEAREST;
 
     
 

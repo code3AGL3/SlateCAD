@@ -18,17 +18,20 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.dp
 import com.s25cad.core.Point2D
 import com.s25cad.core.RenderBuffer
 import com.s25cad.core.SnapResult
 import com.s25cad.core.UnitSystem
 import com.s25cad.state.ActiveCommandState
+import com.s25cad.state.DraftingTool
 import com.s25cad.ui.theme.CadColors
 import com.s25cad.ui.viewport.DraftingOverlays.drawGrid
 import com.s25cad.ui.viewport.DraftingOverlays.drawRubberBand
@@ -41,6 +44,15 @@ private const val TWO_TO_ONE_GRACE_MS = 80L
 private const val MIN_PINCH_SPAN_PX = 12f
 private const val CANONICAL_TEXT_PX = 64f
 private const val MAX_TEXT_WRAP_CACHE_ENTRIES = 4096
+
+// Cached dash patterns matching Rust LineTypeKind::code(): 0=Continuous, 1=Dashed, 2=Center, 3=Hidden, 4=DashDot
+private val LinetypeEffects: Array<PathEffect?> = arrayOf(
+    null,
+    PathEffect.dashPathEffect(floatArrayOf(18f, 10f), 0f),
+    PathEffect.dashPathEffect(floatArrayOf(28f, 8f, 6f, 8f), 0f),
+    PathEffect.dashPathEffect(floatArrayOf(9f, 7f), 0f),
+    PathEffect.dashPathEffect(floatArrayOf(18f, 8f, 3f, 8f), 0f),
+)
 
 private data class TextWrapKey(
     val content: String,
@@ -142,11 +154,15 @@ fun CadViewport(
     onResolveDraftingPoint: (Point2D) -> Pair<Point2D, SnapResult?>,
     onHoverCoordsChanged: (Point2D?) -> Unit,
     onStylusCommit: (Point2D) -> Unit,
+    onRevcloudDragStart: (Point2D) -> Unit = {},
+    onRevcloudDragMove: (Point2D) -> Unit = {},
+    onRevcloudDragEnd: (Point2D) -> Unit = {},
     onStylusPrimaryButton: (Float, Float) -> Unit,
     onHoverExit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val currentViewport by rememberUpdatedState(viewport)
+    val currentCommand by rememberUpdatedState(command)
 
     var stylusScreenPos by remember { mutableStateOf<Offset?>(null) }
     var stylusEffectiveWorld by remember { mutableStateOf<Point2D?>(null) }
@@ -224,12 +240,34 @@ fun CadViewport(
 
                     when (action) {
                         MotionEvent.ACTION_HOVER_ENTER,
-                        MotionEvent.ACTION_HOVER_MOVE,
-                        MotionEvent.ACTION_DOWN,
-                        MotionEvent.ACTION_MOVE -> {
+                        MotionEvent.ACTION_HOVER_MOVE -> {
                             val raw = Offset(sx, sy)
                             stylusScreenPos = raw
                             val (eff, _) = onResolveDraftingPoint(vp.screenToWorld(raw.x, raw.y))
+                            stylusEffectiveWorld = eff
+                            onHoverCoordsChanged(eff)
+                            true
+                        }
+                        MotionEvent.ACTION_DOWN -> {
+                            val raw = Offset(sx, sy)
+                            stylusScreenPos = raw
+                            val rawWorld = vp.screenToWorld(raw.x, raw.y)
+                            if (currentCommand.tool == DraftingTool.REVCLOUD) {
+                                onRevcloudDragStart(rawWorld)
+                            }
+                            val (eff, _) = onResolveDraftingPoint(rawWorld)
+                            stylusEffectiveWorld = eff
+                            onHoverCoordsChanged(eff)
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val raw = Offset(sx, sy)
+                            stylusScreenPos = raw
+                            val rawWorld = vp.screenToWorld(raw.x, raw.y)
+                            if (currentCommand.tool == DraftingTool.REVCLOUD) {
+                                onRevcloudDragMove(rawWorld)
+                            }
+                            val (eff, _) = onResolveDraftingPoint(rawWorld)
                             stylusEffectiveWorld = eff
                             onHoverCoordsChanged(eff)
                             true
@@ -241,7 +279,11 @@ fun CadViewport(
                         }
                         MotionEvent.ACTION_UP -> {
                             val rawWorld = vp.screenToWorld(sx, sy)
-                            onStylusCommit(rawWorld)
+                            if (currentCommand.tool == DraftingTool.REVCLOUD) {
+                                onRevcloudDragEnd(rawWorld)
+                            } else {
+                                onStylusCommit(rawWorld)
+                            }
                             val (eff, _) = onResolveDraftingPoint(rawWorld)
                             stylusEffectiveWorld = eff
                             onHoverCoordsChanged(eff)
@@ -331,6 +373,7 @@ fun CadViewport(
                 val segs = renderBuffer.segments
                 val colors = renderBuffer.segmentColors
                 val widths = renderBuffer.segmentWidths
+                val linetypes = renderBuffer.segmentLinetypes
                 val selectedFlags = renderBuffer.segmentSelected
                 val count = colors.size
 
@@ -348,6 +391,8 @@ fun CadViewport(
                     } else {
                         (widths[i] * 2.8f).coerceIn(1.4f, 7f)
                     }
+                    val ltIdx = linetypes.getOrNull(i)?.toInt()?.coerceIn(0, LinetypeEffects.lastIndex) ?: 0
+                    val dashEffect = LinetypeEffects[ltIdx]
 
                     drawLine(
                         color = argb,
@@ -355,7 +400,25 @@ fun CadViewport(
                         end = Offset(sx2, sy2),
                         strokeWidth = strokePx,
                         cap = StrokeCap.Round,
+                        pathEffect = dashEffect,
                     )
+                }
+
+                // Point entities rendered as crisp fixed-screen-size 6.dp crosshairs (+) with center dot.
+                val pts = renderBuffer.points
+                val ptColors = renderBuffer.pointColors
+                val ptSelected = renderBuffer.pointSelected
+                val ptHalf = 3.dp.toPx()
+                val ptDotR = 1.4.dp.toPx()
+                val ptStroke = 1.3.dp.toPx()
+                for (i in ptColors.indices) {
+                    val base = i * 2
+                    val px = viewport.worldToScreenX(pts[base].toDouble())
+                    val py = viewport.worldToScreenY(pts[base + 1].toDouble())
+                    val col = if (ptSelected[i] != 0.toByte()) CadColors.AccentCyan else Color(ptColors[i].toInt())
+                    drawLine(col, Offset(px - ptHalf, py), Offset(px + ptHalf, py), strokeWidth = ptStroke)
+                    drawLine(col, Offset(px, py - ptHalf), Offset(px, py + ptHalf), strokeWidth = ptStroke)
+                    drawCircle(col, radius = ptDotR, center = Offset(px, py))
                 }
 
                 // Text & dimension values: zoom-invariant layout measured & cached at CANONICAL_TEXT_PX
