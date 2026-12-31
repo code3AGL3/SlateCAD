@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.s25cad.core.Point2D
 import com.s25cad.core.RenderBuffer
+import com.s25cad.core.SnapKind
 import com.s25cad.core.SnapResult
 import com.s25cad.core.UnitSystem
 import com.s25cad.state.ActiveCommandState
@@ -37,10 +39,13 @@ import com.s25cad.ui.theme.CadColors
 import com.s25cad.ui.viewport.DraftingOverlays.drawBlockGhostPreview
 import com.s25cad.ui.viewport.DraftingOverlays.drawGrid
 import com.s25cad.ui.viewport.DraftingOverlays.drawHatchPreview
+import com.s25cad.ui.viewport.DraftingOverlays.drawOtrackOverlay
+import com.s25cad.ui.viewport.DraftingOverlays.drawPolarTrackingRay
 import com.s25cad.ui.viewport.DraftingOverlays.drawRubberBand
 import com.s25cad.ui.viewport.DraftingOverlays.drawSelectionBox
 import com.s25cad.ui.viewport.DraftingOverlays.drawStylusCrosshair
 import com.s25cad.ui.viewport.DraftingOverlays.drawUcsIcon
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.hypot
 
@@ -162,7 +167,15 @@ fun CadViewport(
     activeSnap: SnapResult?,
     units: UnitSystem,
     showGrid: Boolean,
+    showLineweights: Boolean = false,
+    dynInputEnabled: Boolean = true,
+    polarSnapAngleDeg: Double? = null,
+    otrackEnabled: Boolean = false,
+    acquiredSnapPoints: List<Point2D> = emptyList(),
+    activeTrackRays: List<Pair<Point2D, Point2D>> = emptyList(),
+    otrackIntersection: Point2D? = null,
     canDrawWithFinger: Boolean = false,
+    onDwellOtrackPoint: (Point2D) -> Unit = {},
     onStylusActivityDetected: () -> Unit = {},
     onViewportSized: (Float, Float) -> Unit,
     onPanBy: (Float, Float) -> Unit,
@@ -182,11 +195,32 @@ fun CadViewport(
     val currentCommand by rememberUpdatedState(command)
     val currentSelectedCount by rememberUpdatedState(selectedCount)
     val currentCanFingerDraw by rememberUpdatedState(canDrawWithFinger)
+    val currentOnDwellOtrack by rememberUpdatedState(onDwellOtrackPoint)
     val selectionDragThresholdPx = with(LocalDensity.current) { 10.dp.toPx() }
+    val densityPx = LocalDensity.current.density
 
     var stylusScreenPos by remember { mutableStateOf<Offset?>(null) }
     var stylusEffectiveWorld by remember { mutableStateOf<Point2D?>(null) }
     var stylusButtonDown by remember { mutableStateOf(false) }
+
+    // OTRACK point acquisition dwell timer (~300ms stylus hover, ~350ms 1-finger draw)
+    val acquirableSnap = activeSnap?.takeIf {
+        it.kind in setOf(
+            SnapKind.ENDPOINT,
+            SnapKind.MIDPOINT,
+            SnapKind.CENTER,
+            SnapKind.INTERSECTION,
+            SnapKind.QUADRANT,
+            SnapKind.NODE,
+            SnapKind.INSERTION,
+        )
+    }
+    LaunchedEffect(otrackEnabled, acquirableSnap?.point?.x, acquirableSnap?.point?.y, acquirableSnap?.kind, canDrawWithFinger) {
+        if (!otrackEnabled || acquirableSnap == null) return@LaunchedEffect
+        val dwellMs = if (canDrawWithFinger) 350L else 300L
+        delay(dwellMs)
+        currentOnDwellOtrack(acquirableSnap.point)
+    }
 
     // Live Blue Window / Green Crossing drag-box state (works for S Pen and 1-finger draw mode)
     var selBoxStartScreen by remember { mutableStateOf<Offset?>(null) }
@@ -581,9 +615,15 @@ fun CadViewport(
                     val isSel = selectedFlags[i] != 0.toByte()
                     val argb = if (isSel) CadColors.AccentCyan else Color(colors[i].toInt())
                     val strokePx = if (isSel) {
-                        (widths[i] * 3.8f).coerceIn(3.2f, 9f)
+                        if (showLineweights) {
+                            (lineweightToDp(widths[i]) * densityPx + 1.4f).coerceIn(3.2f, 12f)
+                        } else {
+                            2.8f
+                        }
+                    } else if (showLineweights) {
+                        lineweightToDp(widths[i]) * densityPx
                     } else {
-                        (widths[i] * 2.8f).coerceIn(1.4f, 7f)
+                        1.35f
                     }
                     val ltIdx = linetypes.getOrNull(i)?.toInt()?.coerceIn(0, LinetypeEffects.lastIndex) ?: 0
                     val dashEffect = LinetypeEffects[ltIdx]
@@ -721,16 +761,33 @@ fun CadViewport(
                 drawSelectionBox(boxStart, boxCurrent)
             }
 
-            // 4. S Pen hover crosshair + OSNAP marker + coordinate readout
+            // 3.8 Object Snap Tracking (OTRACK) markers, alignment rays, and ray-intersection glyph
+            if (otrackEnabled && (acquiredSnapPoints.isNotEmpty() || activeTrackRays.isNotEmpty() || otrackIntersection != null)) {
+                drawOtrackOverlay(
+                    vp = viewport,
+                    acquiredPoints = acquiredSnapPoints,
+                    activeRays = activeTrackRays,
+                    intersection = otrackIntersection,
+                )
+            }
+
+            // 4. S Pen / finger-draw crosshair + POLAR ray + OSNAP marker + DYN HUD
             val rawPos = stylusScreenPos
             if (rawPos != null && effWorld != null) {
+                val basePt = command.basePoint
+                if (polarSnapAngleDeg != null && basePt != null) {
+                    drawPolarTrackingRay(viewport, basePt, polarSnapAngleDeg, rawPos)
+                }
                 drawStylusCrosshair(
                     vp = viewport,
                     rawScreen = rawPos,
                     effectiveWorld = effWorld,
                     snap = activeSnap,
                     units = units,
-                    basePoint = command.basePoint,
+                    basePoint = basePt,
+                    dynInputEnabled = dynInputEnabled,
+                    command = command,
+                    polarSnapAngleDeg = polarSnapAngleDeg,
                 )
             }
 
@@ -738,6 +795,13 @@ fun CadViewport(
             drawUcsIcon()
         }
     }
+}
+
+/** Map CAD lineweight (mm) cleanly to dp (`0.09 mm` -> `1.0.dp` up to `1.00 mm` -> `4.2.dp`). */
+private fun lineweightToDp(mm: Float): Float {
+    val clamped = mm.coerceIn(0.09f, 1.00f)
+    val t = (clamped - 0.09f) / (1.00f - 0.09f)
+    return 1.0f + t * 3.2f
 }
 
 private fun wrapTextLines(content: String, maxWidthPx: Float, paint: Paint): List<String> {

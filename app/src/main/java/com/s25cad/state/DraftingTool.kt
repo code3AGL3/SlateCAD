@@ -1,9 +1,15 @@
 package com.s25cad.state
 
+import com.s25cad.core.AngularDimPreview
 import com.s25cad.core.HatchBoundary
 import com.s25cad.core.HatchPattern
 import com.s25cad.core.HatchPreview
 import com.s25cad.core.Point2D
+
+enum class AngularDimMode(val shortLabel: String) {
+    SELECT_ENTITIES("Line/Arc"),
+    THREE_POINT("3-Point"),
+}
 
 enum class ToolGroup(val label: String) {
     SELECT("Select"),
@@ -80,6 +86,7 @@ enum class DraftingTool(
     // Annotate tools
     DIM_LINEAR("Dim Lin", ToolGroup.ANNOTATE, "Tap first extension origin"),
     DIM_ALIGNED("Dim Aln", ToolGroup.ANNOTATE, "Tap first extension origin"),
+    DIM_ANGULAR("Dim Ang", ToolGroup.ANNOTATE, "Select arc or first line (Enter for 3-Point)"),
 }
 
 enum class NumericInputMode(val label: String, val unitSuffix: String) {
@@ -152,6 +159,10 @@ data class ActiveCommandState(
     val polygonCircumscribed: Boolean = false,
     val revcloudArcLength: Double? = null,
     val revcloudDragPoints: List<Point2D> = emptyList(),
+    val angularDimMode: AngularDimMode = AngularDimMode.SELECT_ENTITIES,
+    val angularEntity1Id: ULong? = null,
+    val angularEntity2Id: ULong? = null,
+    val angularPreview: AngularDimPreview? = null,
     val statusPrompt: String = DraftingTool.SELECT.shortHint,
 ) {
     val basePoint: Point2D? get() = points.lastOrNull()

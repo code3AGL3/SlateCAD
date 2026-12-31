@@ -1018,5 +1018,149 @@ fn select_in_rect_window_vs_crossing_and_layer_filters() {
     assert_eq!(cr2, vec![crossing_line]);
 }
 
+#[test]
+fn angular_dimension_2ln_3pt_arc_explode_transforms_and_round_trip() {
+    let mut doc = CadDocument2D::new();
+
+    // 1. Two non-touching lines that intersect virtually at (0, 0).
+    let l1 = doc
+        .add_line(Point2D::new(10.0, 0.0), Point2D::new(30.0, 0.0))
+        .unwrap();
+    let l2 = doc
+        .add_line(Point2D::new(0.0, 10.0), Point2D::new(0.0, 30.0))
+        .unwrap();
+
+    // Quadrant selection via arc_point (all 4 quadrants of perpendicular lines are 90°).
+    let q1 = doc
+        .resolve_angular_dim_from_entities(l1, l2, Point2D::new(15.0, 15.0))
+        .expect("should resolve 2-line angular dim in Q1");
+    assert!((q1.angle_deg - 90.0).abs() < 1e-3);
+    assert_eq!(q1.label, "90°");
+    assert!(q1.vertex.dist(Point2D::new(0.0, 0.0)) < 1e-6);
+
+    // Non-orthogonal virtual lines: y=0 and y=x (45° in Q1/Q3, 135° in Q2/Q4).
+    let l3 = doc
+        .add_line(Point2D::new(10.0, 10.0), Point2D::new(25.0, 25.0))
+        .unwrap();
+    let acute = doc
+        .resolve_angular_dim_from_entities(l1, l3, Point2D::new(20.0, 5.0))
+        .unwrap();
+    assert!((acute.angle_deg - 45.0).abs() < 1e-3);
+    let obtuse = doc
+        .resolve_angular_dim_from_entities(l1, l3, Point2D::new(-5.0, 15.0))
+        .unwrap();
+    assert!((obtuse.angle_deg - 135.0).abs() < 1e-3);
+
+    let d_2ln = doc
+        .add_angular_dimension(
+            acute.vertex,
+            acute.arm1,
+            acute.arm2,
+            acute.arc_point,
+            true,
+            "".into(),
+            2.0,
+        )
+        .unwrap();
+    let props_2ln = doc.entities.get(&d_2ln).unwrap().to_properties();
+    assert_eq!(props_2ln.kind_name, "Angular Dimension");
+    assert!((props_2ln.length_or_area - 45.0).abs() < 1e-2);
+    assert_eq!(props_2ln.text_content.as_deref(), Some("45°"));
+
+    // 2. 3-point angular dim: acute (90°) and reflex (270°).
+    let d_acute = doc
+        .add_angular_dimension(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(20.0, 0.0),
+            Point2D::new(0.0, 20.0),
+            Point2D::new(10.0, 10.0),
+            false,
+            "".into(),
+            2.0,
+        )
+        .unwrap();
+    let p_ac = doc.entities.get(&d_acute).unwrap().to_properties();
+    assert!((p_ac.length_or_area - 90.0).abs() < 1e-2);
+
+    let d_reflex = doc
+        .add_angular_dimension(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(20.0, 0.0),
+            Point2D::new(0.0, 20.0),
+            Point2D::new(-10.0, -10.0),
+            false,
+            "".into(),
+            2.0,
+        )
+        .unwrap();
+    let p_rf = doc.entities.get(&d_reflex).unwrap().to_properties();
+    assert!((p_rf.length_or_area - 270.0).abs() < 1e-2);
+    assert_eq!(p_rf.text_content.as_deref(), Some("270°"));
+
+    // 3. Single-Arc angular dim mode.
+    let arc_id = doc
+        .add_arc(Point2D::new(50.0, 50.0), 15.0, 0.0, std::f64::consts::FRAC_PI_3)
+        .unwrap();
+    let arc_dim_prev = doc
+        .resolve_angular_dim_from_entities(arc_id, 0, Point2D::new(70.0, 55.0))
+        .expect("should resolve single-arc angular dim");
+    assert!((arc_dim_prev.angle_deg - 60.0).abs() < 1e-2);
+    assert_eq!(arc_dim_prev.label, "60°");
+
+    // 4. Render emits exactly ONE label per angular dim and hit-test hits the arc.
+    let buf = doc.build_render_buffer(Bounds2D::new(-50.0, -50.0, 100.0, 100.0), 0.25);
+    let reflex_labels: Vec<_> = buf.texts.iter().filter(|t| t.entity_id == d_reflex).collect();
+    assert_eq!(reflex_labels.len(), 1);
+    assert_eq!(reflex_labels[0].content, "270°");
+    let r = (10.0f64).hypot(10.0);
+    let hit = doc.hit_test(Point2D::new(-r, 0.0), 1.5);
+    assert_eq!(hit, Some(d_reflex));
+
+    // 5. DXF & DWG round-trip preserves angular dimensions.
+    for (path, force_dxf) in [
+        ("/tmp/s25cad_angdim_rt.dxf", true),
+        ("/tmp/s25cad_angdim_rt.dwg", false),
+    ] {
+        doc.save_file(path, CadFileVersion::R2018, force_dxf).unwrap();
+        let mut loaded = CadDocument2D::new();
+        loaded.load_file(path).unwrap();
+        let ang_count = loaded
+            .entities
+            .values()
+            .filter(|e| {
+                matches!(
+                    &e.geometry,
+                    cad_core::EntityGeometry::Dimension {
+                        angular: Some(_),
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(ang_count, 3, "expected 3 angular dims after round-trip in {path}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    // 6. Move, Rotate, Scale preserve angle measurement; Explode creates Arc + Lines + Text.
+    doc.move_entities(&[d_acute], 10.0, 5.0).unwrap();
+    doc.rotate_entities(&[d_acute], Point2D::new(10.0, 5.0), std::f64::consts::FRAC_PI_4)
+        .unwrap();
+    doc.scale_entities(&[d_acute], Point2D::new(10.0, 5.0), 2.0).unwrap();
+    let p_after = doc.entities.get(&d_acute).unwrap().to_properties();
+    assert!((p_after.length_or_area - 90.0).abs() < 1e-2);
+
+    let exploded = doc.explode_entities(&[d_acute]).unwrap();
+    assert!(exploded.len() >= 4);
+    assert!(exploded
+        .iter()
+        .any(|id| matches!(doc.entities.get(id).unwrap().geometry, cad_core::EntityGeometry::Arc { .. })));
+    assert!(exploded
+        .iter()
+        .any(|id| matches!(doc.entities.get(id).unwrap().geometry, cad_core::EntityGeometry::Text { .. })));
+    assert!(doc.undo());
+    assert!(doc.entities.contains_key(&d_acute));
+}
+
+
 
 

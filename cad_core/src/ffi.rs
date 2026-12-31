@@ -297,6 +297,56 @@ impl CadEngine {
             .add_dimension(p1, p2, dim_line_point, aligned, text_height)
     }
 
+    pub fn add_angular_dimension(
+        &self,
+        vertex: Point2D,
+        arm1: Point2D,
+        arm2: Point2D,
+        arc_point: Point2D,
+        two_line: bool,
+        text_override: String,
+        text_height: f64,
+    ) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_angular_dimension(
+            vertex,
+            arm1,
+            arm2,
+            arc_point,
+            two_line,
+            text_override,
+            text_height,
+        )
+    }
+
+    pub fn preview_angular_dimension(
+        &self,
+        vertex: Point2D,
+        arm1: Point2D,
+        arm2: Point2D,
+        arc_point: Point2D,
+        two_line: bool,
+    ) -> Option<crate::document::AngularDimPreview> {
+        self.doc.lock().unwrap().preview_angular_dimension(
+            vertex,
+            arm1,
+            arm2,
+            arc_point,
+            two_line,
+        )
+    }
+
+    pub fn resolve_angular_dim_from_entities(
+        &self,
+        id1: u64,
+        id2: u64,
+        arc_point: Point2D,
+    ) -> Option<crate::document::AngularDimPreview> {
+        self.doc
+            .lock()
+            .unwrap()
+            .resolve_angular_dim_from_entities(id1, id2, arc_point)
+    }
+
     pub fn add_xline(&self, origin: Point2D, direction: Point2D) -> Result<u64, CadError> {
         self.doc.lock().unwrap().add_xline(origin, direction)
     }

@@ -181,6 +181,7 @@ pub fn transform_block_child(
             aligned,
             text_override,
             text_height,
+            angular,
             ..
         } => EntityGeometry::Dimension {
             p1: pt(*p1),
@@ -190,6 +191,13 @@ pub fn transform_block_child(
             text_override: text_override.clone(),
             text_height: (*text_height * sy.abs()).max(0.001),
             block_cache: None,
+            angular: angular.as_ref().map(|a| crate::entity::AngularDimData {
+                vertex: pt(a.vertex),
+                arm1: pt(a.arm1),
+                arm2: pt(a.arm2),
+                arc_point: pt(a.arc_point),
+                two_line: a.two_line,
+            }),
         },
         EntityGeometry::XLine { origin, direction } => {
             let dir = geometry::normalize_dir(transform_block_vec(*direction, sx, sy, rotation_rad))

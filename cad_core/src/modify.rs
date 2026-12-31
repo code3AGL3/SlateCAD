@@ -58,6 +58,7 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             text_override,
             text_height,
             block_cache,
+            angular,
         } => EntityGeometry::Dimension {
             p1: p1.add(dx, dy),
             p2: p2.add(dx, dy),
@@ -66,6 +67,13 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             text_override: text_override.clone(),
             text_height: *text_height,
             block_cache: block_cache.as_ref().map(|c| translate_dim_cache(c, dx, dy)),
+            angular: angular.as_ref().map(|a| crate::entity::AngularDimData {
+                vertex: a.vertex.add(dx, dy),
+                arm1: a.arm1.add(dx, dy),
+                arm2: a.arm2.add(dx, dy),
+                arc_point: a.arc_point.add(dx, dy),
+                two_line: a.two_line,
+            }),
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: origin.add(dx, dy),
@@ -193,6 +201,7 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             text_override,
             text_height,
             block_cache,
+            angular,
         } => EntityGeometry::Dimension {
             p1: geometry::rotate_point(*p1, center, angle_rad),
             p2: geometry::rotate_point(*p2, center, angle_rad),
@@ -203,6 +212,13 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             block_cache: block_cache
                 .as_ref()
                 .map(|c| rotate_dim_cache(c, center, angle_rad)),
+            angular: angular.as_ref().map(|a| crate::entity::AngularDimData {
+                vertex: geometry::rotate_point(a.vertex, center, angle_rad),
+                arm1: geometry::rotate_point(a.arm1, center, angle_rad),
+                arm2: geometry::rotate_point(a.arm2, center, angle_rad),
+                arc_point: geometry::rotate_point(a.arc_point, center, angle_rad),
+                two_line: a.two_line,
+            }),
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: geometry::rotate_point(*origin, center, angle_rad),
@@ -340,6 +356,7 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             text_override,
             text_height,
             block_cache,
+            angular,
         } => EntityGeometry::Dimension {
             p1: geometry::mirror_point(*p1, a, b),
             p2: geometry::mirror_point(*p2, a, b),
@@ -348,6 +365,13 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             text_override: text_override.clone(),
             text_height: *text_height,
             block_cache: block_cache.as_ref().map(|c| mirror_dim_cache(c, a, b)),
+            angular: angular.as_ref().map(|ang| crate::entity::AngularDimData {
+                vertex: geometry::mirror_point(ang.vertex, a, b),
+                arm1: geometry::mirror_point(ang.arm1, a, b),
+                arm2: geometry::mirror_point(ang.arm2, a, b),
+                arc_point: geometry::mirror_point(ang.arc_point, a, b),
+                two_line: ang.two_line,
+            }),
         },
         EntityGeometry::XLine { origin, direction } => {
             let p2 = origin.add(direction.x, direction.y);
@@ -1103,6 +1127,7 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             aligned,
             text_override,
             text_height,
+            angular,
             ..
         } => EntityGeometry::Dimension {
             p1: scale_point(*p1, base, f),
@@ -1112,6 +1137,13 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             text_override: text_override.clone(),
             text_height: (*text_height * f).max(0.001),
             block_cache: None,
+            angular: angular.as_ref().map(|a| crate::entity::AngularDimData {
+                vertex: scale_point(a.vertex, base, f),
+                arm1: scale_point(a.arm1, base, f),
+                arm2: scale_point(a.arm2, base, f),
+                arc_point: scale_point(a.arc_point, base, f),
+                two_line: a.two_line,
+            }),
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: scale_point(*origin, base, f),
@@ -1311,26 +1343,60 @@ pub fn stretch_entity(
             text_override,
             text_height,
             block_cache,
+            angular,
         } => {
-            let (np1, m1) = stretch_pt(*p1, crossing, dx, dy);
-            let (np2, m2) = stretch_pt(*p2, crossing, dx, dy);
-            let (nd, md) = stretch_pt(*dim_line_point, crossing, dx, dy);
-            moved_any = m1 || m2 || md;
-            let new_cache = if m1 && m2 && md {
-                block_cache.as_ref().map(|c| translate_dim_cache(c, dx, dy))
-            } else if moved_any {
-                None
+            if let Some(ang) = angular {
+                let (nv, mv) = stretch_pt(ang.vertex, crossing, dx, dy);
+                let (na1, m1) = stretch_pt(ang.arm1, crossing, dx, dy);
+                let (na2, m2) = stretch_pt(ang.arm2, crossing, dx, dy);
+                let (narc, ma) = stretch_pt(ang.arc_point, crossing, dx, dy);
+                moved_any = mv || m1 || m2 || ma;
+                let all_moved = mv && m1 && m2 && ma;
+                let new_cache = if all_moved {
+                    block_cache.as_ref().map(|c| translate_dim_cache(c, dx, dy))
+                } else if moved_any {
+                    None
+                } else {
+                    block_cache.clone()
+                };
+                EntityGeometry::Dimension {
+                    p1: nv,
+                    p2: na1,
+                    dim_line_point: narc,
+                    aligned: *aligned,
+                    text_override: text_override.clone(),
+                    text_height: *text_height,
+                    block_cache: new_cache,
+                    angular: Some(crate::entity::AngularDimData {
+                        vertex: nv,
+                        arm1: na1,
+                        arm2: na2,
+                        arc_point: narc,
+                        two_line: ang.two_line,
+                    }),
+                }
             } else {
-                block_cache.clone()
-            };
-            EntityGeometry::Dimension {
-                p1: np1,
-                p2: np2,
-                dim_line_point: nd,
-                aligned: *aligned,
-                text_override: text_override.clone(),
-                text_height: *text_height,
-                block_cache: new_cache,
+                let (np1, m1) = stretch_pt(*p1, crossing, dx, dy);
+                let (np2, m2) = stretch_pt(*p2, crossing, dx, dy);
+                let (nd, md) = stretch_pt(*dim_line_point, crossing, dx, dy);
+                moved_any = m1 || m2 || md;
+                let new_cache = if m1 && m2 && md {
+                    block_cache.as_ref().map(|c| translate_dim_cache(c, dx, dy))
+                } else if moved_any {
+                    None
+                } else {
+                    block_cache.clone()
+                };
+                EntityGeometry::Dimension {
+                    p1: np1,
+                    p2: np2,
+                    dim_line_point: nd,
+                    aligned: *aligned,
+                    text_override: text_override.clone(),
+                    text_height: *text_height,
+                    block_cache: new_cache,
+                    angular: None,
+                }
             }
         }
         EntityGeometry::XLine { origin, direction } => {
@@ -1897,6 +1963,7 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
             text_override,
             text_height,
             block_cache,
+            angular,
         } => {
             let mut out = Vec::new();
             if let Some(cache) = block_cache {
@@ -1915,6 +1982,45 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                         h_align: lbl.h_align,
                         v_align: lbl.v_align,
                         wrap_width: lbl.wrap_width,
+                    });
+                }
+            } else if let Some(ang) = angular {
+                if let Some(comp) = geometry::compute_angular_dim(
+                    ang.vertex,
+                    ang.arm1,
+                    ang.arm2,
+                    ang.arc_point,
+                    ang.two_line,
+                    *text_height * 0.25,
+                    *text_height * 0.7,
+                    *text_height,
+                    text_override.as_deref(),
+                ) {
+                    out.push(EntityGeometry::Line {
+                        start: comp.ext1.0,
+                        end: comp.ext1.1,
+                    });
+                    out.push(EntityGeometry::Line {
+                        start: comp.ext2.0,
+                        end: comp.ext2.1,
+                    });
+                    out.push(EntityGeometry::Arc {
+                        center: comp.vertex,
+                        radius: comp.radius,
+                        start_angle: comp.start_angle,
+                        end_angle: geometry::normalize_angle(comp.start_angle + comp.sweep_angle),
+                    });
+                    for (a, b) in comp.arrow_segments {
+                        out.push(EntityGeometry::Line { start: a, end: b });
+                    }
+                    out.push(EntityGeometry::Text {
+                        position: comp.label_pos,
+                        content: comp.label,
+                        height: *text_height,
+                        rotation_rad: comp.label_rot_rad,
+                        h_align: 1,
+                        v_align: 0,
+                        wrap_width: 0.0,
                     });
                 }
             } else {

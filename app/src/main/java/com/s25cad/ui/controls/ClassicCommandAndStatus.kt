@@ -22,6 +22,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -58,20 +60,36 @@ fun ClassicCommandAndStatus(
     hoverWorldCoords: Point2D?,
     isLandscape: Boolean,
     showGrid: Boolean,
+    gridSnapEnabled: Boolean = false,
+    gridSnapSpacing: Double = 1.0,
     orthoEnabled: Boolean,
+    polarEnabled: Boolean = false,
+    polarIncrementDeg: Double = 45.0,
     osnapEnabled: Boolean,
+    otrackEnabled: Boolean = false,
+    dynInputEnabled: Boolean = true,
+    showLineweights: Boolean = false,
     fingerDrawEnabled: Boolean,
     isSPenOut: Boolean,
     onSubmitCommand: (String) -> Unit,
     onToggleGrid: () -> Unit,
+    onToggleGridSnap: () -> Unit = {},
+    onSetGridSnapSpacing: (Double) -> Unit = {},
     onToggleOrtho: () -> Unit,
+    onTogglePolar: () -> Unit = {},
+    onSetPolarIncrementDeg: (Double) -> Unit = {},
     onToggleOsnap: () -> Unit,
+    onToggleOtrack: () -> Unit = {},
+    onToggleDynInput: () -> Unit = {},
+    onToggleLineweights: () -> Unit = {},
     onToggleFingerDraw: () -> Unit,
     onComingSoon: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var inputText by remember { mutableStateOf("") }
     var historyExpanded by remember(isLandscape) { mutableStateOf(!isLandscape) }
+    var showSnapMenu by remember { mutableStateOf(false) }
+    var showPolarMenu by remember { mutableStateOf(false) }
     val statusScroll = rememberScrollState()
 
     val activePrompt = when {
@@ -221,14 +239,91 @@ fun ClassicCommandAndStatus(
                 modifier = Modifier.padding(end = 6.dp),
             )
 
-            StatusToggleButton("SNAP", "Snap Grid — Coming soon", active = false, placeholder = true) { onComingSoon("SNAP") }
+            val snapStepStr = if (gridSnapSpacing >= 1.0 && gridSnapSpacing % 1.0 == 0.0) {
+                gridSnapSpacing.toInt().toString()
+            } else {
+                gridSnapSpacing.toString()
+            }
+            Box {
+                StatusToggleButton(
+                    label = "SNAP",
+                    tooltip = "Grid Snap ($snapStepStr) · Long-press for spacing",
+                    active = gridSnapEnabled,
+                    placeholder = false,
+                    onClick = onToggleGridSnap,
+                    onLongClick = { showSnapMenu = true },
+                )
+                DropdownMenu(
+                    expanded = showSnapMenu,
+                    onDismissRequest = { showSnapMenu = false },
+                    modifier = Modifier.background(CadColors.SurfaceElevated),
+                ) {
+                    GridSnapPresets.forEach { step ->
+                        val stepLabel = if (step >= 1.0 && step % 1.0 == 0.0) step.toInt().toString() else step.toString()
+                        val selected = kotlin.math.abs(gridSnapSpacing - step) < 1e-6
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (selected) "✓  $stepLabel" else "    $stepLabel",
+                                    color = if (selected) CadColors.AccentCyan else CadColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            },
+                            onClick = {
+                                onSetGridSnapSpacing(step)
+                                showSnapMenu = false
+                            },
+                        )
+                    }
+                }
+            }
             StatusToggleButton("GRID", "Toggle Grid Display (GRID)", active = showGrid, placeholder = false, onClick = onToggleGrid)
             StatusToggleButton("ORTHO", "Toggle Ortho Mode (ORTHO)", active = orthoEnabled, placeholder = false, onClick = onToggleOrtho)
-            StatusToggleButton("POLAR", "Polar Tracking — Coming soon", active = false, placeholder = true) { onComingSoon("POLAR") }
+            Box {
+                StatusToggleButton(
+                    label = "POLAR",
+                    tooltip = "Polar Tracking (${polarIncrementDeg.toInt()}°) · Long-press for angle",
+                    active = polarEnabled,
+                    placeholder = false,
+                    onClick = onTogglePolar,
+                    onLongClick = { showPolarMenu = true },
+                )
+                DropdownMenu(
+                    expanded = showPolarMenu,
+                    onDismissRequest = { showPolarMenu = false },
+                    modifier = Modifier.background(CadColors.SurfaceElevated),
+                ) {
+                    PolarAnglePresets.forEach { deg ->
+                        val selected = kotlin.math.abs(polarIncrementDeg - deg) < 1e-6
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (selected) "✓  ${deg.toInt()}°" else "    ${deg.toInt()}°",
+                                    color = if (selected) CadColors.AccentCyan else CadColors.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            },
+                            onClick = {
+                                onSetPolarIncrementDeg(deg)
+                                showPolarMenu = false
+                            },
+                        )
+                    }
+                }
+            }
             StatusToggleButton("OSNAP", "Toggle Object Snap (OSNAP)", active = osnapEnabled, placeholder = false, onClick = onToggleOsnap)
-            StatusToggleButton("OTRACK", "Object Snap Tracking — Coming soon", active = false, placeholder = true) { onComingSoon("OTRACK") }
-            StatusToggleButton("DYN", "Dynamic Input — Coming soon", active = false, placeholder = true) { onComingSoon("DYN") }
-            StatusToggleButton("LWT", "Lineweight Display — Coming soon", active = false, placeholder = true) { onComingSoon("LWT") }
+            StatusToggleButton(
+                label = "OTRACK",
+                tooltip = if (otrackEnabled && !osnapEnabled) "Object Snap Tracking (turn ON OSNAP)" else "Toggle Object Snap Tracking (OTRACK)",
+                active = otrackEnabled && osnapEnabled,
+                placeholder = false,
+                amberLocked = otrackEnabled && !osnapEnabled,
+                onClick = onToggleOtrack,
+            )
+            StatusToggleButton("DYN", "Toggle Dynamic Input HUD (DYN)", active = dynInputEnabled, placeholder = false, onClick = onToggleDynInput)
+            StatusToggleButton("LWT", "Show/Hide Lineweight (LWT)", active = showLineweights, placeholder = false, onClick = onToggleLineweights)
             val fingerLocked = fingerDrawEnabled && isSPenOut
             val fingerActive = fingerDrawEnabled && !isSPenOut
             val fingerLabel = when {
@@ -260,6 +355,7 @@ private fun StatusToggleButton(
     active: Boolean,
     placeholder: Boolean,
     amberLocked: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val fgColor = when {
@@ -279,6 +375,7 @@ private fun StatusToggleButton(
         dimmed = placeholder || amberLocked,
         cornerRadiusDp = 2,
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = Modifier
             .height(20.dp)
             .background(

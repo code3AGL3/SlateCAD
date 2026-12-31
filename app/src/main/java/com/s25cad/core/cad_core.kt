@@ -733,6 +733,8 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_cad_core_checksum_method_cadengine_add_angular_dimension(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_arc(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_arc_three_point(
@@ -835,6 +837,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_offset_entity(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_preview_angular_dimension(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_preview_block_insert(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_preview_hatch_boundaries(
@@ -846,6 +850,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cad_core_checksum_method_cadengine_remove_layer(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_reset_document(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_resolve_angular_dim_from_entities(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_rotate_entities(
     ): Int
@@ -921,6 +927,8 @@ internal object UniffiLib {
     external fun uniffi_cad_core_fn_free_cadengine(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_constructor_cadengine_new(uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_cad_core_fn_method_cadengine_add_angular_dimension(`ptr`: Long,`vertex`: RustBuffer.ByValue,`arm1`: RustBuffer.ByValue,`arm2`: RustBuffer.ByValue,`arcPoint`: RustBuffer.ByValue,`twoLine`: Byte,`textOverride`: RustBuffer.ByValue,`textHeight`: Double,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_arc(`ptr`: Long,`center`: RustBuffer.ByValue,`radius`: Double,`startAngleRad`: Double,`endAngleRad`: Double,uniffi_out_err: Pointer, 
     ): Long
@@ -1024,6 +1032,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_offset_entity(`ptr`: Long,`entityId`: Long,`distance`: Double,`sidePoint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_cad_core_fn_method_cadengine_preview_angular_dimension(`ptr`: Long,`vertex`: RustBuffer.ByValue,`arm1`: RustBuffer.ByValue,`arm2`: RustBuffer.ByValue,`arcPoint`: RustBuffer.ByValue,`twoLine`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_preview_block_insert(`ptr`: Long,`blockName`: RustBuffer.ByValue,`insertPoint`: RustBuffer.ByValue,`scaleX`: Double,`scaleY`: Double,`rotationRad`: Double,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_preview_hatch_boundaries(`ptr`: Long,`boundaries`: RustBuffer.ByValue,`pattern`: RustBuffer.ByValue,`scale`: Double,`angleDeg`: Double,uniffi_out_err: Pointer, 
@@ -1036,6 +1046,8 @@ internal object UniffiLib {
     ): Int
     external fun uniffi_cad_core_fn_method_cadengine_reset_document(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_resolve_angular_dim_from_entities(`ptr`: Long,`id1`: Long,`id2`: Long,`arcPoint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_rotate_entities(`ptr`: Long,`ids`: RustBuffer.ByValue,`center`: RustBuffer.ByValue,`angleRad`: Double,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_save_file(`ptr`: Long,`path`: RustBuffer.ByValue,`version`: RustBuffer.ByValue,`forceDxf`: Byte,uniffi_out_err: Pointer, 
@@ -1201,6 +1213,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_angular_dimension() and 0xFFFF) != 56981) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_arc() and 0xFFFF) != 51158) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1354,6 +1369,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_offset_entity() and 0xFFFF) != 33272) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_preview_angular_dimension() and 0xFFFF) != 35606) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_preview_block_insert() and 0xFFFF) != 40690) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1370,6 +1388,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_reset_document() and 0xFFFF) != 45073) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_resolve_angular_dim_from_entities() and 0xFFFF) != 55773) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_rotate_entities() and 0xFFFF) != 31196) {
@@ -1920,6 +1941,8 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
  */
 public interface CadEngineInterface {
     
+    fun `addAngularDimension`(`vertex`: Point2D, `arm1`: Point2D, `arm2`: Point2D, `arcPoint`: Point2D, `twoLine`: kotlin.Boolean, `textOverride`: kotlin.String, `textHeight`: kotlin.Double): kotlin.ULong
+    
     fun `addArc`(`center`: Point2D, `radius`: kotlin.Double, `startAngleRad`: kotlin.Double, `endAngleRad`: kotlin.Double): kotlin.ULong
     
     fun `addArcThreePoint`(`p1`: Point2D, `p2`: Point2D, `p3`: Point2D): kotlin.ULong
@@ -2022,6 +2045,8 @@ public interface CadEngineInterface {
     
     fun `offsetEntity`(`entityId`: kotlin.ULong, `distance`: kotlin.Double, `sidePoint`: Point2D): kotlin.ULong
     
+    fun `previewAngularDimension`(`vertex`: Point2D, `arm1`: Point2D, `arm2`: Point2D, `arcPoint`: Point2D, `twoLine`: kotlin.Boolean): AngularDimPreview?
+    
     fun `previewBlockInsert`(`blockName`: kotlin.String, `insertPoint`: Point2D, `scaleX`: kotlin.Double, `scaleY`: kotlin.Double, `rotationRad`: kotlin.Double): List<kotlin.Float>
     
     fun `previewHatchBoundaries`(`boundaries`: List<HatchBoundary>, `pattern`: HatchPattern, `scale`: kotlin.Double, `angleDeg`: kotlin.Double): HatchPreview
@@ -2033,6 +2058,8 @@ public interface CadEngineInterface {
     fun `removeLayer`(`layerId`: kotlin.UInt): kotlin.UInt
     
     fun `resetDocument`()
+    
+    fun `resolveAngularDimFromEntities`(`id1`: kotlin.ULong, `id2`: kotlin.ULong, `arcPoint`: Point2D): AngularDimPreview?
     
     fun `rotateEntities`(`ids`: List<kotlin.ULong>, `center`: Point2D, `angleRad`: kotlin.Double)
     
@@ -2199,6 +2226,27 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
             }
         }
     }
+
+    
+    @Throws(CadException::class)override fun `addAngularDimension`(`vertex`: Point2D, `arm1`: Point2D, `arm2`: Point2D, `arcPoint`: Point2D, `twoLine`: kotlin.Boolean, `textOverride`: kotlin.String, `textHeight`: kotlin.Double): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_add_angular_dimension(
+        it,
+        
+        FfiConverterTypePoint2D.lower(`vertex`),
+        FfiConverterTypePoint2D.lower(`arm1`),
+        FfiConverterTypePoint2D.lower(`arm2`),
+        FfiConverterTypePoint2D.lower(`arcPoint`),
+        FfiConverterBoolean.lower(`twoLine`),
+        FfiConverterString.lower(`textOverride`),
+        FfiConverterDouble.lower(`textHeight`),_status)
+}
+    }
+    )
+    }
+    
 
     
     @Throws(CadException::class)override fun `addArc`(`center`: Point2D, `radius`: kotlin.Double, `startAngleRad`: kotlin.Double, `endAngleRad`: kotlin.Double): kotlin.ULong {
@@ -3008,6 +3056,24 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     }
     
 
+    override fun `previewAngularDimension`(`vertex`: Point2D, `arm1`: Point2D, `arm2`: Point2D, `arcPoint`: Point2D, `twoLine`: kotlin.Boolean): AngularDimPreview? {
+            return FfiConverterOptionalTypeAngularDimPreview.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_preview_angular_dimension(
+        it,
+        
+        FfiConverterTypePoint2D.lower(`vertex`),
+        FfiConverterTypePoint2D.lower(`arm1`),
+        FfiConverterTypePoint2D.lower(`arm2`),
+        FfiConverterTypePoint2D.lower(`arcPoint`),
+        FfiConverterBoolean.lower(`twoLine`),_status)
+}
+    }
+    )
+    }
+    
+
     override fun `previewBlockInsert`(`blockName`: kotlin.String, `insertPoint`: Point2D, `scaleX`: kotlin.Double, `scaleY`: kotlin.Double, `rotationRad`: kotlin.Double): List<kotlin.Float> {
             return FfiConverterSequenceFloat.lift(
     callWithHandle {
@@ -3097,6 +3163,22 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
 }
     }
     
+    
+
+    override fun `resolveAngularDimFromEntities`(`id1`: kotlin.ULong, `id2`: kotlin.ULong, `arcPoint`: Point2D): AngularDimPreview? {
+            return FfiConverterOptionalTypeAngularDimPreview.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_resolve_angular_dim_from_entities(
+        it,
+        
+        FfiConverterULong.lower(`id1`),
+        FfiConverterULong.lower(`id2`),
+        FfiConverterTypePoint2D.lower(`arcPoint`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -3502,6 +3584,105 @@ public object FfiConverterTypeCadEngine: FfiConverter<CadEngine, Long> {
 
     override fun write(value: CadEngine, buf: ByteBuffer) {
         buf.putLong(lower(value))
+    }
+}
+
+
+
+/**
+ * Exact Rust-computed geometry for live Angular Dimension preview on Android.
+ */
+data class AngularDimPreview (
+    val `vertex`: Point2D
+    , 
+    val `arm1`: Point2D
+    , 
+    val `arm2`: Point2D
+    , 
+    val `arcPoint`: Point2D
+    , 
+    val `twoLine`: kotlin.Boolean
+    , 
+    val `radius`: kotlin.Double
+    , 
+    val `startAngleRad`: kotlin.Double
+    , 
+    val `sweepAngleRad`: kotlin.Double
+    , 
+    val `angleDeg`: kotlin.Double
+    , 
+    val `label`: kotlin.String
+    , 
+    /**
+     * Flat world-space preview segments `[x1, y1, x2, y2, ...]` (extension lines + arrowheads + arc).
+     */
+    val `segments`: List<kotlin.Float>
+    , 
+    val `labelPos`: Point2D
+    , 
+    val `labelRotRad`: kotlin.Float
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAngularDimPreview: FfiConverterRustBuffer<AngularDimPreview> {
+    override fun read(buf: ByteBuffer): AngularDimPreview {
+        return AngularDimPreview(
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceFloat.read(buf),
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterFloat.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AngularDimPreview) = (
+            FfiConverterTypePoint2D.allocationSize(value.`vertex`) +
+            FfiConverterTypePoint2D.allocationSize(value.`arm1`) +
+            FfiConverterTypePoint2D.allocationSize(value.`arm2`) +
+            FfiConverterTypePoint2D.allocationSize(value.`arcPoint`) +
+            FfiConverterBoolean.allocationSize(value.`twoLine`) +
+            FfiConverterDouble.allocationSize(value.`radius`) +
+            FfiConverterDouble.allocationSize(value.`startAngleRad`) +
+            FfiConverterDouble.allocationSize(value.`sweepAngleRad`) +
+            FfiConverterDouble.allocationSize(value.`angleDeg`) +
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterSequenceFloat.allocationSize(value.`segments`) +
+            FfiConverterTypePoint2D.allocationSize(value.`labelPos`) +
+            FfiConverterFloat.allocationSize(value.`labelRotRad`)
+    )
+
+    override fun write(value: AngularDimPreview, buf: ByteBuffer) {
+            FfiConverterTypePoint2D.write(value.`vertex`, buf)
+            FfiConverterTypePoint2D.write(value.`arm1`, buf)
+            FfiConverterTypePoint2D.write(value.`arm2`, buf)
+            FfiConverterTypePoint2D.write(value.`arcPoint`, buf)
+            FfiConverterBoolean.write(value.`twoLine`, buf)
+            FfiConverterDouble.write(value.`radius`, buf)
+            FfiConverterDouble.write(value.`startAngleRad`, buf)
+            FfiConverterDouble.write(value.`sweepAngleRad`, buf)
+            FfiConverterDouble.write(value.`angleDeg`, buf)
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterSequenceFloat.write(value.`segments`, buf)
+            FfiConverterTypePoint2D.write(value.`labelPos`, buf)
+            FfiConverterFloat.write(value.`labelRotRad`, buf)
     }
 }
 
@@ -5052,6 +5233,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
         } else {
             buf.put(1)
             FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeAngularDimPreview: FfiConverterRustBuffer<AngularDimPreview?> {
+    override fun read(buf: ByteBuffer): AngularDimPreview? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeAngularDimPreview.read(buf)
+    }
+
+    override fun allocationSize(value: AngularDimPreview?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeAngularDimPreview.allocationSize(value)
+        }
+    }
+
+    override fun write(value: AngularDimPreview?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeAngularDimPreview.write(value, buf)
         }
     }
 }

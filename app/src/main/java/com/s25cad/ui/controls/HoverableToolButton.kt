@@ -1,9 +1,11 @@
 package com.s25cad.ui.controls
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -96,6 +98,7 @@ private class OffsetTooltipPositionProvider(
  * to brighten the button on S Pen hover and show a non-focusable floating tooltip pill
  * offset safely outside the rail/bar so the nib never covers it.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HoverableToolButton(
     tooltip: String,
@@ -106,6 +109,7 @@ fun HoverableToolButton(
     active: Boolean = false,
     dimmed: Boolean = false,
     cornerRadiusDp: Int = 3,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.(isHovered: Boolean) -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -133,6 +137,25 @@ fun HoverableToolButton(
     }
     val borderWidth = if (active || isHovered) 1.dp else 0.dp
 
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            onClick = {
+                pointerHovered = false
+                onClick()
+            },
+            onLongClick = {
+                pointerHovered = false
+                onLongClick()
+            },
+        )
+    } else {
+        Modifier.clickable(enabled = enabled) {
+            pointerHovered = false
+            onClick()
+        }
+    }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -155,10 +178,7 @@ fun HoverableToolButton(
                     }
                 }
             }
-            .clickable(enabled = enabled) {
-                pointerHovered = false
-                onClick()
-            },
+            .then(clickModifier),
     ) {
         content(isHovered)
 

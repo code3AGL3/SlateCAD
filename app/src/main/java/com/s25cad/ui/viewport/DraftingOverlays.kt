@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.unit.dp
+import com.s25cad.core.AngularDimPreview
 import com.s25cad.core.Bounds2D
 import com.s25cad.core.Point2D
 import com.s25cad.core.SnapKind
@@ -35,28 +37,53 @@ object DraftingOverlays {
 
     private val dashedEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
     private val crosshairEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 6f), 0f)
+    private val trackingGreen = Color(0xFF00E676)
 
     private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFEAF0F7.toInt()
-        textSize = 28f
+        textSize = 26f
         typeface = Typeface.MONOSPACE
     }
 
     private val hudSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFF59E0B.toInt()
-        textSize = 23f
+        color = 0xFF00D4FF.toInt()
+        textSize = 22f
         typeface = Typeface.MONOSPACE
     }
 
     private val hudBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xDD0C1016.toInt()
+        color = 0xCC161D26.toInt()
         style = Paint.Style.FILL
     }
 
     private val hudBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF2B3A4D.toInt()
+        color = 0xFF00D4FF.toInt()
         style = Paint.Style.STROKE
         strokeWidth = 2f
+    }
+
+    private val polarBadgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xDD0E221A.toInt()
+        style = Paint.Style.FILL
+    }
+
+    private val polarBadgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF00E676.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f
+    }
+
+    private val polarBadgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF00E676.toInt()
+        textSize = 21f
+        typeface = Typeface.MONOSPACE
+    }
+
+    private val dimLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF00D4FF.toInt()
+        textSize = 26f
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
     }
 
     fun formatCoord(value: Double, units: UnitSystem): String = when (units) {
@@ -532,6 +559,17 @@ object DraftingOverlays {
                     drawWorldDashedLine(vp, p2, cursorWorld, CadColors.AccentAmber)
                 }
             }
+            DraftingTool.DIM_ANGULAR -> {
+                val prev = command.angularPreview
+                if (prev != null) {
+                    drawAngularDimPreview(vp, prev)
+                } else if (pts.size == 1) {
+                    drawWorldDashedLine(vp, pts[0], cursorWorld, CadColors.AccentAmber)
+                } else if (pts.size == 2) {
+                    drawWorldDashedLine(vp, pts[0], pts[1], CadColors.AccentAmber.copy(alpha = 0.7f))
+                    drawWorldDashedLine(vp, pts[0], cursorWorld, CadColors.AccentAmber)
+                }
+            }
             else -> Unit
         }
     }
@@ -641,7 +679,95 @@ object DraftingOverlays {
         }
     }
 
-    /** Precision S Pen hover crosshair, OSNAP glyph, and offset coordinate HUD. */
+    /** Render live Angular Dimension preview from Rust's `preview_angular_dimension`. */
+    fun DrawScope.drawAngularDimPreview(vp: ViewportTransform, preview: AngularDimPreview) {
+        val segs = preview.segments
+        val col = CadColors.AccentCyan.copy(alpha = 0.90f)
+        var i = 0
+        while (i + 3 < segs.size) {
+            drawLine(
+                color = col,
+                start = Offset(vp.worldToScreenX(segs[i].toDouble()), vp.worldToScreenY(segs[i + 1].toDouble())),
+                end = Offset(vp.worldToScreenX(segs[i + 2].toDouble()), vp.worldToScreenY(segs[i + 3].toDouble())),
+                strokeWidth = 2.0f,
+            )
+            i += 4
+        }
+        val nc = drawContext.canvas.nativeCanvas
+        val lx = vp.worldToScreenX(preview.labelPos.x)
+        val ly = vp.worldToScreenY(preview.labelPos.y)
+        nc.save()
+        nc.translate(lx, ly)
+        nc.rotate(-(preview.labelRotRad * 180f / PI.toFloat()))
+        nc.drawText(preview.label, 0f, 0f, dimLabelPaint)
+        nc.restore()
+    }
+
+    /** Render dashed green Polar Tracking ray across the viewport plus compact `Polar: XX°` badge. */
+    fun DrawScope.drawPolarTrackingRay(
+        vp: ViewportTransform,
+        base: Point2D,
+        angleDeg: Double,
+        rawScreen: Offset,
+    ) {
+        val rad = angleDeg * PI / 180.0
+        val dir = Point2D(cos(rad), sin(rad))
+        clipInfiniteLine(base, dir, vp.visibleWorldBounds(0f))?.let { (a, b) ->
+            drawLine(
+                color = trackingGreen.copy(alpha = 0.85f),
+                start = Offset(vp.worldToScreenX(a.x), vp.worldToScreenY(a.y)),
+                end = Offset(vp.worldToScreenX(b.x), vp.worldToScreenY(b.y)),
+                strokeWidth = 1.6f,
+                pathEffect = dashedEffect,
+            )
+        }
+        val normDeg = ((angleDeg % 360.0) + 360.0) % 360.0
+        val label = "Polar: ${"%.0f".format(normDeg)}°"
+        val nc = drawContext.canvas.nativeCanvas
+        val tw = polarBadgeTextPaint.measureText(label)
+        val padX = 12f
+        val bh = 34f
+        val bw = tw + padX * 2f
+        val bx = (rawScreen.x + 28f).coerceIn(12f, (size.width - bw - 12f).coerceAtLeast(12f))
+        val by = (rawScreen.y + 24f).coerceIn(12f, (size.height - bh - 12f).coerceAtLeast(12f))
+        nc.drawRoundRect(bx, by, bx + bw, by + bh, 8f, 8f, polarBadgeBgPaint)
+        nc.drawRoundRect(bx, by, bx + bw, by + bh, 8f, 8f, polarBadgeBorderPaint)
+        nc.drawText(label, bx + padX, by + 24f, polarBadgeTextPaint)
+    }
+
+    /** Render OTRACK acquired point `+` markers, dashed green alignment rays, and ray-intersection `X` glyph. */
+    fun DrawScope.drawOtrackOverlay(
+        vp: ViewportTransform,
+        acquiredPoints: List<Point2D>,
+        activeRays: List<Pair<Point2D, Point2D>>,
+        intersection: Point2D?,
+    ) {
+        val half = 7.dp.toPx()
+        for (pt in acquiredPoints) {
+            val sx = vp.worldToScreenX(pt.x)
+            val sy = vp.worldToScreenY(pt.y)
+            drawLine(trackingGreen, Offset(sx - half, sy), Offset(sx + half, sy), strokeWidth = 2.0f)
+            drawLine(trackingGreen, Offset(sx, sy - half), Offset(sx, sy + half), strokeWidth = 2.0f)
+        }
+        for ((a, b) in activeRays) {
+            drawLine(
+                color = trackingGreen.copy(alpha = 0.85f),
+                start = Offset(vp.worldToScreenX(a.x), vp.worldToScreenY(a.y)),
+                end = Offset(vp.worldToScreenX(b.x), vp.worldToScreenY(b.y)),
+                strokeWidth = 1.6f,
+                pathEffect = dashedEffect,
+            )
+        }
+        if (intersection != null) {
+            val ix = vp.worldToScreenX(intersection.x)
+            val iy = vp.worldToScreenY(intersection.y)
+            val xr = 9.dp.toPx()
+            drawLine(trackingGreen, Offset(ix - xr, iy - xr), Offset(ix + xr, iy + xr), strokeWidth = 2.5f)
+            drawLine(trackingGreen, Offset(ix + xr, iy - xr), Offset(ix - xr, iy + xr), strokeWidth = 2.5f)
+        }
+    }
+
+    /** Precision S Pen / finger-draw crosshair, OSNAP glyph, and optional DYN floating HUD pill. */
     fun DrawScope.drawStylusCrosshair(
         vp: ViewportTransform,
         rawScreen: Offset,
@@ -649,6 +775,9 @@ object DraftingOverlays {
         snap: SnapResult?,
         units: UnitSystem,
         basePoint: Point2D?,
+        dynInputEnabled: Boolean = true,
+        command: ActiveCommandState = ActiveCommandState(),
+        polarSnapAngleDeg: Double? = null,
     ) {
         val sx = vp.worldToScreenX(effectiveWorld.x)
         val sy = vp.worldToScreenY(effectiveWorld.y)
@@ -680,37 +809,68 @@ object DraftingOverlays {
             drawSnapMarker(Offset(sx, sy), snap.kind)
         }
 
-        val coordLine = "X:${formatCoord(effectiveWorld.x, units)}  Y:${formatCoord(effectiveWorld.y, units)}"
-        val metaLine = buildString {
-            if (snap != null) {
-                append(snap.kind.name)
+        if (!dynInputEnabled) return
+
+        val primaryLine: String
+        val secondaryLine: String
+        when {
+            command.tool == DraftingTool.DIM_ANGULAR && command.angularPreview != null -> {
+                primaryLine = "∠ ${command.angularPreview.label}"
+                secondaryLine = if (snap != null) snap.kind.name else "R:${formatCoord(command.angularPreview.radius, units)}"
             }
-            if (basePoint != null) {
+            command.tool == DraftingTool.RECTANGLE && basePoint != null -> {
+                val w = abs(effectiveWorld.x - basePoint.x)
+                val h = abs(effectiveWorld.y - basePoint.y)
+                primaryLine = "${formatCoord(w, units)} × ${formatCoord(h, units)}"
+                secondaryLine = snap?.kind?.name ?: "X:${formatCoord(effectiveWorld.x, units)} Y:${formatCoord(effectiveWorld.y, units)}"
+            }
+            command.tool == DraftingTool.CIRCLE && basePoint != null -> {
+                val r = hypot(effectiveWorld.x - basePoint.x, effectiveWorld.y - basePoint.y)
+                primaryLine = "R: ${formatCoord(r, units)}"
+                secondaryLine = snap?.kind?.name ?: "D: ${formatCoord(r * 2.0, units)}"
+            }
+            command.tool == DraftingTool.ROTATE && basePoint != null -> {
+                val deg = (atan2(effectiveWorld.y - basePoint.y, effectiveWorld.x - basePoint.x) * 180.0 / PI)
+                primaryLine = "∠ ${"%.1f".format(deg)}°"
+                secondaryLine = snap?.kind?.name ?: "Pivot"
+            }
+            basePoint != null -> {
                 val dist = hypot(effectiveWorld.x - basePoint.x, effectiveWorld.y - basePoint.y)
                 val deg = (atan2(effectiveWorld.y - basePoint.y, effectiveWorld.x - basePoint.x) * 180.0 / PI)
-                if (isNotEmpty()) append(" · ")
-                append("L:${formatCoord(dist, units)}  ∠${"%.1f".format(deg)}°")
+                primaryLine = "L:${formatCoord(dist, units)}  ∠${"%.1f".format(deg)}°"
+                secondaryLine = buildString {
+                    if (snap != null) append(snap.kind.name)
+                    if (polarSnapAngleDeg != null) {
+                        if (isNotEmpty()) append(" · ")
+                        append("POLAR")
+                    }
+                }
+            }
+            else -> {
+                primaryLine = "X:${formatCoord(effectiveWorld.x, units)}  Y:${formatCoord(effectiveWorld.y, units)}"
+                secondaryLine = snap?.kind?.name ?: ""
             }
         }
 
         val nc = drawContext.canvas.nativeCanvas
-        val padX = 18f
-        val padY = 12f
-        val w1 = hudTextPaint.measureText(coordLine)
-        val w2 = if (metaLine.isNotEmpty()) hudSubPaint.measureText(metaLine) else 0f
+        val padX = 16f
+        val padY = 10f
+        val offsetPx = 32.dp.toPx()
+        val w1 = hudTextPaint.measureText(primaryLine)
+        val w2 = if (secondaryLine.isNotEmpty()) hudSubPaint.measureText(secondaryLine) else 0f
         val boxW = maxOf(w1, w2) + padX * 2f
-        val boxH = if (metaLine.isNotEmpty()) 74f else 46f
+        val boxH = if (secondaryLine.isNotEmpty()) 68f else 44f
 
         val anchorX = rawScreen.x.coerceIn(0f, size.width)
         val anchorY = rawScreen.y.coerceIn(0f, size.height)
-        val hudLeft = (anchorX - boxW - 28f).coerceIn(14f, (size.width - boxW - 14f).coerceAtLeast(14f))
-        val hudTop = (anchorY - boxH - 46f).coerceIn(14f, (size.height - boxH - 14f).coerceAtLeast(14f))
+        val hudLeft = (anchorX - boxW - offsetPx * 0.55f).coerceIn(14f, (size.width - boxW - 14f).coerceAtLeast(14f))
+        val hudTop = (anchorY - boxH - offsetPx).coerceIn(14f, (size.height - boxH - 14f).coerceAtLeast(14f))
 
-        nc.drawRoundRect(hudLeft, hudTop, hudLeft + boxW, hudTop + boxH, 12f, 12f, hudBgPaint)
-        nc.drawRoundRect(hudLeft, hudTop, hudLeft + boxW, hudTop + boxH, 12f, 12f, hudBorderPaint)
-        nc.drawText(coordLine, hudLeft + padX, hudTop + padY + 22f, hudTextPaint)
-        if (metaLine.isNotEmpty()) {
-            nc.drawText(metaLine, hudLeft + padX, hudTop + padY + 50f, hudSubPaint)
+        nc.drawRoundRect(hudLeft, hudTop, hudLeft + boxW, hudTop + boxH, 10f, 10f, hudBgPaint)
+        nc.drawRoundRect(hudLeft, hudTop, hudLeft + boxW, hudTop + boxH, 10f, 10f, hudBorderPaint)
+        nc.drawText(primaryLine, hudLeft + padX, hudTop + padY + 21f, hudTextPaint)
+        if (secondaryLine.isNotEmpty()) {
+            nc.drawText(secondaryLine, hudLeft + padX, hudTop + padY + 46f, hudSubPaint)
         }
     }
 

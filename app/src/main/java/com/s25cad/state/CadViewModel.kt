@@ -92,6 +92,17 @@ data class CadUiState(
     val isBusy: Boolean = false,
     val exportVersion: CadFileVersion = CadFileVersion.R2018,
     val showGrid: Boolean = true,
+    val gridSnapEnabled: Boolean = false,
+    val gridSnapSpacing: Double = 1.0,
+    val polarEnabled: Boolean = false,
+    val polarIncrementDeg: Double = 45.0,
+    val otrackEnabled: Boolean = false,
+    val dynInputEnabled: Boolean = true,
+    val showLineweights: Boolean = false,
+    val polarSnapAngleDeg: Double? = null,
+    val acquiredSnapPoints: List<Point2D> = emptyList(),
+    val activeTrackRays: List<Pair<Point2D, Point2D>> = emptyList(),
+    val otrackIntersection: Point2D? = null,
     val fingerDrawEnabled: Boolean = false,
     val hoverWorldCoords: Point2D? = null,
     val commandPromptHistory: String = "Command:",
@@ -103,7 +114,16 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("slatecad_prefs", Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(
-        CadUiState(fingerDrawEnabled = prefs.getBoolean("finger_draw_enabled", false)),
+        CadUiState(
+            fingerDrawEnabled = prefs.getBoolean("finger_draw_enabled", false),
+            gridSnapEnabled = prefs.getBoolean("grid_snap_enabled", false),
+            gridSnapSpacing = prefs.getFloat("grid_snap_spacing", 1.0f).toDouble().coerceAtLeast(0.01),
+            polarEnabled = prefs.getBoolean("polar_enabled", false),
+            polarIncrementDeg = prefs.getFloat("polar_increment_deg", 45.0f).toDouble().coerceIn(5.0, 90.0),
+            otrackEnabled = prefs.getBoolean("otrack_enabled", false),
+            dynInputEnabled = prefs.getBoolean("dyn_input_enabled", true),
+            showLineweights = prefs.getBoolean("show_lineweights", false),
+        ),
     )
     val uiState: StateFlow<CadUiState> = _uiState.asStateFlow()
 
@@ -256,12 +276,48 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAngularDimMode(mode: AngularDimMode) {
+        val hint = if (mode == AngularDimMode.SELECT_ENTITIES) {
+            DraftingTool.DIM_ANGULAR.shortHint
+        } else {
+            "Tap angle vertex"
+        }
+        _uiState.update {
+            it.copy(
+                command = ActiveCommandState(
+                    tool = DraftingTool.DIM_ANGULAR,
+                    angularDimMode = mode,
+                    statusPrompt = hint,
+                ),
+                commandPromptHistory = "DIMANGULAR mode: ${mode.shortLabel}",
+            )
+        }
+    }
+
+    /** Ring-buffer acquisition of up to 4 OSNAP tracking points; re-hovering an acquired point removes it. */
+    fun acquireOtrackPoint(pt: Point2D) {
+        val state = _uiState.value
+        if (!state.otrackEnabled || !state.stats.osnapEnabled) return
+        val tol = (8.0 * state.viewport.worldPerPx).coerceAtLeast(1e-4)
+        val existingIdx = state.acquiredSnapPoints.indexOfFirst { hypot(it.x - pt.x, it.y - pt.y) <= tol }
+        val next = if (existingIdx >= 0) {
+            state.acquiredSnapPoints.toMutableList().apply { removeAt(existingIdx) }
+        } else {
+            (state.acquiredSnapPoints + pt).takeLast(4)
+        }
+        _uiState.update { it.copy(acquiredSnapPoints = next) }
+    }
+
     fun cancelCommand() {
         engine.clearSelection()
         _uiState.update {
             it.copy(
                 command = ActiveCommandState(tool = DraftingTool.SELECT, statusPrompt = DraftingTool.SELECT.shortHint),
                 activeSnap = null,
+                polarSnapAngleDeg = null,
+                acquiredSnapPoints = emptyList(),
+                activeTrackRays = emptyList(),
+                otrackIntersection = null,
                 selectedProps = null,
                 showPropertiesSheet = false,
                 showHatchDialog = false,
@@ -280,6 +336,13 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val cmd = state.command
         when (cmd.tool) {
+            DraftingTool.DIM_ANGULAR -> {
+                if (cmd.angularDimMode == AngularDimMode.SELECT_ENTITIES && cmd.angularEntity1Id == null) {
+                    setAngularDimMode(AngularDimMode.THREE_POINT)
+                } else {
+                    cancelCommand()
+                }
+            }
             DraftingTool.HATCH -> {
                 if (cmd.pickedHatchBoundaries.isNotEmpty()) {
                     applyHatch()
@@ -295,7 +358,12 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 _uiState.update {
-                    it.copy(command = ActiveCommandState(tool = DraftingTool.POLYLINE, statusPrompt = DraftingTool.POLYLINE.shortHint))
+                    it.copy(
+                        command = ActiveCommandState(tool = DraftingTool.POLYLINE, statusPrompt = DraftingTool.POLYLINE.shortHint),
+                        acquiredSnapPoints = emptyList(),
+                        activeTrackRays = emptyList(),
+                        otrackIntersection = null,
+                    )
                 }
             }
             DraftingTool.SPLINE -> {
@@ -305,7 +373,12 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 _uiState.update {
-                    it.copy(command = ActiveCommandState(tool = DraftingTool.SPLINE, statusPrompt = DraftingTool.SPLINE.shortHint))
+                    it.copy(
+                        command = ActiveCommandState(tool = DraftingTool.SPLINE, statusPrompt = DraftingTool.SPLINE.shortHint),
+                        acquiredSnapPoints = emptyList(),
+                        activeTrackRays = emptyList(),
+                        otrackIntersection = null,
+                    )
                 }
             }
             DraftingTool.REVCLOUD -> {
@@ -317,7 +390,12 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 _uiState.update {
-                    it.copy(command = ActiveCommandState(tool = DraftingTool.REVCLOUD, revcloudArcLength = cmd.revcloudArcLength, statusPrompt = DraftingTool.REVCLOUD.shortHint))
+                    it.copy(
+                        command = ActiveCommandState(tool = DraftingTool.REVCLOUD, revcloudArcLength = cmd.revcloudArcLength, statusPrompt = DraftingTool.REVCLOUD.shortHint),
+                        acquiredSnapPoints = emptyList(),
+                        activeTrackRays = emptyList(),
+                        otrackIntersection = null,
+                    )
                 }
             }
             else -> cancelCommand()
@@ -347,25 +425,141 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Compute effective drafting point applying OSNAP, Ortho, and numeric polar lock. */
+    /** Compute effective drafting point applying OSNAP, OTRACK, POLAR, Ortho, Grid Snap, and numeric polar lock. */
     fun resolveDraftingPoint(rawWorld: Point2D): Pair<Point2D, SnapResult?> {
         val state = _uiState.value
         val tolWorld = 24.0 * state.viewport.worldPerPx
         val snap = engine.querySnap(rawWorld, tolWorld, state.command.basePoint)
         var pt = snap?.point ?: rawWorld
         val base = state.command.basePoint
-        if (base != null && snap == null) {
-            pt = engine.applyOrthoPoint(base, pt)
-            if (state.command.lockedLength != null || state.command.lockedAngleDeg != null) {
-                pt = DraftingOverlays.applyPolarLock(
-                    base = base,
-                    cursor = pt,
-                    length = state.command.lockedLength,
-                    angleDeg = state.command.lockedAngleDeg,
+        var polarAngle: Double? = null
+        var trackRays: List<Pair<Point2D, Point2D>> = emptyList()
+        var trackIntersection: Point2D? = null
+
+        if (snap == null) {
+            // 1. OTRACK alignment rays & ray-intersection snapping (~12.dp screen aperture)
+            if (state.otrackEnabled && state.stats.osnapEnabled && state.acquiredSnapPoints.isNotEmpty()) {
+                val trackTol = (12.0 * getApplication<Application>().resources.displayMetrics.density) * state.viewport.worldPerPx
+                val candidateAngles = if (state.polarEnabled) {
+                    val inc = state.polarIncrementDeg.coerceIn(5.0, 90.0)
+                    generateSequence(0.0) { it + inc }.takeWhile { it < 180.0 }.toList()
+                } else {
+                    listOf(0.0, 90.0)
+                }
+                data class HitRay(val origin: Point2D, val angleDeg: Double, val proj: Point2D, val dist: Double)
+                val hits = mutableListOf<HitRay>()
+                for (ap in state.acquiredSnapPoints) {
+                    var bestForPt: HitRay? = null
+                    for (deg in candidateAngles) {
+                        val rad = deg * PI / 180.0
+                        val ux = cos(rad)
+                        val uy = sin(rad)
+                        val dx = rawWorld.x - ap.x
+                        val dy = rawWorld.y - ap.y
+                        val t = dx * ux + dy * uy
+                        val px = ap.x + t * ux
+                        val py = ap.y + t * uy
+                        val d = hypot(rawWorld.x - px, rawWorld.y - py)
+                        if (d <= trackTol && (bestForPt == null || d < bestForPt.dist)) {
+                            bestForPt = HitRay(ap, deg, Point2D(px, py), d)
+                        }
+                    }
+                    if (bestForPt != null) hits.add(bestForPt)
+                }
+
+                // Prefer intersection of two non-parallel rays from distinct acquired points
+                var bestInter: Pair<Point2D, List<Pair<Point2D, Point2D>>>? = null
+                for (i in 0 until hits.size) {
+                    for (j in i + 1 until hits.size) {
+                        val h1 = hits[i]
+                        val h2 = hits[j]
+                        val r1x = cos(h1.angleDeg * PI / 180.0)
+                        val r1y = sin(h1.angleDeg * PI / 180.0)
+                        val r2x = cos(h2.angleDeg * PI / 180.0)
+                        val r2y = sin(h2.angleDeg * PI / 180.0)
+                        val denom = r1x * r2y - r1y * r2x
+                        if (abs(denom) < 1e-4) continue
+                        val qx = h2.origin.x - h1.origin.x
+                        val qy = h2.origin.y - h1.origin.y
+                        val t = (qx * r2y - qy * r2x) / denom
+                        val ip = Point2D(h1.origin.x + t * r1x, h1.origin.y + t * r1y)
+                        if (hypot(rawWorld.x - ip.x, rawWorld.y - ip.y) <= trackTol * 1.4) {
+                            bestInter = ip to listOf(h1.origin to ip, h2.origin to ip)
+                            break
+                        }
+                    }
+                    if (bestInter != null) break
+                }
+
+                if (bestInter != null) {
+                    pt = bestInter.first
+                    trackIntersection = bestInter.first
+                    trackRays = bestInter.second
+                } else {
+                    val closest = hits.minByOrNull { it.dist }
+                    if (closest != null) {
+                        pt = closest.proj
+                        trackRays = listOf(closest.origin to closest.proj)
+                    }
+                }
+            }
+
+            // 2. Ortho / Polar Tracking / numeric polar lock relative to base point
+            if (base != null && trackIntersection == null) {
+                if (state.stats.orthoEnabled) {
+                    pt = engine.applyOrthoPoint(base, pt)
+                } else if (state.polarEnabled && trackRays.isEmpty()) {
+                    val dx = pt.x - base.x
+                    val dy = pt.y - base.y
+                    val dist = hypot(dx, dy)
+                    if (dist > 1e-6) {
+                        val inc = state.polarIncrementDeg.coerceIn(5.0, 90.0)
+                        val rawDeg = ((atan2(dy, dx) * 180.0 / PI) % 360.0 + 360.0) % 360.0
+                        val snappedDeg = (rawDeg / inc).roundToInt() * inc
+                        var diff = abs(rawDeg - snappedDeg)
+                        if (diff > 180.0) diff = 360.0 - diff
+                        if (diff <= 5.0) {
+                            val rad = snappedDeg * PI / 180.0
+                            pt = Point2D(base.x + dist * cos(rad), base.y + dist * sin(rad))
+                            polarAngle = snappedDeg
+                        }
+                    }
+                }
+                if (state.command.lockedLength != null || state.command.lockedAngleDeg != null) {
+                    pt = DraftingOverlays.applyPolarLock(
+                        base = base,
+                        cursor = pt,
+                        length = state.command.lockedLength,
+                        angleDeg = state.command.lockedAngleDeg,
+                    )
+                }
+            }
+
+            // 3. Grid Snap quantization (only when no OSNAP hit and not locked onto OTRACK intersection)
+            if (state.gridSnapEnabled && trackIntersection == null && trackRays.isEmpty() && polarAngle == null) {
+                val step = state.gridSnapSpacing.coerceAtLeast(0.01)
+                pt = Point2D(
+                    x = (pt.x / step).roundToInt() * step,
+                    y = (pt.y / step).roundToInt() * step,
                 )
             }
         }
-        val ghost = if (state.command.tool == DraftingTool.BLOCK_INSERT && !state.pendingInsertBlockName.isNullOrBlank()) {
+
+        // Live Angular Dimension preview (2-line quadrant preview, single-arc preview, or 3-point preview)
+        val cmd = state.command
+        val angularPreview = if (cmd.tool == DraftingTool.DIM_ANGULAR) {
+            if (cmd.angularDimMode == AngularDimMode.SELECT_ENTITIES && cmd.angularEntity1Id != null) {
+                engine.resolveAngularDimFromEntities(cmd.angularEntity1Id, cmd.angularEntity2Id ?: 0u, pt)
+            } else if (cmd.angularDimMode == AngularDimMode.THREE_POINT && cmd.points.size >= 3) {
+                engine.previewAngularDimension(cmd.points[0], cmd.points[1], cmd.points[2], pt, twoLine = false)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
+        val ghost = if (cmd.tool == DraftingTool.BLOCK_INSERT && !state.pendingInsertBlockName.isNullOrBlank()) {
             engine.previewBlockInsert(
                 blockName = state.pendingInsertBlockName,
                 insertPoint = pt,
@@ -376,15 +570,44 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             emptyList()
         }
-        if (state.activeSnap != snap || ghost != state.blockGhostSegments) {
-            _uiState.update { it.copy(activeSnap = snap, blockGhostSegments = ghost) }
+
+        if (state.activeSnap != snap ||
+            state.polarSnapAngleDeg != polarAngle ||
+            state.activeTrackRays != trackRays ||
+            state.otrackIntersection != trackIntersection ||
+            ghost != state.blockGhostSegments ||
+            angularPreview != cmd.angularPreview
+        ) {
+            _uiState.update {
+                it.copy(
+                    activeSnap = snap,
+                    polarSnapAngleDeg = polarAngle,
+                    activeTrackRays = trackRays,
+                    otrackIntersection = trackIntersection,
+                    blockGhostSegments = ghost,
+                    command = if (angularPreview != it.command.angularPreview) {
+                        it.command.copy(angularPreview = angularPreview)
+                    } else {
+                        it.command
+                    },
+                )
+            }
         }
         return pt to snap
     }
 
     fun onHoverExit() {
-        if (_uiState.value.activeSnap != null || _uiState.value.blockGhostSegments.isNotEmpty()) {
-            _uiState.update { it.copy(activeSnap = null, blockGhostSegments = emptyList()) }
+        val s = _uiState.value
+        if (s.activeSnap != null || s.polarSnapAngleDeg != null || s.activeTrackRays.isNotEmpty() || s.otrackIntersection != null || s.blockGhostSegments.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    activeSnap = null,
+                    polarSnapAngleDeg = null,
+                    activeTrackRays = emptyList(),
+                    otrackIntersection = null,
+                    blockGhostSegments = emptyList(),
+                )
+            }
         }
     }
 
@@ -672,7 +895,123 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                         val p1 = cmd.points[0]
                         val p2 = cmd.points[1]
                         runEngineOp("Dimension placed") { engine.addDimension(p1, p2, pt, aligned, 0.0) }
-                        _uiState.update { it.copy(command = ActiveCommandState(tool = cmd.tool, statusPrompt = cmd.tool.shortHint)) }
+                        _uiState.update {
+                            it.copy(
+                                command = ActiveCommandState(tool = cmd.tool, statusPrompt = cmd.tool.shortHint),
+                                acquiredSnapPoints = emptyList(),
+                                activeTrackRays = emptyList(),
+                                otrackIntersection = null,
+                            )
+                        }
+                    }
+                }
+            }
+
+            DraftingTool.DIM_ANGULAR -> {
+                if (cmd.angularDimMode == AngularDimMode.SELECT_ENTITIES) {
+                    if (cmd.angularEntity1Id == null) {
+                        val hit = engine.hitTest(rawWorld, tolWorld)
+                        if (hit == null) {
+                            _uiState.update { it.copy(statusMessage = "Tap an Arc or first Line/XLine") }
+                        } else {
+                            val arcPreview = engine.resolveAngularDimFromEntities(hit, 0u, pt)
+                            if (arcPreview != null) {
+                                _uiState.update {
+                                    it.copy(
+                                        command = cmd.copy(
+                                            angularEntity1Id = hit,
+                                            angularEntity2Id = 0u,
+                                            angularPreview = arcPreview,
+                                            statusPrompt = "Move & tap to place arc dimension",
+                                        ),
+                                    )
+                                }
+                            } else {
+                                _uiState.update {
+                                    it.copy(
+                                        command = cmd.copy(
+                                            angularEntity1Id = hit,
+                                            angularEntity2Id = null,
+                                            statusPrompt = "Select second Line/XLine/Polyline",
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    } else if (cmd.angularEntity2Id == null) {
+                        val hit2 = engine.hitTest(rawWorld, tolWorld)
+                        if (hit2 == null || hit2 == cmd.angularEntity1Id) {
+                            _uiState.update { it.copy(statusMessage = "Tap a different second Line/XLine") }
+                        } else {
+                            val check = engine.resolveAngularDimFromEntities(cmd.angularEntity1Id, hit2, pt)
+                            if (check == null) {
+                                _uiState.update { it.copy(statusMessage = "Lines are parallel or not angular-dimensionable") }
+                            } else {
+                                _uiState.update {
+                                    it.copy(
+                                        command = cmd.copy(
+                                            angularEntity2Id = hit2,
+                                            angularPreview = check,
+                                            statusPrompt = "Move around intersection & tap to place arc",
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        val prev = engine.resolveAngularDimFromEntities(cmd.angularEntity1Id, cmd.angularEntity2Id, pt)
+                        if (prev != null) {
+                            runEngineOp("Angular dimension (${prev.label}) placed") {
+                                engine.addAngularDimension(
+                                    vertex = prev.vertex,
+                                    arm1 = prev.arm1,
+                                    arm2 = prev.arm2,
+                                    arcPoint = prev.arcPoint,
+                                    twoLine = prev.twoLine,
+                                    textOverride = "",
+                                    textHeight = 0.0,
+                                )
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    command = ActiveCommandState(
+                                        tool = DraftingTool.DIM_ANGULAR,
+                                        angularDimMode = AngularDimMode.SELECT_ENTITIES,
+                                        statusPrompt = DraftingTool.DIM_ANGULAR.shortHint,
+                                    ),
+                                    acquiredSnapPoints = emptyList(),
+                                    activeTrackRays = emptyList(),
+                                    otrackIntersection = null,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // 3-Point mode: Vertex -> Arm 1 -> Arm 2 -> Arc placement (supports reflex > 180°)
+                    when (cmd.points.size) {
+                        0 -> _uiState.update { it.copy(command = cmd.copy(points = listOf(pt), statusPrompt = "Tap first angle endpoint")) }
+                        1 -> _uiState.update { it.copy(command = cmd.copy(points = cmd.points + pt, statusPrompt = "Tap second angle endpoint")) }
+                        2 -> _uiState.update { it.copy(command = cmd.copy(points = cmd.points + pt, statusPrompt = "Tap to place dimension arc (acute or reflex)")) }
+                        else -> {
+                            val v = cmd.points[0]
+                            val a1 = cmd.points[1]
+                            val a2 = cmd.points[2]
+                            runEngineOp("Angular dimension placed") {
+                                engine.addAngularDimension(v, a1, a2, pt, twoLine = false, textOverride = "", textHeight = 0.0)
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    command = ActiveCommandState(
+                                        tool = DraftingTool.DIM_ANGULAR,
+                                        angularDimMode = AngularDimMode.THREE_POINT,
+                                        statusPrompt = "Tap angle vertex",
+                                    ),
+                                    acquiredSnapPoints = emptyList(),
+                                    activeTrackRays = emptyList(),
+                                    otrackIntersection = null,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1787,14 +2126,131 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleOrtho() {
         val next = !_uiState.value.stats.orthoEnabled
         engine.setOrtho(next)
-        _uiState.update { it.copy(statusMessage = if (next) "Ortho ON" else "Ortho OFF") }
+        if (next && _uiState.value.polarEnabled) {
+            prefs.edit().putBoolean("polar_enabled", false).apply()
+            _uiState.update {
+                it.copy(
+                    polarEnabled = false,
+                    polarSnapAngleDeg = null,
+                    statusMessage = "Ortho ON (Polar OFF)",
+                )
+            }
+        } else {
+            _uiState.update { it.copy(statusMessage = if (next) "Ortho ON" else "Ortho OFF") }
+        }
         refreshStatsAndLayers()
+    }
+
+    fun togglePolar() {
+        val next = !_uiState.value.polarEnabled
+        prefs.edit().putBoolean("polar_enabled", next).apply()
+        if (next && _uiState.value.stats.orthoEnabled) {
+            engine.setOrtho(false)
+            _uiState.update {
+                it.copy(
+                    polarEnabled = true,
+                    statusMessage = "Polar ON (${it.polarIncrementDeg.toInt()}°, Ortho OFF)",
+                    commandPromptHistory = "POLAR: <On ${it.polarIncrementDeg.toInt()}°>",
+                )
+            }
+            refreshStatsAndLayers()
+        } else {
+            _uiState.update {
+                it.copy(
+                    polarEnabled = next,
+                    polarSnapAngleDeg = if (next) it.polarSnapAngleDeg else null,
+                    statusMessage = if (next) "Polar ON (${it.polarIncrementDeg.toInt()}°)" else "Polar OFF",
+                    commandPromptHistory = if (next) "POLAR: <On ${it.polarIncrementDeg.toInt()}°>" else "POLAR: <Off>",
+                )
+            }
+        }
+    }
+
+    fun setPolarIncrementDeg(deg: Double) {
+        val clamped = deg.coerceIn(5.0, 90.0)
+        prefs.edit().putFloat("polar_increment_deg", clamped.toFloat()).apply()
+        _uiState.update {
+            it.copy(
+                polarIncrementDeg = clamped,
+                statusMessage = "Polar increment: ${clamped.toInt()}°",
+                commandPromptHistory = "POLARANG: ${clamped.toInt()}°",
+            )
+        }
+    }
+
+    fun toggleGridSnap() {
+        val next = !_uiState.value.gridSnapEnabled
+        prefs.edit().putBoolean("grid_snap_enabled", next).apply()
+        _uiState.update {
+            it.copy(
+                gridSnapEnabled = next,
+                statusMessage = if (next) "SNAP ON (${it.gridSnapSpacing})" else "SNAP OFF",
+                commandPromptHistory = if (next) "SNAP: <On ${it.gridSnapSpacing}>" else "SNAP: <Off>",
+            )
+        }
+    }
+
+    fun setGridSnapSpacing(step: Double) {
+        val clamped = step.coerceAtLeast(0.01)
+        prefs.edit().putFloat("grid_snap_spacing", clamped.toFloat()).apply()
+        _uiState.update {
+            it.copy(
+                gridSnapSpacing = clamped,
+                statusMessage = "Grid Snap spacing: $clamped",
+                commandPromptHistory = "SNAPUNIT: $clamped",
+            )
+        }
+    }
+
+    fun toggleOtrack() {
+        val next = !_uiState.value.otrackEnabled
+        prefs.edit().putBoolean("otrack_enabled", next).apply()
+        _uiState.update {
+            it.copy(
+                otrackEnabled = next,
+                acquiredSnapPoints = if (next) it.acquiredSnapPoints else emptyList(),
+                activeTrackRays = if (next) it.activeTrackRays else emptyList(),
+                otrackIntersection = if (next) it.otrackIntersection else null,
+                statusMessage = if (next) "OTRACK ON" else "OTRACK OFF",
+                commandPromptHistory = if (next) "OTRACK: <On>" else "OTRACK: <Off>",
+            )
+        }
+    }
+
+    fun toggleDynInput() {
+        val next = !_uiState.value.dynInputEnabled
+        prefs.edit().putBoolean("dyn_input_enabled", next).apply()
+        _uiState.update {
+            it.copy(
+                dynInputEnabled = next,
+                statusMessage = if (next) "DYN Input ON" else "DYN Input OFF",
+                commandPromptHistory = if (next) "DYNMODE: <On>" else "DYNMODE: <Off>",
+            )
+        }
+    }
+
+    fun toggleLineweights() {
+        val next = !_uiState.value.showLineweights
+        prefs.edit().putBoolean("show_lineweights", next).apply()
+        _uiState.update {
+            it.copy(
+                showLineweights = next,
+                statusMessage = if (next) "Lineweight Display ON" else "Lineweight Display OFF",
+                commandPromptHistory = if (next) "LWDISPLAY: <On>" else "LWDISPLAY: <Off>",
+            )
+        }
     }
 
     fun toggleOsnap() {
         val next = !_uiState.value.stats.osnapEnabled
         engine.setOsnapEnabled(next)
-        _uiState.update { it.copy(statusMessage = if (next) "OSNAP ON" else "OSNAP OFF") }
+        _uiState.update {
+            it.copy(
+                activeTrackRays = if (next) it.activeTrackRays else emptyList(),
+                otrackIntersection = if (next) it.otrackIntersection else null,
+                statusMessage = if (next) "OSNAP ON" else "OSNAP OFF",
+            )
+        }
         refreshStatsAndLayers()
     }
 
@@ -1937,12 +2393,18 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             "e", "erase", "del" -> selectTool(DraftingTool.ERASE)
             "dim", "dli", "dimlin" -> selectTool(DraftingTool.DIM_LINEAR)
             "dal", "dimaln" -> selectTool(DraftingTool.DIM_ALIGNED)
+            "dan", "dimangular", "angular" -> selectTool(DraftingTool.DIM_ANGULAR)
             "u", "undo" -> undo()
             "redo" -> redo()
             "z", "z e", "ze", "zoom", "fit" -> zoomExtents()
             "grid" -> toggleGrid()
+            "snap" -> toggleGridSnap()
             "ortho" -> toggleOrtho()
-            "osnap", "snap" -> toggleOsnap()
+            "polar" -> togglePolar()
+            "osnap" -> toggleOsnap()
+            "otrack" -> toggleOtrack()
+            "dyn" -> toggleDynInput()
+            "lwt", "lwdisplay" -> toggleLineweights()
             "la", "layer", "layers" -> setLayersSheetOpen(true)
             "esc", "cancel" -> cancelCommand()
             else -> _uiState.update {

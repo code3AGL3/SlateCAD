@@ -316,6 +316,7 @@ private fun buildMenuActions(
     "Dimension" -> listOf(
         MenuAction("Linear Dimension", onClick = { onSelectTool(DraftingTool.DIM_LINEAR) }),
         MenuAction("Aligned Dimension", onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) }),
+        MenuAction("Angular (DAN)", onClick = { onSelectTool(DraftingTool.DIM_ANGULAR) }),
         MenuAction("Radius / Diameter", onClick = { onComingSoon("Radial Dimension") }),
     )
     "Modify" -> listOf(

@@ -264,10 +264,16 @@ pub fn find_snap(
                     consider(*position, SnapKind::Endpoint, e.id, 3);
                 }
             }
-            EntityGeometry::Dimension { p1, p2, .. } => {
+            EntityGeometry::Dimension { p1, p2, angular, .. } => {
                 if snap_mask & snap_flags::ENDPOINT != 0 {
-                    consider(*p1, SnapKind::Endpoint, e.id, 3);
-                    consider(*p2, SnapKind::Endpoint, e.id, 3);
+                    if let Some(a) = angular {
+                        consider(a.vertex, SnapKind::Endpoint, e.id, 3);
+                        consider(a.arm1, SnapKind::Endpoint, e.id, 3);
+                        consider(a.arm2, SnapKind::Endpoint, e.id, 3);
+                    } else {
+                        consider(*p1, SnapKind::Endpoint, e.id, 3);
+                        consider(*p2, SnapKind::Endpoint, e.id, 3);
+                    }
                 }
             }
             EntityGeometry::XLine { origin, direction } => {

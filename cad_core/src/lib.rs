@@ -14,10 +14,10 @@ pub mod types;
 pub mod undo;
 
 pub use block::{BlockCreateMode, BlockDefinition, BlockSummary};
-pub use document::{CadDocument2D, DocumentStats, RenderBuffer, TextPrimitive};
+pub use document::{AngularDimPreview, CadDocument2D, DocumentStats, RenderBuffer, TextPrimitive};
 pub use entity::{
-    CachedDimSegment, CachedDimText, DimensionBlockCache, Entity2D, EntityGeometry, EntityId,
-    EntityProperties,
+    AngularDimData, CachedDimSegment, CachedDimText, DimensionBlockCache, Entity2D,
+    EntityGeometry, EntityId, EntityProperties,
 };
 pub use ffi::CadEngine;
 pub use hatch::{FilledPolygon, HatchBoundary, HatchPattern, HatchPreview};

@@ -103,10 +103,15 @@ fun PropertiesSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val isAngularDim = props.kindName.contains("Angular", ignoreCase = true)
                 Column {
                     Text(props.kindName, color = CadColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "ID #${props.id} · Measure: ${"%.2f".format(props.lengthOrArea)}",
+                        if (isAngularDim) {
+                            "ID #${props.id} · Angle: ${"%.1f".format(props.lengthOrArea).removeSuffix(".0")}°"
+                        } else {
+                            "ID #${props.id} · Measure: ${"%.2f".format(props.lengthOrArea)}"
+                        },
                         color = CadColors.TextSecondary,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,

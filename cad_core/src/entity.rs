@@ -36,6 +36,18 @@ pub struct DimensionBlockCache {
     pub label: Option<CachedDimText>,
 }
 
+/// Geometry data for an Angular Dimension (`DIMANGULAR` / `DAN`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AngularDimData {
+    pub vertex: Point2D,
+    pub arm1: Point2D,
+    pub arm2: Point2D,
+    pub arc_point: Point2D,
+    /// `true` for 2-line angular dim (4-quadrant `< 180°` sector mode),
+    /// `false` for 3-point / single-arc mode (supports reflex `> 180°` arcs).
+    pub two_line: bool,
+}
+
 /// Strictly 2D entity geometry variants.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EntityGeometry {
@@ -87,6 +99,8 @@ pub enum EntityGeometry {
         /// Optional `*D...` block visual cache for imported DWG/DXF dimensions.
         /// Cleared when geometry/text override/height is edited so dynamic rendering takes over.
         block_cache: Option<DimensionBlockCache>,
+        /// Present when this entity is an Angular Dimension (`DIMANGULAR` / `DAN`).
+        angular: Option<AngularDimData>,
     },
     /// Infinite construction line (excluded from document_bounds / Zoom Extents).
     XLine {
@@ -164,6 +178,7 @@ impl Entity2D {
             EntityGeometry::Circle { .. } => "Circle",
             EntityGeometry::Arc { .. } => "Arc",
             EntityGeometry::Text { .. } => "Text",
+            EntityGeometry::Dimension { angular: Some(_), .. } => "Angular Dimension",
             EntityGeometry::Dimension { aligned: true, .. } => "Aligned Dimension",
             EntityGeometry::Dimension { aligned: false, .. } => "Linear Dimension",
             EntityGeometry::XLine { .. } => "Construction Line",
@@ -231,6 +246,7 @@ impl Entity2D {
                 aligned,
                 text_height,
                 block_cache,
+                angular,
                 ..
             } => {
                 let mut acc: Option<Bounds2D> = None;
@@ -259,6 +275,40 @@ impl Entity2D {
                             let pad = (chars * lbl.height * 0.35).max(lbl.height);
                             acc = acc.map(|bb| bb.expand(pad));
                         }
+                    }
+                } else if let Some(ang) = angular {
+                    if let Some(comp) = geometry::compute_angular_dim(
+                        ang.vertex,
+                        ang.arm1,
+                        ang.arm2,
+                        ang.arc_point,
+                        ang.two_line,
+                        *text_height * 0.25,
+                        *text_height * 0.7,
+                        *text_height,
+                        None,
+                    ) {
+                        include(comp.ext1.0);
+                        include(comp.ext1.1);
+                        include(comp.ext2.0);
+                        include(comp.ext2.1);
+                        include(comp.label_pos);
+                        let ab = geometry::arc_bounds(
+                            comp.vertex,
+                            comp.radius,
+                            comp.start_angle,
+                            comp.start_angle + comp.sweep_angle,
+                        );
+                        include(Point2D::new(ab.min_x, ab.min_y));
+                        include(Point2D::new(ab.max_x, ab.max_y));
+                    } else {
+                        include(ang.vertex);
+                        include(ang.arm1);
+                        include(ang.arm2);
+                        include(ang.arc_point);
+                    }
+                    if text_height.is_finite() && *text_height > 0.0 {
+                        acc = acc.map(|bb| bb.expand(*text_height * 1.2));
                     }
                 } else {
                     include(*p1);
@@ -382,7 +432,9 @@ impl Entity2D {
                 p2,
                 dim_line_point,
                 aligned,
+                text_height,
                 block_cache,
+                angular,
                 ..
             } => {
                 if let Some(cache) = block_cache {
@@ -403,6 +455,43 @@ impl Entity2D {
                         best = best.min(geometry::dist_point_to_bounds(p, lb));
                     }
                     best
+                } else if let Some(ang) = angular {
+                    if let Some(comp) = geometry::compute_angular_dim(
+                        ang.vertex,
+                        ang.arm1,
+                        ang.arm2,
+                        ang.arc_point,
+                        ang.two_line,
+                        *text_height * 0.25,
+                        *text_height * 0.7,
+                        *text_height,
+                        None,
+                    ) {
+                        let d_arc = geometry::dist_point_to_arc(
+                            p,
+                            comp.vertex,
+                            comp.radius,
+                            comp.start_angle,
+                            comp.start_angle + comp.sweep_angle,
+                        );
+                        let d_e1 = geometry::dist_point_to_segment(p, comp.ext1.0, comp.ext1.1);
+                        let d_e2 = geometry::dist_point_to_segment(p, comp.ext2.0, comp.ext2.1);
+                        let chars = comp.label.chars().count().max(1) as f64;
+                        let hw = (chars * *text_height * 0.35).max(*text_height * 0.5);
+                        let hh = *text_height * 0.7;
+                        let lb = Bounds2D::new(
+                            comp.label_pos.x - hw,
+                            comp.label_pos.y - hh,
+                            comp.label_pos.x + hw,
+                            comp.label_pos.y + hh,
+                        );
+                        let d_lbl = geometry::dist_point_to_bounds(p, lb);
+                        d_arc.min(d_e1).min(d_e2).min(d_lbl)
+                    } else {
+                        p.dist(ang.vertex)
+                            .min(p.dist(ang.arm1))
+                            .min(p.dist(ang.arm2))
+                    }
                 } else {
                     let (d1, d2) =
                         geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
@@ -510,8 +599,15 @@ impl Entity2D {
                 p1,
                 p2,
                 dim_line_point,
+                angular,
                 ..
-            } => vec![*p1, *p2, *dim_line_point],
+            } => {
+                if let Some(ang) = angular {
+                    vec![ang.vertex, ang.arm1, ang.arm2, ang.arc_point]
+                } else {
+                    vec![*p1, *p2, *dim_line_point]
+                }
+            }
             EntityGeometry::XLine { origin, .. } => vec![*origin],
             EntityGeometry::Point { position } => vec![*position],
             EntityGeometry::Ellipse {
@@ -744,41 +840,93 @@ impl Entity2D {
                 text_override,
                 text_height,
                 block_cache,
+                angular,
             } => {
-                let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
-                let eff_text = text_override.clone().or_else(|| {
-                    block_cache
-                        .as_ref()
-                        .and_then(|c| c.label.as_ref())
-                        .map(|l| l.content.clone())
-                });
-                EntityProperties {
-                    id: self.id,
-                    kind_name: if *aligned {
-                        "Aligned Dimension".into()
-                    } else {
-                        "Linear Dimension".into()
-                    },
-                    layer_id: self.layer_id,
-                    color_override: self.color_override,
-                    lineweight_override: self.lineweight_override,
-                    linetype_override: self.linetype_override,
-                    p1: *p1,
-                    p2: Some(*p2),
-                    radius: None,
-                    start_angle_deg: None,
-                    end_angle_deg: None,
-                    length_or_area: d1.dist(d2),
-                    text_content: eff_text,
-                    text_height: Some(*text_height),
-                    closed: false,
-                    hatch_pattern: None,
-                    hatch_scale: None,
-                    hatch_angle_deg: None,
-                    block_name: None,
-                    scale_x: None,
-                    scale_y: None,
-                    grips: self.grips(),
+                if let Some(ang) = angular {
+                    let comp = geometry::compute_angular_dim(
+                        ang.vertex,
+                        ang.arm1,
+                        ang.arm2,
+                        ang.arc_point,
+                        ang.two_line,
+                        *text_height * 0.25,
+                        *text_height * 0.7,
+                        *text_height,
+                        text_override.as_deref(),
+                    );
+                    let deg = comp.as_ref().map(|c| c.angle_deg).unwrap_or(0.0);
+                    let eff_text = text_override
+                        .clone()
+                        .or_else(|| comp.as_ref().map(|c| c.label.clone()))
+                        .or_else(|| {
+                            block_cache
+                                .as_ref()
+                                .and_then(|c| c.label.as_ref())
+                                .map(|l| l.content.clone())
+                        });
+                    EntityProperties {
+                        id: self.id,
+                        kind_name: "Angular Dimension".into(),
+                        layer_id: self.layer_id,
+                        color_override: self.color_override,
+                        lineweight_override: self.lineweight_override,
+                        linetype_override: self.linetype_override,
+                        p1: ang.vertex,
+                        p2: Some(ang.arm1),
+                        radius: comp.as_ref().map(|c| c.radius),
+                        start_angle_deg: Some(deg),
+                        end_angle_deg: comp
+                            .as_ref()
+                            .map(|c| (c.start_angle + c.sweep_angle).to_degrees()),
+                        length_or_area: deg,
+                        text_content: eff_text,
+                        text_height: Some(*text_height),
+                        closed: false,
+                        hatch_pattern: None,
+                        hatch_scale: None,
+                        hatch_angle_deg: None,
+                        block_name: None,
+                        scale_x: None,
+                        scale_y: None,
+                        grips: self.grips(),
+                    }
+                } else {
+                    let (d1, d2) =
+                        geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                    let eff_text = text_override.clone().or_else(|| {
+                        block_cache
+                            .as_ref()
+                            .and_then(|c| c.label.as_ref())
+                            .map(|l| l.content.clone())
+                    });
+                    EntityProperties {
+                        id: self.id,
+                        kind_name: if *aligned {
+                            "Aligned Dimension".into()
+                        } else {
+                            "Linear Dimension".into()
+                        },
+                        layer_id: self.layer_id,
+                        color_override: self.color_override,
+                        lineweight_override: self.lineweight_override,
+                        linetype_override: self.linetype_override,
+                        p1: *p1,
+                        p2: Some(*p2),
+                        radius: None,
+                        start_angle_deg: None,
+                        end_angle_deg: None,
+                        length_or_area: d1.dist(d2),
+                        text_content: eff_text,
+                        text_height: Some(*text_height),
+                        closed: false,
+                        hatch_pattern: None,
+                        hatch_scale: None,
+                        hatch_angle_deg: None,
+                        block_name: None,
+                        scale_x: None,
+                        scale_y: None,
+                        grips: self.grips(),
+                    }
                 }
             }
             EntityGeometry::XLine { origin, direction } => EntityProperties {

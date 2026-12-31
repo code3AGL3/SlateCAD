@@ -743,3 +743,256 @@ pub fn arc_intersects_rect(
     false
 }
 
+/// Format an angle in degrees cleanly (`90°`, `45.5°`, etc.), stripping trailing `.0`.
+pub fn format_angle_deg(deg: f64) -> String {
+    if !deg.is_finite() {
+        return "0°".to_string();
+    }
+    let rounded = (deg * 10.0).round() / 10.0;
+    let clean = if rounded.abs() < 1e-6 { 0.0 } else { rounded };
+    if (clean - clean.round()).abs() < 1e-6 {
+        format!("{:.0}°", clean.round())
+    } else {
+        format!("{:.1}°", clean)
+    }
+}
+
+/// Computed visual geometry for an Angular Dimension.
+#[derive(Debug, Clone)]
+pub struct AngularDimComputed {
+    pub vertex: Point2D,
+    pub arm1: Point2D,
+    pub arm2: Point2D,
+    pub arc_point: Point2D,
+    pub radius: f64,
+    /// CCW start angle in radians `[0, TAU)`.
+    pub start_angle: f64,
+    /// Positive CCW angular sweep in radians `(0, TAU)`.
+    pub sweep_angle: f64,
+    pub angle_deg: f64,
+    pub ext1: (Point2D, Point2D),
+    pub ext2: (Point2D, Point2D),
+    pub label_pos: Point2D,
+    pub label_rot_rad: f64,
+    pub label: String,
+    pub arrow_segments: Vec<(Point2D, Point2D)>,
+}
+
+/// Compute swept arc, radial extension lines, tangent arrowheads, and readable text label
+/// for an Angular dimension.
+/// - `two_line == true`: 4-quadrant sector mode between two infinite lines (always `<= 180°`).
+/// - `two_line == false`: 3-point / single-arc mode (supports both `< 180°` and reflex `> 180°`).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_angular_dim(
+    vertex: Point2D,
+    arm1: Point2D,
+    arm2: Point2D,
+    arc_point: Point2D,
+    two_line: bool,
+    ext_offset: f64,
+    arrow_size: f64,
+    text_height: f64,
+    text_override: Option<&str>,
+) -> Option<AngularDimComputed> {
+    if !vertex.is_finite() || !arm1.is_finite() || !arm2.is_finite() || !arc_point.is_finite() {
+        return None;
+    }
+    let v1 = arm1.sub(vertex);
+    let v2 = arm2.sub(vertex);
+    let vp = arc_point.sub(vertex);
+    let r = vp.len();
+    if v1.len() <= EPS || v2.len() <= EPS || r <= EPS || !r.is_finite() {
+        return None;
+    }
+
+    let a1 = normalize_angle(v1.y.atan2(v1.x));
+    let a2 = normalize_angle(v2.y.atan2(v2.x));
+    let ap = normalize_angle(vp.y.atan2(vp.x));
+
+    let (start_angle, sweep_angle, ray1_ref, ray2_ref) = if two_line {
+        // 4 rays from the 2 infinite lines sorted around the circle.
+        let mut rays = [
+            (a1, arm1),
+            (normalize_angle(a1 + PI), vertex),
+            (a2, arm2),
+            (normalize_angle(a2 + PI), vertex),
+        ];
+        rays.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+        // Deduplicate collinear rays.
+        let mut unique: Vec<(f64, Point2D)> = Vec::with_capacity(4);
+        for (ang, pt) in rays {
+            if let Some(last) = unique.last_mut() {
+                if (ang - last.0).abs() < 1e-6 {
+                    if pt != vertex {
+                        last.1 = pt;
+                    }
+                    continue;
+                }
+            }
+            unique.push((ang, pt));
+        }
+        if unique.len() >= 2 && (TAU - unique.last().unwrap().0 + unique[0].0).abs() < 1e-6 {
+            let last = unique.pop().unwrap();
+            if last.1 != vertex {
+                unique[0].1 = last.1;
+            }
+        }
+        if unique.len() < 3 {
+            // Parallel / coincident lines have no well-defined quadrant.
+            return None;
+        }
+        let n = unique.len();
+        let mut picked = 0usize;
+        for i in 0..n {
+            let s = unique[i].0;
+            let e = unique[(i + 1) % n].0;
+            let sw = ccw_sweep(s, e);
+            let rel = normalize_angle(ap - s);
+            if rel <= sw + 1e-9 {
+                picked = i;
+                break;
+            }
+        }
+        let (s, r1_pt) = unique[picked];
+        let (e, r2_pt) = unique[(picked + 1) % n];
+        let sw = ccw_sweep(s, e);
+        if sw <= 1e-6 || sw >= PI - 1e-6 && n == 4 {
+            // Guard against degenerate zero sweep
+            if sw <= 1e-6 {
+                return None;
+            }
+        }
+        (s, sw, r1_pt, r2_pt)
+    } else {
+        let s1 = ccw_sweep(a1, a2);
+        let s2 = ccw_sweep(a2, a1);
+        if s1 <= 1e-6 || s2 <= 1e-6 {
+            return None;
+        }
+        let rel1 = normalize_angle(ap - a1);
+        if rel1 <= s1 + 1e-9 {
+            (a1, s1, arm1, arm2)
+        } else {
+            (a2, s2, arm2, arm1)
+        }
+    };
+
+    let end_angle = start_angle + sweep_angle;
+    let angle_deg = sweep_angle.to_degrees();
+    let eff_h = if text_height.is_finite() && text_height > 0.0 {
+        text_height
+    } else {
+        (r * 0.14).clamp(0.05, 500.0)
+    };
+    let eff_ext_off = if ext_offset.is_finite() && ext_offset >= 0.0 {
+        ext_offset
+    } else {
+        eff_h * 0.25
+    };
+    let eff_arrow = if arrow_size.is_finite() && arrow_size > 0.0 {
+        arrow_size
+    } else {
+        eff_h * 0.7
+    };
+    let overshoot = eff_arrow.max(eff_h * 0.35) * 0.6;
+
+    let make_ext = |ray_angle: f64, ref_pt: Point2D| -> (Point2D, Point2D) {
+        let dir = Point2D::new(ray_angle.cos(), ray_angle.sin());
+        let proj = ref_pt.sub(vertex).dot(dir);
+        if proj > EPS && proj < r {
+            let start_d = (proj + eff_ext_off).min(r);
+            (
+                vertex.add(dir.x * start_d, dir.y * start_d),
+                vertex.add(dir.x * (r + overshoot), dir.y * (r + overshoot)),
+            )
+        } else if proj >= r {
+            let start_d = (proj - eff_ext_off).max(r);
+            (
+                vertex.add(dir.x * start_d, dir.y * start_d),
+                vertex.add(dir.x * (r - overshoot).max(0.0), dir.y * (r - overshoot).max(0.0)),
+            )
+        } else {
+            let start_d = eff_ext_off.min(r * 0.5);
+            (
+                vertex.add(dir.x * start_d, dir.y * start_d),
+                vertex.add(dir.x * (r + overshoot), dir.y * (r + overshoot)),
+            )
+        }
+    };
+
+    let ext1 = make_ext(start_angle, ray1_ref);
+    let ext2 = make_ext(end_angle, ray2_ref);
+
+    // Tangent arrowheads at both ends of the arc.
+    let arc_len = r * sweep_angle;
+    let arrow_len = eff_arrow.min((arc_len * 0.35).max(0.0));
+    let mut arrow_segments = Vec::with_capacity(4);
+    if arrow_len > EPS {
+        let wing = arrow_len * 0.32;
+        let ps = Point2D::new(
+            vertex.x + r * start_angle.cos(),
+            vertex.y + r * start_angle.sin(),
+        );
+        // Unit tangent pointing along +CCW (into the arc from start).
+        let ts = Point2D::new(-start_angle.sin(), start_angle.cos());
+        let ns = Point2D::new(start_angle.cos(), start_angle.sin());
+        let base_s = ps.add(ts.x * arrow_len, ts.y * arrow_len);
+        arrow_segments.push((ps, base_s.add(ns.x * wing, ns.y * wing)));
+        arrow_segments.push((ps, base_s.add(-ns.x * wing, -ns.y * wing)));
+
+        let pe = Point2D::new(
+            vertex.x + r * end_angle.cos(),
+            vertex.y + r * end_angle.sin(),
+        );
+        // Unit tangent pointing along -CCW (into the arc from end).
+        let te = Point2D::new(end_angle.sin(), -end_angle.cos());
+        let ne = Point2D::new(end_angle.cos(), end_angle.sin());
+        let base_e = pe.add(te.x * arrow_len, te.y * arrow_len);
+        arrow_segments.push((pe, base_e.add(ne.x * wing, ne.y * wing)));
+        arrow_segments.push((pe, base_e.add(-ne.x * wing, -ne.y * wing)));
+    }
+
+    let mid_a = start_angle + 0.5 * sweep_angle;
+    let label_r = r + eff_h * 0.55;
+    let label_pos = Point2D::new(
+        vertex.x + label_r * mid_a.cos(),
+        vertex.y + label_r * mid_a.sin(),
+    );
+    let mut rot = normalize_angle(mid_a + std::f64::consts::FRAC_PI_2);
+    if rot > PI {
+        rot -= TAU;
+    }
+    if rot > std::f64::consts::FRAC_PI_2 {
+        rot -= PI;
+    } else if rot <= -std::f64::consts::FRAC_PI_2 {
+        rot += PI;
+    }
+
+    let formatted = format_angle_deg(angle_deg);
+    let label = match text_override {
+        Some(ov) if !ov.trim().is_empty() => {
+            let replaced = ov.replace("<>", &formatted);
+            crate::mtext::parse_mtext(&replaced, eff_h).text
+        }
+        _ => formatted,
+    };
+
+    Some(AngularDimComputed {
+        vertex,
+        arm1,
+        arm2,
+        arc_point,
+        radius: r,
+        start_angle,
+        sweep_angle,
+        angle_deg,
+        ext1,
+        ext2,
+        label_pos,
+        label_rot_rad: rot,
+        label,
+        arrow_segments,
+    })
+}
+
+

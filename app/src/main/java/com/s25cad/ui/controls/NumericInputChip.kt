@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.s25cad.core.HatchPattern
 import com.s25cad.state.ActiveCommandState
+import com.s25cad.state.AngularDimMode
 import com.s25cad.state.ArrayMode
 import com.s25cad.state.DraftingTool
 import com.s25cad.state.HatchPickMode
@@ -68,6 +69,7 @@ fun NumericInputChipBar(
     onApplyArray: () -> Unit,
     onApplyJoin: () -> Unit,
     onClearStretch: () -> Unit,
+    onSetAngularDimMode: (AngularDimMode) -> Unit = {},
     onConfirmCommand: () -> Unit,
     onCloseCurve: () -> Unit,
     modifier: Modifier = Modifier,
@@ -94,6 +96,7 @@ fun NumericInputChipBar(
         DraftingTool.BLOCK_INSERT,
         DraftingTool.BLOCK_PICK_BASE,
         DraftingTool.BLOCK_SELECT,
+        DraftingTool.DIM_ANGULAR,
     )
     if (!hasContent) return
 
@@ -288,6 +291,16 @@ fun NumericInputChipBar(
                 DraftingTool.ROTATE -> {
                     QuickChip("Angle: ${command.lockedAngleDeg?.let { "${"%.1f".format(it)}°" } ?: "free"}") {
                         onOpenMode(NumericInputMode.ANGLE)
+                    }
+                }
+                DraftingTool.DIM_ANGULAR -> {
+                    AngularDimMode.entries.forEach { m ->
+                        QuickChip(m.shortLabel, selected = command.angularDimMode == m) {
+                            onSetAngularDimMode(m)
+                        }
+                    }
+                    command.angularPreview?.let { prev ->
+                        QuickChip("∠ ${prev.label}", selected = true) { }
                     }
                 }
                 else -> Unit

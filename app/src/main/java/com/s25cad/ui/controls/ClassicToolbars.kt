@@ -264,6 +264,13 @@ private fun StandardAndAnnotateButtons(
         active = activeTool == DraftingTool.DIM_ALIGNED,
         onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) },
     )
+    ToolbarLabelBtn(
+        icon = Icons.Default.Straighten,
+        label = "Ang",
+        tooltip = "Angular Dimension (DAN)",
+        active = activeTool == DraftingTool.DIM_ANGULAR,
+        onClick = { onSelectTool(DraftingTool.DIM_ANGULAR) },
+    )
 
     ToolbarDivider()
 

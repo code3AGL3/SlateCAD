@@ -3,7 +3,8 @@ use std::path::Path;
 
 use acadrust::entities::{
     AttachmentPoint, Block as AcadBlock, BlockEnd as AcadBlockEnd, BoundaryEdge, BoundaryPath,
-    Dimension as AcadDimension, DimensionAligned, DimensionBase, DimensionLinear,
+    Dimension as AcadDimension, DimensionAligned, DimensionAngular2Ln, DimensionAngular3Pt,
+    DimensionBase, DimensionLinear,
     Ellipse as AcadEllipse, EntityCommon, Hatch as AcadHatch, HatchPattern as AcadHatchPattern,
     HatchPatternLine, HatchPatternType, Insert as AcadInsert, LwVertex, Point as AcadPoint,
     PolylineEdge, Spline as AcadSpline, TextHorizontalAlignment, TextVerticalAlignment,
@@ -18,7 +19,7 @@ use acadrust::{
 
 use crate::block::BlockDefinition;
 use crate::entity::{
-    CachedDimSegment, CachedDimText, DimensionBlockCache, Entity2D, EntityGeometry,
+    AngularDimData, CachedDimSegment, CachedDimText, DimensionBlockCache, Entity2D, EntityGeometry,
 };
 use crate::geometry;
 use crate::hatch::HatchPattern;
@@ -390,6 +391,7 @@ pub fn read_cad_file(
                         text_override: ov,
                         text_height: eff_h,
                         block_cache,
+                        angular: None,
                     })
                 }
                 AcadDimension::Linear(dl) => {
@@ -419,6 +421,93 @@ pub fn read_cad_file(
                         text_override: ov,
                         text_height: eff_h,
                         block_cache,
+                        angular: None,
+                    })
+                }
+                AcadDimension::Angular2Ln(da2) => {
+                    let a1 = Point2D::new(da2.first_point.x, da2.first_point.y);
+                    let a2 = Point2D::new(da2.second_point.x, da2.second_point.y);
+                    let b1 = Point2D::new(da2.angle_vertex.x, da2.angle_vertex.y);
+                    let b2 = Point2D::new(da2.definition_point.x, da2.definition_point.y);
+                    let arc_pt = Point2D::new(da2.dimension_arc.x, da2.dimension_arc.y);
+                    let vertex = geometry::line_line_intersection_infinite(a1, a2, b1, b2)
+                        .map(|(p, _, _)| p)
+                        .unwrap_or(b1);
+                    let arm1 = if a1.dist(vertex) >= a2.dist(vertex) { a1 } else { a2 };
+                    let arm2 = if b1.dist(vertex) >= b2.dist(vertex) { b1 } else { b2 };
+                    let dim_h = resolve_dim_text_height(
+                        &doc,
+                        &da2.base.style_name,
+                        da2.first_point,
+                        da2.dimension_arc,
+                    );
+                    let raw_ov = da2.base.user_text.as_deref().or(if da2.base.text.is_empty() {
+                        None
+                    } else {
+                        Some(da2.base.text.as_str())
+                    });
+                    let (ov, style_h) = clean_dim_override(raw_ov, dim_h);
+                    let eff_h = block_cache
+                        .as_ref()
+                        .and_then(|c| c.label.as_ref())
+                        .map(|l| l.height)
+                        .filter(|h| h.is_finite() && *h > 0.0)
+                        .unwrap_or(style_h);
+                    Some(EntityGeometry::Dimension {
+                        p1: vertex,
+                        p2: arm1,
+                        dim_line_point: arc_pt,
+                        aligned: false,
+                        text_override: ov,
+                        text_height: eff_h,
+                        block_cache,
+                        angular: Some(AngularDimData {
+                            vertex,
+                            arm1,
+                            arm2,
+                            arc_point: arc_pt,
+                            two_line: true,
+                        }),
+                    })
+                }
+                AcadDimension::Angular3Pt(da3) => {
+                    let vertex = Point2D::new(da3.angle_vertex.x, da3.angle_vertex.y);
+                    let arm1 = Point2D::new(da3.first_point.x, da3.first_point.y);
+                    let arm2 = Point2D::new(da3.second_point.x, da3.second_point.y);
+                    let arc_pt = Point2D::new(da3.definition_point.x, da3.definition_point.y);
+                    let dim_h = resolve_dim_text_height(
+                        &doc,
+                        &da3.base.style_name,
+                        da3.angle_vertex,
+                        da3.definition_point,
+                    );
+                    let raw_ov = da3.base.user_text.as_deref().or(if da3.base.text.is_empty() {
+                        None
+                    } else {
+                        Some(da3.base.text.as_str())
+                    });
+                    let (ov, style_h) = clean_dim_override(raw_ov, dim_h);
+                    let eff_h = block_cache
+                        .as_ref()
+                        .and_then(|c| c.label.as_ref())
+                        .map(|l| l.height)
+                        .filter(|h| h.is_finite() && *h > 0.0)
+                        .unwrap_or(style_h);
+                    Some(EntityGeometry::Dimension {
+                        p1: vertex,
+                        p2: arm1,
+                        dim_line_point: arc_pt,
+                        aligned: false,
+                        text_override: ov,
+                        text_height: eff_h,
+                        block_cache,
+                        angular: Some(AngularDimData {
+                            vertex,
+                            arm1,
+                            arm2,
+                            arc_point: arc_pt,
+                            two_line: false,
+                        }),
                     })
                 }
                 _ => {
@@ -445,6 +534,7 @@ pub fn read_cad_file(
                             text_override: None,
                             text_height: eff_h,
                             block_cache: Some(cache),
+                            angular: None,
                         })
                     } else {
                         skipped += 1;
@@ -1616,9 +1706,46 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
             dim_line_point,
             aligned,
             text_override,
+            text_height,
+            angular,
             ..
         } => {
-            if *aligned {
+            if let Some(ang) = angular {
+                let comp = geometry::compute_angular_dim(
+                    ang.vertex,
+                    ang.arm1,
+                    ang.arm2,
+                    ang.arc_point,
+                    ang.two_line,
+                    *text_height * 0.25,
+                    *text_height * 0.7,
+                    *text_height,
+                    text_override.as_deref(),
+                );
+                let v = Vector3::new(ang.vertex.x, ang.vertex.y, 0.0);
+                let a1 = Vector3::new(ang.arm1.x, ang.arm1.y, 0.0);
+                let a2 = Vector3::new(ang.arm2.x, ang.arm2.y, 0.0);
+                let arc_pt = Vector3::new(ang.arc_point.x, ang.arc_point.y, 0.0);
+                if ang.two_line {
+                    let mut d = DimensionAngular2Ln::new(v, a1, a2);
+                    d.dimension_arc = arc_pt;
+                    if let Some(c) = comp {
+                        d.base.actual_measurement = c.sweep_angle;
+                    }
+                    d.base.user_text = text_override.clone();
+                    apply_common(&mut d.base.common, e);
+                    EntityType::Dimension(Box::new(AcadDimension::Angular2Ln(d)))
+                } else {
+                    let mut d = DimensionAngular3Pt::new(v, a1, a2);
+                    d.definition_point = arc_pt;
+                    if let Some(c) = comp {
+                        d.base.actual_measurement = c.sweep_angle;
+                    }
+                    d.base.user_text = text_override.clone();
+                    apply_common(&mut d.base.common, e);
+                    EntityType::Dimension(Box::new(AcadDimension::Angular3Pt(d)))
+                }
+            } else if *aligned {
                 let mut d = DimensionAligned::new(
                     Vector3::new(p1.x, p1.y, 0.0),
                     Vector3::new(p2.x, p2.y, 0.0),

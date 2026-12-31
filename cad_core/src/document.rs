@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::block::{self, BlockCreateMode, BlockDefinition, BlockSummary};
-use crate::entity::{Entity2D, EntityGeometry, EntityId, EntityProperties};
+use crate::entity::{AngularDimData, Entity2D, EntityGeometry, EntityId, EntityProperties};
 use crate::geometry;
 use crate::hatch::{self, FilledPolygon, HatchBoundary, HatchPattern, HatchPreview};
 use crate::io_acad::{self, FileIoSummary};
@@ -14,6 +14,25 @@ use crate::types::{
     snap_flags, Bounds2D, CadError, CadFileVersion, Point2D, SnapResult, UnitSystem,
 };
 use crate::undo::{UndoCommand, UndoStack};
+
+/// Exact Rust-computed geometry for live Angular Dimension preview on Android.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AngularDimPreview {
+    pub vertex: Point2D,
+    pub arm1: Point2D,
+    pub arm2: Point2D,
+    pub arc_point: Point2D,
+    pub two_line: bool,
+    pub radius: f64,
+    pub start_angle_rad: f64,
+    pub sweep_angle_rad: f64,
+    pub angle_deg: f64,
+    pub label: String,
+    /// Flat world-space preview segments `[x1, y1, x2, y2, ...]` (extension lines + arrowheads + arc).
+    pub segments: Vec<f32>,
+    pub label_pos: Point2D,
+    pub label_rot_rad: f32,
+}
 
 /// Flat viewport-culled text primitive for 120Hz Canvas rendering.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -427,7 +446,231 @@ impl CadDocument2D {
             text_override: None,
             text_height: eff_h,
             block_cache: None,
+            angular: None,
         })
+    }
+
+    pub fn add_angular_dimension(
+        &mut self,
+        vertex: Point2D,
+        arm1: Point2D,
+        arm2: Point2D,
+        arc_point: Point2D,
+        two_line: bool,
+        text_override: String,
+        text_height: f64,
+    ) -> Result<EntityId, CadError> {
+        let r = vertex.dist(arc_point);
+        if r <= geometry::EPS || !r.is_finite() {
+            return Err(CadError::InvalidOperation {
+                reason: "Angular dimension arc radius must be positive".into(),
+            });
+        }
+        let eff_h = if text_height.is_finite() && text_height > 0.0 {
+            text_height
+        } else if self.dim_style_explicit {
+            self.dim_text_height.max(0.001)
+        } else {
+            (r * 0.14).clamp(0.05, 500.0)
+        };
+        let eff_ext = if self.dim_style_explicit {
+            self.dim_ext_offset
+        } else {
+            eff_h * 0.25
+        };
+        let eff_arrow = if self.dim_style_explicit {
+            self.dim_arrow_size
+        } else {
+            eff_h * 0.7
+        };
+        let ov_opt = if text_override.trim().is_empty() {
+            None
+        } else {
+            Some(text_override.trim().to_string())
+        };
+        if geometry::compute_angular_dim(
+            vertex,
+            arm1,
+            arm2,
+            arc_point,
+            two_line,
+            eff_ext,
+            eff_arrow,
+            eff_h,
+            ov_opt.as_deref(),
+        )
+        .is_none()
+        {
+            return Err(CadError::InvalidOperation {
+                reason: "Lines/points do not define a valid angle".into(),
+            });
+        }
+        self.add_entity_geom(EntityGeometry::Dimension {
+            p1: vertex,
+            p2: arm1,
+            dim_line_point: arc_point,
+            aligned: false,
+            text_override: ov_opt,
+            text_height: eff_h,
+            block_cache: None,
+            angular: Some(AngularDimData {
+                vertex,
+                arm1,
+                arm2,
+                arc_point,
+                two_line,
+            }),
+        })
+    }
+
+    pub fn preview_angular_dimension(
+        &self,
+        vertex: Point2D,
+        arm1: Point2D,
+        arm2: Point2D,
+        arc_point: Point2D,
+        two_line: bool,
+    ) -> Option<AngularDimPreview> {
+        let r = vertex.dist(arc_point);
+        if r <= geometry::EPS || !r.is_finite() {
+            return None;
+        }
+        let eff_h = if self.dim_style_explicit {
+            self.dim_text_height.max(0.001)
+        } else {
+            (r * 0.14).clamp(0.05, 500.0)
+        };
+        let eff_ext = if self.dim_style_explicit {
+            self.dim_ext_offset
+        } else {
+            eff_h * 0.25
+        };
+        let eff_arrow = if self.dim_style_explicit {
+            self.dim_arrow_size
+        } else {
+            eff_h * 0.7
+        };
+        let comp = geometry::compute_angular_dim(
+            vertex,
+            arm1,
+            arm2,
+            arc_point,
+            two_line,
+            eff_ext,
+            eff_arrow,
+            eff_h,
+            None,
+        )?;
+        let mut segments = Vec::with_capacity(200);
+        segments.extend_from_slice(&[
+            comp.ext1.0.x as f32,
+            comp.ext1.0.y as f32,
+            comp.ext1.1.x as f32,
+            comp.ext1.1.y as f32,
+        ]);
+        segments.extend_from_slice(&[
+            comp.ext2.0.x as f32,
+            comp.ext2.0.y as f32,
+            comp.ext2.1.x as f32,
+            comp.ext2.1.y as f32,
+        ]);
+        for (a, b) in &comp.arrow_segments {
+            segments.extend_from_slice(&[a.x as f32, a.y as f32, b.x as f32, b.y as f32]);
+        }
+        let steps = ((comp.sweep_angle / 0.08).ceil() as usize).clamp(16, 96);
+        geometry::tessellate_arc(
+            comp.vertex,
+            comp.radius,
+            comp.start_angle,
+            comp.start_angle + comp.sweep_angle,
+            steps,
+            &mut segments,
+        );
+        Some(AngularDimPreview {
+            vertex: comp.vertex,
+            arm1: comp.arm1,
+            arm2: comp.arm2,
+            arc_point: comp.arc_point,
+            two_line,
+            radius: comp.radius,
+            start_angle_rad: comp.start_angle,
+            sweep_angle_rad: comp.sweep_angle,
+            angle_deg: comp.angle_deg,
+            label: comp.label,
+            segments,
+            label_pos: comp.label_pos,
+            label_rot_rad: comp.label_rot_rad as f32,
+        })
+    }
+
+    /// Resolve Angular Dimension geometry from either:
+    /// - A single `Arc` entity (`id2 == 0`), or
+    /// - Two non-parallel `Line` / `XLine` / `Polyline` (closest segment near `arc_point`) entities.
+    pub fn resolve_angular_dim_from_entities(
+        &self,
+        id1: EntityId,
+        id2: EntityId,
+        arc_point: Point2D,
+    ) -> Option<AngularDimPreview> {
+        let e1 = self.entities.get(&id1)?;
+        if id2 == 0 {
+            if let EntityGeometry::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } = e1.geometry
+            {
+                let arm1 = Point2D::new(
+                    center.x + radius * start_angle.cos(),
+                    center.y + radius * start_angle.sin(),
+                );
+                let arm2 = Point2D::new(
+                    center.x + radius * end_angle.cos(),
+                    center.y + radius * end_angle.sin(),
+                );
+                let sweep = geometry::ccw_sweep(start_angle, end_angle);
+                let mid_a = start_angle + 0.5 * sweep;
+                let r = center.dist(arc_point).max(radius * 0.25);
+                let eff_arc_pt = Point2D::new(
+                    center.x + r * mid_a.cos(),
+                    center.y + r * mid_a.sin(),
+                );
+                return self.preview_angular_dimension(center, arm1, arm2, eff_arc_pt, false);
+            }
+            return None;
+        }
+        let e2 = self.entities.get(&id2)?;
+        let extract_line = |ent: &Entity2D| -> Option<(Point2D, Point2D)> {
+            match &ent.geometry {
+                EntityGeometry::Line { start, end } => Some((*start, *end)),
+                EntityGeometry::XLine { origin, direction } => {
+                    Some((*origin, origin.add(direction.x, direction.y)))
+                }
+                EntityGeometry::Polyline { points, closed } if points.len() >= 2 => {
+                    let mut best_seg = (points[0], points[1]);
+                    let mut best_d = f64::INFINITY;
+                    let count = if *closed { points.len() } else { points.len() - 1 };
+                    for i in 0..count {
+                        let a = points[i];
+                        let b = points[(i + 1) % points.len()];
+                        let d = geometry::dist_point_to_segment(arc_point, a, b);
+                        if d < best_d {
+                            best_d = d;
+                            best_seg = (a, b);
+                        }
+                    }
+                    Some(best_seg)
+                }
+                _ => None,
+            }
+        };
+        let (a1, a2) = extract_line(e1)?;
+        let (b1, b2) = extract_line(e2)?;
+        let (vertex, _, _) = geometry::line_line_intersection_infinite(a1, a2, b1, b2)?;
+        let arm1 = if a1.dist(vertex) >= a2.dist(vertex) { a1 } else { a2 };
+        let arm2 = if b1.dist(vertex) >= b2.dist(vertex) { b1 } else { b2 };
+        self.preview_angular_dimension(vertex, arm1, arm2, arc_point, true)
     }
 
     pub fn add_xline(&mut self, origin: Point2D, direction: Point2D) -> Result<EntityId, CadError> {
@@ -958,10 +1201,36 @@ impl CadDocument2D {
                         out.extend_from_slice(&[a.x as f32, a.y as f32, b.x as f32, b.y as f32]);
                     }
                 }
-                EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, block_cache, .. } => {
+                EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, text_height, block_cache, angular, .. } => {
                     if let Some(c) = block_cache {
                         for s in &c.segments {
                             out.extend_from_slice(&[s.start.x as f32, s.start.y as f32, s.end.x as f32, s.end.y as f32]);
+                        }
+                    } else if let Some(ang) = angular {
+                        if let Some(comp) = geometry::compute_angular_dim(
+                            ang.vertex,
+                            ang.arm1,
+                            ang.arm2,
+                            ang.arc_point,
+                            ang.two_line,
+                            *text_height * 0.25,
+                            *text_height * 0.7,
+                            *text_height,
+                            None,
+                        ) {
+                            out.extend_from_slice(&[comp.ext1.0.x as f32, comp.ext1.0.y as f32, comp.ext1.1.x as f32, comp.ext1.1.y as f32]);
+                            out.extend_from_slice(&[comp.ext2.0.x as f32, comp.ext2.0.y as f32, comp.ext2.1.x as f32, comp.ext2.1.y as f32]);
+                            for (a, b) in &comp.arrow_segments {
+                                out.extend_from_slice(&[a.x as f32, a.y as f32, b.x as f32, b.y as f32]);
+                            }
+                            geometry::tessellate_arc(
+                                comp.vertex,
+                                comp.radius,
+                                comp.start_angle,
+                                comp.start_angle + comp.sweep_angle,
+                                24,
+                                &mut out,
+                            );
                         }
                     } else {
                         let (d1, d2) = geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
@@ -1236,7 +1505,9 @@ impl CadDocument2D {
                 p2,
                 dim_line_point,
                 aligned,
+                text_height,
                 block_cache,
+                angular,
                 ..
             } => {
                 if let Some(cache) = block_cache {
@@ -1253,6 +1524,31 @@ impl CadDocument2D {
                         }
                     }
                     false
+                } else if let Some(ang) = angular {
+                    if let Some(comp) = geometry::compute_angular_dim(
+                        ang.vertex,
+                        ang.arm1,
+                        ang.arm2,
+                        ang.arc_point,
+                        ang.two_line,
+                        *text_height * 0.25,
+                        *text_height * 0.7,
+                        *text_height,
+                        None,
+                    ) {
+                        geometry::segment_intersects_rect(comp.ext1.0, comp.ext1.1, rect)
+                            || geometry::segment_intersects_rect(comp.ext2.0, comp.ext2.1, rect)
+                            || geometry::arc_intersects_rect(
+                                comp.vertex,
+                                comp.radius,
+                                comp.start_angle,
+                                comp.start_angle + comp.sweep_angle,
+                                rect,
+                            )
+                            || geometry::point_in_rect(comp.label_pos, rect)
+                    } else {
+                        false
+                    }
                 } else {
                     let (d1, d2) =
                         geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
@@ -1562,17 +1858,33 @@ impl CadDocument2D {
                 text_override,
                 text_height: dh,
                 block_cache,
+                angular,
                 ..
             } => {
                 let mut changed = false;
-                if dp1.dist(p1) > 1e-9 {
-                    *dp1 = p1;
-                    changed = true;
-                }
-                if let Some(np2) = p2 {
-                    if dp2.dist(np2) > 1e-9 {
-                        *dp2 = np2;
+                if let Some(ang) = angular {
+                    if ang.vertex.dist(p1) > 1e-9 {
+                        ang.vertex = p1;
+                        *dp1 = p1;
                         changed = true;
+                    }
+                    if let Some(np2) = p2 {
+                        if ang.arm1.dist(np2) > 1e-9 {
+                            ang.arm1 = np2;
+                            *dp2 = np2;
+                            changed = true;
+                        }
+                    }
+                } else {
+                    if dp1.dist(p1) > 1e-9 {
+                        *dp1 = p1;
+                        changed = true;
+                    }
+                    if let Some(np2) = p2 {
+                        if dp2.dist(np2) > 1e-9 {
+                            *dp2 = np2;
+                            changed = true;
+                        }
                     }
                 }
                 if let Some(txt) = text_content {
@@ -2735,6 +3047,7 @@ impl CadDocument2D {
                     text_override,
                     text_height,
                     block_cache,
+                    angular,
                 } => {
                     visible_entities += 1;
                     if let Some(cache) = block_cache {
@@ -2775,6 +3088,108 @@ impl CadDocument2D {
                                 h_align: lbl.h_align,
                                 v_align: lbl.v_align,
                                 wrap_width: lbl.wrap_width as f32,
+                            });
+                        }
+                    } else if let Some(ang) = angular {
+                        let ext_off = if self.dim_style_explicit {
+                            self.dim_ext_offset
+                        } else {
+                            *text_height * 0.25
+                        };
+                        let arrow_sz = if self.dim_style_explicit {
+                            self.dim_arrow_size
+                        } else {
+                            *text_height * 0.7
+                        };
+                        if let Some(comp) = geometry::compute_angular_dim(
+                            ang.vertex,
+                            ang.arm1,
+                            ang.arm2,
+                            ang.arc_point,
+                            ang.two_line,
+                            ext_off,
+                            arrow_sz,
+                            *text_height,
+                            text_override.as_deref(),
+                        ) {
+                            let dim_w = (width * 0.7).max(0.13);
+                            for (a, b) in [comp.ext1, comp.ext2] {
+                                push_seg(
+                                    a,
+                                    b,
+                                    color,
+                                    dim_w,
+                                    LineTypeKind::Continuous.code(),
+                                    e.id,
+                                    sel_flag,
+                                    &mut segments,
+                                    &mut segment_colors,
+                                    &mut segment_widths,
+                                    &mut segment_linetypes,
+                                    &mut segment_entity_ids,
+                                    &mut segment_selected,
+                                );
+                            }
+                            let steps = geometry::adaptive_arc_segments(
+                                comp.radius,
+                                comp.sweep_angle,
+                                world_per_px,
+                            );
+                            let mut arc_flat = Vec::with_capacity(steps * 4);
+                            geometry::tessellate_arc(
+                                comp.vertex,
+                                comp.radius,
+                                comp.start_angle,
+                                comp.start_angle + comp.sweep_angle,
+                                steps,
+                                &mut arc_flat,
+                            );
+                            for chunk in arc_flat.chunks_exact(4) {
+                                push_seg(
+                                    Point2D::new(chunk[0] as f64, chunk[1] as f64),
+                                    Point2D::new(chunk[2] as f64, chunk[3] as f64),
+                                    color,
+                                    dim_w,
+                                    LineTypeKind::Continuous.code(),
+                                    e.id,
+                                    sel_flag,
+                                    &mut segments,
+                                    &mut segment_colors,
+                                    &mut segment_widths,
+                                    &mut segment_linetypes,
+                                    &mut segment_entity_ids,
+                                    &mut segment_selected,
+                                );
+                            }
+                            for (a, b) in comp.arrow_segments {
+                                push_seg(
+                                    a,
+                                    b,
+                                    color,
+                                    (width * 0.85).max(0.16),
+                                    LineTypeKind::Continuous.code(),
+                                    e.id,
+                                    sel_flag,
+                                    &mut segments,
+                                    &mut segment_colors,
+                                    &mut segment_widths,
+                                    &mut segment_linetypes,
+                                    &mut segment_entity_ids,
+                                    &mut segment_selected,
+                                );
+                            }
+                            texts.push(TextPrimitive {
+                                entity_id: e.id,
+                                x: comp.label_pos.x as f32,
+                                y: comp.label_pos.y as f32,
+                                height: *text_height as f32,
+                                rotation_rad: comp.label_rot_rad as f32,
+                                color_argb: color,
+                                content: comp.label,
+                                selected: is_sel,
+                                h_align: 1,
+                                v_align: 0,
+                                wrap_width: 0.0,
                             });
                         }
                     } else {
@@ -3245,7 +3660,7 @@ impl CadDocument2D {
                                     }
                                 }
                             }
-                            EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, text_override, text_height, block_cache } => {
+                            EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, text_override, text_height, block_cache, angular } => {
                                 if let Some(cache) = block_cache {
                                     for seg in &cache.segments {
                                         push_seg(
@@ -3277,6 +3692,45 @@ impl CadDocument2D {
                                             h_align: lbl.h_align,
                                             v_align: lbl.v_align,
                                             wrap_width: lbl.wrap_width as f32,
+                                        });
+                                    }
+                                } else if let Some(ang) = angular {
+                                    if let Some(comp) = geometry::compute_angular_dim(
+                                        ang.vertex,
+                                        ang.arm1,
+                                        ang.arm2,
+                                        ang.arc_point,
+                                        ang.two_line,
+                                        *text_height * 0.25,
+                                        *text_height * 0.7,
+                                        *text_height,
+                                        text_override.as_deref(),
+                                    ) {
+                                        let dim_w = (c_w * 0.7).max(0.13);
+                                        for (a, b) in [comp.ext1, comp.ext2] {
+                                            push_seg(a, b, c_col, dim_w, LineTypeKind::Continuous.code(), e.id, sel_flag, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected);
+                                        }
+                                        let steps = geometry::adaptive_arc_segments(comp.radius, comp.sweep_angle, world_per_px);
+                                        let mut arc_flat = Vec::with_capacity(steps * 4);
+                                        geometry::tessellate_arc(comp.vertex, comp.radius, comp.start_angle, comp.start_angle + comp.sweep_angle, steps, &mut arc_flat);
+                                        for chunk in arc_flat.chunks_exact(4) {
+                                            push_seg(Point2D::new(chunk[0] as f64, chunk[1] as f64), Point2D::new(chunk[2] as f64, chunk[3] as f64), c_col, dim_w, LineTypeKind::Continuous.code(), e.id, sel_flag, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected);
+                                        }
+                                        for (a, b) in comp.arrow_segments {
+                                            push_seg(a, b, c_col, (c_w * 0.85).max(0.16), LineTypeKind::Continuous.code(), e.id, sel_flag, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected);
+                                        }
+                                        texts.push(TextPrimitive {
+                                            entity_id: e.id,
+                                            x: comp.label_pos.x as f32,
+                                            y: comp.label_pos.y as f32,
+                                            height: *text_height as f32,
+                                            rotation_rad: comp.label_rot_rad as f32,
+                                            color_argb: c_col,
+                                            content: comp.label,
+                                            selected: is_sel,
+                                            h_align: 1,
+                                            v_align: 0,
+                                            wrap_width: 0.0,
                                         });
                                     }
                                 } else {
