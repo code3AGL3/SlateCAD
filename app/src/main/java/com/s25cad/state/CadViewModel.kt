@@ -11,6 +11,7 @@ import com.s25cad.core.CadException
 import com.s25cad.core.CadFileVersion
 import com.s25cad.core.DocumentStats
 import com.s25cad.core.EntityProperties
+import com.s25cad.core.HatchPattern
 import com.s25cad.core.Layer
 import com.s25cad.core.LineTypeKind
 import com.s25cad.core.Point2D
@@ -75,6 +76,7 @@ data class CadUiState(
     val isBusy: Boolean = false,
     val exportVersion: CadFileVersion = CadFileVersion.R2018,
     val showGrid: Boolean = true,
+    val fingerDrawEnabled: Boolean = false,
     val hoverWorldCoords: Point2D? = null,
     val commandPromptHistory: String = "Command:",
 )
@@ -82,8 +84,11 @@ data class CadUiState(
 class CadViewModel(application: Application) : AndroidViewModel(application) {
 
     private val engine: CadEngine = CadEngine()
+    private val prefs = application.getSharedPreferences("slatecad_prefs", Context.MODE_PRIVATE)
 
-    private val _uiState = MutableStateFlow(CadUiState())
+    private val _uiState = MutableStateFlow(
+        CadUiState(fingerDrawEnabled = prefs.getBoolean("finger_draw_enabled", false)),
+    )
     val uiState: StateFlow<CadUiState> = _uiState.asStateFlow()
 
     private var viewportMeasured = false
@@ -693,6 +698,200 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(command = ActiveCommandState(tool = DraftingTool.MIRROR, statusPrompt = DraftingTool.MIRROR.shortHint)) }
                 }
             }
+
+            DraftingTool.HATCH -> {
+                if (cmd.hatchPickMode == HatchPickMode.PICK_POINT) {
+                    val b = engine.findHatchBoundaryAt(rawWorld)
+                    if (b != null) {
+                        _uiState.update {
+                            it.copy(
+                                command = cmd.copy(
+                                    hatchPreview = b,
+                                    statusPrompt = "Boundary found (${b.islands.size} island${if (b.islands.size == 1) "" else "s"}) · Tap Apply",
+                                ),
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(statusMessage = "No closed boundary found around point") }
+                    }
+                } else {
+                    val hit = engine.selectAt(rawWorld, tolWorld, additive = true)
+                    if (hit != null) {
+                        val b = engine.findHatchBoundaryFromSelected()
+                        _uiState.update {
+                            it.copy(
+                                command = cmd.copy(
+                                    hatchPreview = b,
+                                    statusPrompt = if (b != null) "Closed loop ready · Tap Apply" else "Select closed Polyline/Rect/Circle",
+                                ),
+                            )
+                        }
+                        refreshAll()
+                    }
+                }
+            }
+
+            DraftingTool.SCALE -> {
+                val sel = engine.getSelectedIds()
+                if (sel.isEmpty()) {
+                    val hit = engine.selectAt(rawWorld, tolWorld, additive = false)
+                    if (hit != null) {
+                        _uiState.update { it.copy(command = cmd.copy(statusPrompt = "Tap base point")) }
+                        refreshAll()
+                    }
+                    return
+                }
+                when {
+                    cmd.points.isEmpty() -> _uiState.update {
+                        it.copy(
+                            command = cmd.copy(
+                                points = listOf(pt),
+                                statusPrompt = if (cmd.scaleReferenceMode) "Tap reference end point" else "Tap new scale point or tap Factor",
+                            ),
+                        )
+                    }
+                    cmd.scaleReferenceMode && cmd.scaleRefLength == null -> {
+                        val base = cmd.points.first()
+                        val refLen = hypot(pt.x - base.x, pt.y - base.y)
+                        if (refLen > 1e-4) {
+                            _uiState.update {
+                                it.copy(
+                                    command = cmd.copy(scaleRefLength = refLen, statusPrompt = "Enter new reference length"),
+                                    numericDialogMode = NumericInputMode.SCALE_REF_LEN,
+                                )
+                            }
+                        }
+                    }
+                    else -> applyScale()
+                }
+            }
+
+            DraftingTool.STRETCH -> {
+                when {
+                    cmd.stretchCorner1 == null -> _uiState.update {
+                        it.copy(command = cmd.copy(stretchCorner1 = pt, statusPrompt = "Tap opposite corner of crossing box"))
+                    }
+                    cmd.stretchCorner2 == null -> _uiState.update {
+                        it.copy(command = cmd.copy(stretchCorner2 = pt, statusPrompt = "Tap displacement base point"))
+                    }
+                    cmd.points.isEmpty() -> _uiState.update {
+                        it.copy(command = cmd.copy(points = listOf(pt), statusPrompt = "Tap destination point"))
+                    }
+                    else -> {
+                        val c1 = cmd.stretchCorner1
+                        val c2 = cmd.stretchCorner2
+                        val base = cmd.points.first()
+                        val dx = pt.x - base.x
+                        val dy = pt.y - base.y
+                        val minX = minOf(c1.x, c2.x)
+                        val minY = minOf(c1.y, c2.y)
+                        val maxX = maxOf(c1.x, c2.x)
+                        val maxY = maxOf(c1.y, c2.y)
+                        runEngineOp {
+                            val count = engine.stretchInWindow(minX, minY, maxX, maxY, dx, dy)
+                            _uiState.update {
+                                it.copy(
+                                    statusMessage = if (count > 0u) "Stretched $count entities" else "No vertices inside crossing box",
+                                    command = ActiveCommandState(tool = DraftingTool.STRETCH, statusPrompt = DraftingTool.STRETCH.shortHint),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            DraftingTool.ARRAY -> {
+                val sel = engine.getSelectedIds()
+                if (sel.isEmpty()) {
+                    val hit = engine.selectAt(rawWorld, tolWorld, additive = true)
+                    if (hit != null) {
+                        _uiState.update {
+                            it.copy(
+                                command = cmd.copy(
+                                    statusPrompt = if (cmd.arrayMode == ArrayMode.POLAR) {
+                                        "Tap polar center or Apply"
+                                    } else {
+                                        "Configure Rows/Cols/Spacing · Apply"
+                                    },
+                                ),
+                            )
+                        }
+                        refreshAll()
+                    }
+                } else if (cmd.arrayMode == ArrayMode.POLAR) {
+                    _uiState.update {
+                        it.copy(command = cmd.copy(arrayPolarCenter = pt, statusPrompt = "Center set · Tap Apply"))
+                    }
+                }
+            }
+
+            DraftingTool.CHAMFER -> {
+                val hit = engine.hitTest(rawWorld, tolWorld) ?: return
+                if (cmd.pendingEntityId == null) {
+                    _uiState.update {
+                        it.copy(
+                            command = cmd.copy(
+                                pendingEntityId = hit,
+                                pendingEntityPick = rawWorld,
+                                statusPrompt = "Tap second line (D1=${"%.1f".format(cmd.chamferDist1)}, D2=${"%.1f".format(cmd.chamferDist2)})",
+                            ),
+                        )
+                    }
+                } else {
+                    val id1 = cmd.pendingEntityId
+                    val p1 = cmd.pendingEntityPick ?: rawWorld
+                    val d1 = cmd.chamferDist1
+                    val d2 = cmd.chamferDist2
+                    runEngineOp("Chamfer applied") { engine.chamferLines(id1, p1, hit, rawWorld, d1, d2) }
+                    _uiState.update {
+                        it.copy(command = ActiveCommandState(tool = DraftingTool.CHAMFER, chamferDist1 = d1, chamferDist2 = d2, statusPrompt = DraftingTool.CHAMFER.shortHint))
+                    }
+                }
+            }
+
+            DraftingTool.BREAK -> {
+                if (cmd.pendingEntityId == null) {
+                    val hit = engine.hitTest(rawWorld, tolWorld) ?: return
+                    if (cmd.breakAtSinglePoint) {
+                        runEngineOp("Broken at point") { engine.breakEntityAt(hit, pt, null) }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                command = cmd.copy(
+                                    pendingEntityId = hit,
+                                    pendingEntityPick = pt,
+                                    statusPrompt = "Tap second break point",
+                                ),
+                            )
+                        }
+                    }
+                } else {
+                    val eid = cmd.pendingEntityId
+                    val p1 = cmd.pendingEntityPick ?: pt
+                    runEngineOp("Entity broken") { engine.breakEntityAt(eid, p1, pt) }
+                    _uiState.update {
+                        it.copy(command = ActiveCommandState(tool = DraftingTool.BREAK, breakAtSinglePoint = cmd.breakAtSinglePoint, statusPrompt = DraftingTool.BREAK.shortHint))
+                    }
+                }
+            }
+
+            DraftingTool.JOIN -> {
+                val hit = engine.selectAt(rawWorld, tolWorld, additive = true)
+                if (hit != null) {
+                    refreshAll()
+                    val count = _uiState.value.stats.selectedCount
+                    _uiState.update {
+                        it.copy(command = cmd.copy(statusPrompt = "$count selected · Tap Join when ready"))
+                    }
+                }
+            }
+
+            DraftingTool.EXPLODE -> {
+                val hit = engine.hitTest(rawWorld, tolWorld)
+                if (hit != null) {
+                    runEngineOp("Exploded") { engine.explodeEntities(listOf(hit)) }
+                }
+            }
         }
     }
 
@@ -879,7 +1078,220 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     numericDialogMode = null,
                     statusMessage = "Fillet radius: $value",
                 )
+                NumericInputMode.CHAMFER_DIST1 -> state.copy(
+                    command = cmd.copy(chamferDist1 = value.coerceAtLeast(0.0)),
+                    numericDialogMode = null,
+                    statusMessage = "Chamfer Dist 1: $value",
+                )
+                NumericInputMode.CHAMFER_DIST2 -> state.copy(
+                    command = cmd.copy(chamferDist2 = value.coerceAtLeast(0.0)),
+                    numericDialogMode = null,
+                    statusMessage = "Chamfer Dist 2: $value",
+                )
+                NumericInputMode.SCALE_FACTOR -> state.copy(
+                    command = cmd.copy(scaleFactor = value.coerceAtLeast(0.001)),
+                    numericDialogMode = null,
+                    statusMessage = "Scale factor: ${value}×",
+                )
+                NumericInputMode.SCALE_REF_LEN -> {
+                    val refLen = cmd.scaleRefLength
+                    val factor = if (refLen != null && refLen > 1e-4 && value > 0.0) value / refLen else 1.0
+                    state.copy(
+                        command = cmd.copy(scaleFactor = factor, scaleReferenceMode = false, scaleRefLength = null),
+                        numericDialogMode = null,
+                        statusMessage = "Reference scale: ${"%.3f".format(factor)}× · Tap Apply",
+                    )
+                }
+                NumericInputMode.HATCH_SCALE -> state.copy(
+                    command = cmd.copy(hatchScale = value.coerceAtLeast(0.01)),
+                    numericDialogMode = null,
+                    statusMessage = "Hatch scale: ${value}×",
+                )
+                NumericInputMode.HATCH_ANGLE -> state.copy(
+                    command = cmd.copy(hatchAngleDeg = ((value % 360.0) + 360.0) % 360.0),
+                    numericDialogMode = null,
+                    statusMessage = "Hatch angle: ${value}°",
+                )
+                NumericInputMode.ARRAY_ROWS -> state.copy(
+                    command = cmd.copy(arrayRows = value.roundToInt().coerceIn(1, 50)),
+                    numericDialogMode = null,
+                )
+                NumericInputMode.ARRAY_COLS -> state.copy(
+                    command = cmd.copy(arrayCols = value.roundToInt().coerceIn(1, 50)),
+                    numericDialogMode = null,
+                )
+                NumericInputMode.ARRAY_ROW_SPACING -> state.copy(
+                    command = cmd.copy(arrayRowSpacing = value),
+                    numericDialogMode = null,
+                )
+                NumericInputMode.ARRAY_COL_SPACING -> state.copy(
+                    command = cmd.copy(arrayColSpacing = value),
+                    numericDialogMode = null,
+                )
+                NumericInputMode.ARRAY_ITEMS -> state.copy(
+                    command = cmd.copy(arrayPolarItems = value.roundToInt().coerceIn(2, 120)),
+                    numericDialogMode = null,
+                )
+                NumericInputMode.ARRAY_FILL_ANGLE -> state.copy(
+                    command = cmd.copy(arrayPolarFillDeg = value.coerceIn(-360.0, 360.0)),
+                    numericDialogMode = null,
+                )
             }
+        }
+    }
+
+    // ---- Hatch & New Modify Tool Actions ----
+
+    fun setHatchPickMode(mode: HatchPickMode) {
+        _uiState.update {
+            it.copy(
+                command = it.command.copy(
+                    hatchPickMode = mode,
+                    hatchPreview = if (mode == HatchPickMode.SELECT_OBJECT) engine.findHatchBoundaryFromSelected() else null,
+                    statusPrompt = if (mode == HatchPickMode.PICK_POINT) "Tap inside closed region" else "Select closed Polyline/Rect/Circle",
+                ),
+            )
+        }
+    }
+
+    fun setHatchPattern(pattern: HatchPattern) {
+        _uiState.update { it.copy(command = it.command.copy(hatchPattern = pattern)) }
+    }
+
+    fun applyHatch() {
+        val cmd = _uiState.value.command
+        val preview = cmd.hatchPreview ?: return
+        runEngineOp("Hatch created (${cmd.hatchPattern.name})") {
+            engine.addHatch(preview.outerLoop, preview.islands, cmd.hatchPattern, cmd.hatchScale, cmd.hatchAngleDeg)
+        }
+        _uiState.update {
+            it.copy(
+                command = cmd.copy(hatchPreview = null, statusPrompt = DraftingTool.HATCH.shortHint),
+            )
+        }
+    }
+
+    fun cancelHatch() {
+        _uiState.update {
+            it.copy(command = it.command.copy(hatchPreview = null, statusPrompt = DraftingTool.HATCH.shortHint))
+        }
+    }
+
+    fun updateHatchProperties(entityId: ULong, pattern: HatchPattern, scale: Double, angleDeg: Double) {
+        runEngineOp("Hatch updated") {
+            engine.updateHatchProperties(entityId, pattern, scale, angleDeg)
+        }
+    }
+
+    fun toggleBreakAtSinglePoint() {
+        _uiState.update {
+            val next = !it.command.breakAtSinglePoint
+            it.copy(
+                command = it.command.copy(
+                    breakAtSinglePoint = next,
+                    pendingEntityId = null,
+                    pendingEntityPick = null,
+                    statusPrompt = if (next) "Tap entity to split at point" else "Tap entity at first break point",
+                ),
+            )
+        }
+    }
+
+    fun toggleScaleRefMode() {
+        _uiState.update {
+            val next = !it.command.scaleReferenceMode
+            it.copy(
+                command = it.command.copy(
+                    scaleReferenceMode = next,
+                    scaleRefLength = null,
+                    statusPrompt = if (next) "Reference mode: tap base then ref end" else "Tap base point & Apply",
+                ),
+            )
+        }
+    }
+
+    fun applyScale() {
+        val cmd = _uiState.value.command
+        val sel = engine.getSelectedIds()
+        val base = cmd.points.firstOrNull() ?: return
+        if (sel.isEmpty()) return
+        runEngineOp("Scaled ${"%.2f".format(cmd.scaleFactor)}×") {
+            engine.scaleEntities(sel, base, cmd.scaleFactor)
+        }
+        _uiState.update {
+            it.copy(command = ActiveCommandState(tool = DraftingTool.SCALE, scaleFactor = cmd.scaleFactor, statusPrompt = DraftingTool.SCALE.shortHint))
+        }
+    }
+
+    fun clearStretchBox() {
+        _uiState.update {
+            it.copy(command = it.command.copy(stretchCorner1 = null, stretchCorner2 = null, points = emptyList(), statusPrompt = DraftingTool.STRETCH.shortHint))
+        }
+    }
+
+    fun setArrayMode(mode: ArrayMode) {
+        _uiState.update { it.copy(command = it.command.copy(arrayMode = mode)) }
+    }
+
+    fun toggleArrayPolarRotate() {
+        _uiState.update { it.copy(command = it.command.copy(arrayPolarRotate = !it.command.arrayPolarRotate)) }
+    }
+
+    fun applyArray() {
+        val cmd = _uiState.value.command
+        val sel = engine.getSelectedIds()
+        if (sel.isEmpty()) {
+            _uiState.update { it.copy(statusMessage = "Select entity first for Array") }
+            return
+        }
+        if (cmd.arrayMode == ArrayMode.RECTANGULAR) {
+            runEngineOp("Rectangular array created") {
+                engine.arrayRectangular(sel, cmd.arrayRows.toUInt(), cmd.arrayCols.toUInt(), cmd.arrayRowSpacing, cmd.arrayColSpacing)
+            }
+        } else {
+            val center = cmd.arrayPolarCenter ?: Point2D(0.0, 0.0)
+            runEngineOp("Polar array created") {
+                engine.arrayPolar(sel, center, cmd.arrayPolarItems.toUInt(), cmd.arrayPolarFillDeg, cmd.arrayPolarRotate)
+            }
+        }
+        _uiState.update {
+            it.copy(command = ActiveCommandState(tool = DraftingTool.ARRAY, arrayMode = cmd.arrayMode, arrayRows = cmd.arrayRows, arrayCols = cmd.arrayCols, arrayRowSpacing = cmd.arrayRowSpacing, arrayColSpacing = cmd.arrayColSpacing, arrayPolarItems = cmd.arrayPolarItems, arrayPolarFillDeg = cmd.arrayPolarFillDeg, arrayPolarRotate = cmd.arrayPolarRotate, statusPrompt = DraftingTool.ARRAY.shortHint))
+        }
+    }
+
+    fun applyJoin() {
+        val sel = engine.getSelectedIds()
+        val tol = (_uiState.value.viewport.worldPerPx * 8.0).coerceAtLeast(0.5)
+        runEngineOp("Joined entities") {
+            engine.joinEntities(sel, tol)
+        }
+        _uiState.update { it.copy(command = ActiveCommandState(tool = DraftingTool.JOIN, statusPrompt = DraftingTool.JOIN.shortHint)) }
+    }
+
+    fun toggleFingerDraw(isSPenOut: Boolean, onClearStylusFallback: () -> Unit = {}) {
+        val cur = _uiState.value.fingerDrawEnabled
+        if (cur && isSPenOut) {
+            onClearStylusFallback()
+            _uiState.update { it.copy(statusMessage = "Dock S Pen to draw with finger") }
+            return
+        }
+        val next = !cur
+        prefs.edit().putBoolean("finger_draw_enabled", next).apply()
+        _uiState.update {
+            it.copy(
+                fingerDrawEnabled = next,
+                statusMessage = when {
+                    next && isSPenOut -> "S Pen detached — finger drawing paused"
+                    next -> "Finger Drawing ON (2-finger pan/zoom)"
+                    else -> "Finger Drawing OFF (S Pen only)"
+                },
+            )
+        }
+    }
+
+    fun notifySPenDetachedWhileFingerDrawOn() {
+        if (_uiState.value.fingerDrawEnabled) {
+            _uiState.update { it.copy(statusMessage = "S Pen detached — finger drawing paused") }
         }
     }
 
@@ -990,6 +1402,10 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        if (lower == "r" && state.command.tool == DraftingTool.SCALE) {
+            toggleScaleRefMode()
+            return
+        }
         if (lower == "c" && (state.command.tool == DraftingTool.POLYLINE || state.command.tool == DraftingTool.SPLINE) && state.command.points.size >= 3) {
             closePolyline()
             return
@@ -1039,15 +1455,23 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             "spl", "spline" -> selectTool(DraftingTool.SPLINE)
             "el", "ellipse" -> selectTool(DraftingTool.ELLIPSE)
             "po", "point" -> selectTool(DraftingTool.POINT)
+            "h", "hatch" -> selectTool(DraftingTool.HATCH)
             "t", "text", "dt", "mtext" -> selectTool(DraftingTool.TEXT)
             "m", "move" -> selectTool(DraftingTool.MOVE)
             "co", "cp", "copy" -> selectTool(DraftingTool.COPY)
             "ro", "rotate" -> selectTool(DraftingTool.ROTATE)
             "mi", "mirror" -> selectTool(DraftingTool.MIRROR)
             "o", "offset" -> selectTool(DraftingTool.OFFSET)
+            "ar", "array" -> selectTool(DraftingTool.ARRAY)
+            "sc", "scale" -> selectTool(DraftingTool.SCALE)
+            "s", "stretch" -> selectTool(DraftingTool.STRETCH)
             "tr", "trim" -> selectTool(DraftingTool.TRIM)
             "ex", "extend" -> selectTool(DraftingTool.EXTEND)
+            "br", "break" -> selectTool(DraftingTool.BREAK)
+            "j", "join" -> selectTool(DraftingTool.JOIN)
+            "cha", "chamfer" -> selectTool(DraftingTool.CHAMFER)
             "f", "fillet" -> selectTool(DraftingTool.FILLET)
+            "x", "explode" -> selectTool(DraftingTool.EXPLODE)
             "e", "erase", "del" -> selectTool(DraftingTool.ERASE)
             "dim", "dli", "dimlin" -> selectTool(DraftingTool.DIM_LINEAR)
             "dal", "dimaln" -> selectTool(DraftingTool.DIM_ALIGNED)

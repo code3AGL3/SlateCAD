@@ -357,7 +357,7 @@ object DraftingOverlays {
             return
         }
 
-        if (pts.isEmpty()) return
+        if (pts.isEmpty() && command.tool != DraftingTool.STRETCH && command.tool != DraftingTool.ARRAY) return
 
         when (command.tool) {
             DraftingTool.LINE -> {
@@ -478,8 +478,49 @@ object DraftingOverlays {
                     drawWorldDashedLine(vp, pts[1], cursorWorld, CadColors.RubberBand)
                 }
             }
-            DraftingTool.MOVE, DraftingTool.COPY, DraftingTool.MIRROR, DraftingTool.ROTATE -> {
+            DraftingTool.MOVE, DraftingTool.COPY, DraftingTool.MIRROR, DraftingTool.ROTATE, DraftingTool.SCALE -> {
                 drawWorldDashedLine(vp, pts.first(), cursorWorld, CadColors.AccentAmber)
+            }
+            DraftingTool.STRETCH -> {
+                val c1 = command.stretchCorner1
+                val c2 = command.stretchCorner2
+                if (c1 != null) {
+                    val end = c2 ?: cursorWorld
+                    val sx0 = vp.worldToScreenX(c1.x)
+                    val sy0 = vp.worldToScreenY(c1.y)
+                    val sx1 = vp.worldToScreenX(end.x)
+                    val sy1 = vp.worldToScreenY(end.y)
+                    val left = minOf(sx0, sx1)
+                    val top = minOf(sy0, sy1)
+                    val w = abs(sx1 - sx0)
+                    val h = abs(sy1 - sy0)
+                    val crossingCol = Color(0xFF22C55E)
+                    drawRect(
+                        color = crossingCol.copy(alpha = 0.12f),
+                        topLeft = Offset(left, top),
+                        size = Size(w, h),
+                    )
+                    drawRect(
+                        color = crossingCol,
+                        topLeft = Offset(left, top),
+                        size = Size(w, h),
+                        style = Stroke(width = 2.0f, pathEffect = dashedEffect),
+                    )
+                }
+                if (pts.isNotEmpty() && c2 != null) {
+                    drawWorldDashedLine(vp, pts.first(), cursorWorld, CadColors.AccentAmber)
+                }
+            }
+            DraftingTool.ARRAY -> {
+                val pc = command.arrayPolarCenter
+                if (pc != null && command.arrayMode == com.s25cad.state.ArrayMode.POLAR) {
+                    drawCircle(
+                        color = CadColors.AccentAmber,
+                        radius = 6f,
+                        center = Offset(vp.worldToScreenX(pc.x), vp.worldToScreenY(pc.y)),
+                        style = Stroke(width = 2f),
+                    )
+                }
             }
             DraftingTool.DIM_LINEAR, DraftingTool.DIM_ALIGNED -> {
                 if (pts.size == 1) {
@@ -492,6 +533,38 @@ object DraftingOverlays {
                 }
             }
             else -> Unit
+        }
+    }
+
+    /** Render live preview of detected Hatch boundary (outer loop + island holes) before committing. */
+    fun DrawScope.drawHatchPreview(vp: ViewportTransform, boundary: com.s25cad.core.HatchBoundary) {
+        if (boundary.outerLoop.size < 3) return
+        val nativePath = android.graphics.Path().apply {
+            fillType = android.graphics.Path.FillType.EVEN_ODD
+            boundary.outerLoop.forEachIndexed { idx, p ->
+                val sx = vp.worldToScreenX(p.x)
+                val sy = vp.worldToScreenY(p.y)
+                if (idx == 0) moveTo(sx, sy) else lineTo(sx, sy)
+            }
+            close()
+            for (hole in boundary.islands) {
+                if (hole.size < 3) continue
+                hole.forEachIndexed { idx, p ->
+                    val sx = vp.worldToScreenX(p.x)
+                    val sy = vp.worldToScreenY(p.y)
+                    if (idx == 0) moveTo(sx, sy) else lineTo(sx, sy)
+                }
+                close()
+            }
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = 0x3300D4FF
+        }
+        drawContext.canvas.nativeCanvas.drawPath(nativePath, fillPaint)
+        drawWorldPath(vp, boundary.outerLoop, CadColors.AccentCyan, 2.4f, closed = true, dashed = true)
+        for (hole in boundary.islands) {
+            drawWorldPath(vp, hole, CadColors.AccentAmber, 1.8f, closed = true, dashed = true)
         }
     }
 

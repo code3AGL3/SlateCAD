@@ -313,6 +313,45 @@ impl CadEngine {
         self.doc.lock().unwrap().add_spline(fit_points, closed)
     }
 
+    pub fn add_hatch(
+        &self,
+        outer_loop: Vec<Point2D>,
+        islands: Vec<Vec<Point2D>>,
+        pattern: crate::hatch::HatchPattern,
+        scale: f64,
+        angle_deg: f64,
+    ) -> Result<u64, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .add_hatch(outer_loop, islands, pattern, scale, angle_deg)
+    }
+
+    pub fn find_hatch_boundary_at(&self, pick_point: Point2D) -> Option<crate::hatch::HatchBoundary> {
+        self.doc.lock().unwrap().find_hatch_boundary_at(pick_point)
+    }
+
+    pub fn find_hatch_boundary_from_selected(&self) -> Option<crate::hatch::HatchBoundary> {
+        self.doc.lock().unwrap().find_hatch_boundary_from_selected()
+    }
+
+    pub fn find_hatch_boundary_from_ids(&self, ids: Vec<u64>) -> Option<crate::hatch::HatchBoundary> {
+        self.doc.lock().unwrap().find_hatch_boundary_from_ids(&ids)
+    }
+
+    pub fn update_hatch_properties(
+        &self,
+        entity_id: u64,
+        pattern: crate::hatch::HatchPattern,
+        scale: f64,
+        angle_deg: f64,
+    ) -> Result<(), CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .update_hatch_properties(entity_id, pattern, scale, angle_deg)
+    }
+
     // ---- Modify ----
 
     pub fn erase_selected(&self) -> Result<u32, CadError> {
@@ -396,6 +435,86 @@ impl CadEngine {
             .lock()
             .unwrap()
             .fillet_lines(id1, pick1, id2, pick2, radius)
+    }
+
+    pub fn scale_entities(&self, ids: Vec<u64>, base: Point2D, factor: f64) -> Result<(), CadError> {
+        self.doc.lock().unwrap().scale_entities(&ids, base, factor)
+    }
+
+    pub fn stretch_in_window(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+        dx: f64,
+        dy: f64,
+    ) -> Result<u32, CadError> {
+        let crossing = Bounds2D::new(min_x, min_y, max_x, max_y);
+        self.doc.lock().unwrap().stretch_in_window(crossing, dx, dy)
+    }
+
+    pub fn array_rectangular(
+        &self,
+        ids: Vec<u64>,
+        rows: u32,
+        cols: u32,
+        row_spacing: f64,
+        col_spacing: f64,
+    ) -> Result<Vec<u64>, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .array_rectangular(&ids, rows, cols, row_spacing, col_spacing)
+    }
+
+    pub fn array_polar(
+        &self,
+        ids: Vec<u64>,
+        center: Point2D,
+        item_count: u32,
+        fill_angle_deg: f64,
+        rotate_items: bool,
+    ) -> Result<Vec<u64>, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .array_polar(&ids, center, item_count, fill_angle_deg, rotate_items)
+    }
+
+    pub fn chamfer_lines(
+        &self,
+        id1: u64,
+        pick1: Point2D,
+        id2: u64,
+        pick2: Point2D,
+        dist1: f64,
+        dist2: f64,
+    ) -> Result<bool, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .chamfer_lines(id1, pick1, id2, pick2, dist1, dist2)
+    }
+
+    pub fn break_entity_at(
+        &self,
+        entity_id: u64,
+        p1: Point2D,
+        p2: Option<Point2D>,
+    ) -> Result<Vec<u64>, CadError> {
+        self.doc.lock().unwrap().break_entity_at(entity_id, p1, p2)
+    }
+
+    pub fn join_entities(&self, ids: Vec<u64>, tolerance: f64) -> Result<u64, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .join_entities_by_ids(&ids, tolerance)
+    }
+
+    pub fn explode_entities(&self, ids: Vec<u64>) -> Result<Vec<u64>, CadError> {
+        self.doc.lock().unwrap().explode_entities(&ids)
     }
 
     // ---- Layers ----

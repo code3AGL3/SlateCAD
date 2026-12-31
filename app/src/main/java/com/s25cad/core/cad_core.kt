@@ -743,6 +743,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_ellipse(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_add_hatch(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_layer(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_line(
@@ -761,6 +763,14 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_apply_ortho_point(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_array_polar(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_array_rectangular(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_break_entity_at(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_chamfer_lines(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_clear_selection(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_copy_entities(
@@ -773,9 +783,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_erase_selected(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_explode_entities(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_extend_at(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_fillet_lines(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_find_hatch_boundary_at(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_find_hatch_boundary_from_ids(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_find_hatch_boundary_from_selected(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_get_dim_arrow_size(
     ): Int
@@ -794,6 +812,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cad_core_checksum_method_cadengine_get_stats(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_hit_test(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_join_entities(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_list_layers(
     ): Int
@@ -817,6 +837,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_save_file(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_scale_entities(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_select_at(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_active_layer(
@@ -833,6 +855,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_units(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_stretch_in_window(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_trim_at(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_undo(
@@ -840,6 +864,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cad_core_checksum_method_cadengine_update_entity_geometry(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_update_entity_style(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_update_hatch_properties(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_update_layer(
     ): Int
@@ -888,6 +914,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_ellipse(`ptr`: Long,`center`: RustBuffer.ByValue,`majorAxisVec`: RustBuffer.ByValue,`minorRatio`: Double,`startAngleRad`: Double,`endAngleRad`: Double,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_cad_core_fn_method_cadengine_add_hatch(`ptr`: Long,`outerLoop`: RustBuffer.ByValue,`islands`: RustBuffer.ByValue,`pattern`: RustBuffer.ByValue,`scale`: Double,`angleDeg`: Double,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_layer(`ptr`: Long,`name`: RustBuffer.ByValue,`colorArgb`: Int,`lineweightMm`: Float,`linetype`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_add_line(`ptr`: Long,`start`: RustBuffer.ByValue,`end`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -906,6 +934,14 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_apply_ortho_point(`ptr`: Long,`base`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_array_polar(`ptr`: Long,`ids`: RustBuffer.ByValue,`center`: RustBuffer.ByValue,`itemCount`: Int,`fillAngleDeg`: Double,`rotateItems`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_array_rectangular(`ptr`: Long,`ids`: RustBuffer.ByValue,`rows`: Int,`cols`: Int,`rowSpacing`: Double,`colSpacing`: Double,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_break_entity_at(`ptr`: Long,`entityId`: Long,`p1`: RustBuffer.ByValue,`p2`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_chamfer_lines(`ptr`: Long,`id1`: Long,`pick1`: RustBuffer.ByValue,`id2`: Long,`pick2`: RustBuffer.ByValue,`dist1`: Double,`dist2`: Double,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_cad_core_fn_method_cadengine_clear_selection(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_copy_entities(`ptr`: Long,`ids`: RustBuffer.ByValue,`dx`: Double,`dy`: Double,uniffi_out_err: Pointer, 
@@ -918,10 +954,18 @@ internal object UniffiLib {
     ): Int
     external fun uniffi_cad_core_fn_method_cadengine_erase_selected(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Int
+    external fun uniffi_cad_core_fn_method_cadengine_explode_entities(`ptr`: Long,`ids`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_extend_at(`ptr`: Long,`pickPoint`: RustBuffer.ByValue,`toleranceWorld`: Double,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_cad_core_fn_method_cadengine_fillet_lines(`ptr`: Long,`id1`: Long,`pick1`: RustBuffer.ByValue,`id2`: Long,`pick2`: RustBuffer.ByValue,`radius`: Double,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_cad_core_fn_method_cadengine_find_hatch_boundary_at(`ptr`: Long,`pickPoint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_find_hatch_boundary_from_ids(`ptr`: Long,`ids`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_find_hatch_boundary_from_selected(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_get_dim_arrow_size(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Double
     external fun uniffi_cad_core_fn_method_cadengine_get_dim_ext_offset(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -940,6 +984,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_hit_test(`ptr`: Long,`worldPt`: RustBuffer.ByValue,`toleranceWorld`: Double,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_join_entities(`ptr`: Long,`ids`: RustBuffer.ByValue,`tolerance`: Double,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_cad_core_fn_method_cadengine_list_layers(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_load_file(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -962,6 +1008,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_save_file(`ptr`: Long,`path`: RustBuffer.ByValue,`version`: RustBuffer.ByValue,`forceDxf`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_scale_entities(`ptr`: Long,`ids`: RustBuffer.ByValue,`base`: RustBuffer.ByValue,`factor`: Double,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_select_at(`ptr`: Long,`worldPt`: RustBuffer.ByValue,`toleranceWorld`: Double,`additive`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_set_active_layer(`ptr`: Long,`layerId`: Int,uniffi_out_err: Pointer, 
@@ -978,6 +1026,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_units(`ptr`: Long,`units`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_stretch_in_window(`ptr`: Long,`minX`: Double,`minY`: Double,`maxX`: Double,`maxY`: Double,`dx`: Double,`dy`: Double,uniffi_out_err: Pointer, 
+    ): Int
     external fun uniffi_cad_core_fn_method_cadengine_trim_at(`ptr`: Long,`pickPoint`: RustBuffer.ByValue,`toleranceWorld`: Double,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_cad_core_fn_method_cadengine_undo(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -985,6 +1035,8 @@ internal object UniffiLib {
     external fun uniffi_cad_core_fn_method_cadengine_update_entity_geometry(`ptr`: Long,`entityId`: Long,`p1`: RustBuffer.ByValue,`p2`: RustBuffer.ByValue,`radius`: RustBuffer.ByValue,`textContent`: RustBuffer.ByValue,`textHeight`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_update_entity_style(`ptr`: Long,`entityId`: Long,`layerId`: Int,`colorOverride`: RustBuffer.ByValue,`lineweightOverride`: RustBuffer.ByValue,`linetypeOverride`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_update_hatch_properties(`ptr`: Long,`entityId`: Long,`pattern`: RustBuffer.ByValue,`scale`: Double,`angleDeg`: Double,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_update_layer(`ptr`: Long,`layer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
@@ -1128,6 +1180,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_ellipse() and 0xFFFF) != 23703) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_hatch() and 0xFFFF) != 44610) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_layer() and 0xFFFF) != 659) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1155,6 +1210,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_apply_ortho_point() and 0xFFFF) != 36500) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_array_polar() and 0xFFFF) != 34422) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_array_rectangular() and 0xFFFF) != 53645) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_break_entity_at() and 0xFFFF) != 26737) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_chamfer_lines() and 0xFFFF) != 11702) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_clear_selection() and 0xFFFF) != 31791) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1173,10 +1240,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_erase_selected() and 0xFFFF) != 4338) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_explode_entities() and 0xFFFF) != 48070) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_extend_at() and 0xFFFF) != 46554) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_fillet_lines() and 0xFFFF) != 62003) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_find_hatch_boundary_at() and 0xFFFF) != 22745) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_find_hatch_boundary_from_ids() and 0xFFFF) != 58698) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_find_hatch_boundary_from_selected() and 0xFFFF) != 21090) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_get_dim_arrow_size() and 0xFFFF) != 27288) {
@@ -1204,6 +1283,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_hit_test() and 0xFFFF) != 34171) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_join_entities() and 0xFFFF) != 58270) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_list_layers() and 0xFFFF) != 34686) {
@@ -1239,6 +1321,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_save_file() and 0xFFFF) != 59239) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_scale_entities() and 0xFFFF) != 64431) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_select_at() and 0xFFFF) != 14046) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1263,6 +1348,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_set_units() and 0xFFFF) != 11254) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_stretch_in_window() and 0xFFFF) != 22864) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_trim_at() and 0xFFFF) != 41271) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1273,6 +1361,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_update_entity_style() and 0xFFFF) != 21012) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_hatch_properties() and 0xFFFF) != 47352) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_update_layer() and 0xFFFF) != 45792) {
@@ -1776,6 +1867,8 @@ public interface CadEngineInterface {
     
     fun `addEllipse`(`center`: Point2D, `majorAxisVec`: Point2D, `minorRatio`: kotlin.Double, `startAngleRad`: kotlin.Double, `endAngleRad`: kotlin.Double): kotlin.ULong
     
+    fun `addHatch`(`outerLoop`: List<Point2D>, `islands`: List<List<Point2D>>, `pattern`: HatchPattern, `scale`: kotlin.Double, `angleDeg`: kotlin.Double): kotlin.ULong
+    
     fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind): Layer
     
     fun `addLine`(`start`: Point2D, `end`: Point2D): kotlin.ULong
@@ -1794,6 +1887,14 @@ public interface CadEngineInterface {
     
     fun `applyOrthoPoint`(`base`: Point2D, `cursor`: Point2D): Point2D
     
+    fun `arrayPolar`(`ids`: List<kotlin.ULong>, `center`: Point2D, `itemCount`: kotlin.UInt, `fillAngleDeg`: kotlin.Double, `rotateItems`: kotlin.Boolean): List<kotlin.ULong>
+    
+    fun `arrayRectangular`(`ids`: List<kotlin.ULong>, `rows`: kotlin.UInt, `cols`: kotlin.UInt, `rowSpacing`: kotlin.Double, `colSpacing`: kotlin.Double): List<kotlin.ULong>
+    
+    fun `breakEntityAt`(`entityId`: kotlin.ULong, `p1`: Point2D, `p2`: Point2D?): List<kotlin.ULong>
+    
+    fun `chamferLines`(`id1`: kotlin.ULong, `pick1`: Point2D, `id2`: kotlin.ULong, `pick2`: Point2D, `dist1`: kotlin.Double, `dist2`: kotlin.Double): kotlin.Boolean
+    
     fun `clearSelection`()
     
     fun `copyEntities`(`ids`: List<kotlin.ULong>, `dx`: kotlin.Double, `dy`: kotlin.Double): List<kotlin.ULong>
@@ -1806,9 +1907,17 @@ public interface CadEngineInterface {
     
     fun `eraseSelected`(): kotlin.UInt
     
+    fun `explodeEntities`(`ids`: List<kotlin.ULong>): List<kotlin.ULong>
+    
     fun `extendAt`(`pickPoint`: Point2D, `toleranceWorld`: kotlin.Double): kotlin.Boolean
     
     fun `filletLines`(`id1`: kotlin.ULong, `pick1`: Point2D, `id2`: kotlin.ULong, `pick2`: Point2D, `radius`: kotlin.Double): kotlin.Boolean
+    
+    fun `findHatchBoundaryAt`(`pickPoint`: Point2D): HatchBoundary?
+    
+    fun `findHatchBoundaryFromIds`(`ids`: List<kotlin.ULong>): HatchBoundary?
+    
+    fun `findHatchBoundaryFromSelected`(): HatchBoundary?
     
     fun `getDimArrowSize`(): kotlin.Double
     
@@ -1827,6 +1936,8 @@ public interface CadEngineInterface {
     fun `getStats`(): DocumentStats
     
     fun `hitTest`(`worldPt`: Point2D, `toleranceWorld`: kotlin.Double): kotlin.ULong?
+    
+    fun `joinEntities`(`ids`: List<kotlin.ULong>, `tolerance`: kotlin.Double): kotlin.ULong
     
     fun `listLayers`(): List<Layer>
     
@@ -1850,6 +1961,8 @@ public interface CadEngineInterface {
     
     fun `saveFile`(`path`: kotlin.String, `version`: CadFileVersion, `forceDxf`: kotlin.Boolean): FileIoSummary
     
+    fun `scaleEntities`(`ids`: List<kotlin.ULong>, `base`: Point2D, `factor`: kotlin.Double)
+    
     fun `selectAt`(`worldPt`: Point2D, `toleranceWorld`: kotlin.Double, `additive`: kotlin.Boolean): kotlin.ULong?
     
     fun `setActiveLayer`(`layerId`: kotlin.UInt)
@@ -1866,6 +1979,8 @@ public interface CadEngineInterface {
     
     fun `setUnits`(`units`: UnitSystem)
     
+    fun `stretchInWindow`(`minX`: kotlin.Double, `minY`: kotlin.Double, `maxX`: kotlin.Double, `maxY`: kotlin.Double, `dx`: kotlin.Double, `dy`: kotlin.Double): kotlin.UInt
+    
     fun `trimAt`(`pickPoint`: Point2D, `toleranceWorld`: kotlin.Double): kotlin.Boolean
     
     fun `undo`(): kotlin.Boolean
@@ -1873,6 +1988,8 @@ public interface CadEngineInterface {
     fun `updateEntityGeometry`(`entityId`: kotlin.ULong, `p1`: Point2D, `p2`: Point2D?, `radius`: kotlin.Double?, `textContent`: kotlin.String?, `textHeight`: kotlin.Double?)
     
     fun `updateEntityStyle`(`entityId`: kotlin.ULong, `layerId`: kotlin.UInt, `colorOverride`: kotlin.UInt?, `lineweightOverride`: kotlin.Float?, `linetypeOverride`: LineTypeKind?)
+    
+    fun `updateHatchProperties`(`entityId`: kotlin.ULong, `pattern`: HatchPattern, `scale`: kotlin.Double, `angleDeg`: kotlin.Double)
     
     fun `updateLayer`(`layer`: Layer)
     
@@ -2092,6 +2209,25 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
+    @Throws(CadException::class)override fun `addHatch`(`outerLoop`: List<Point2D>, `islands`: List<List<Point2D>>, `pattern`: HatchPattern, `scale`: kotlin.Double, `angleDeg`: kotlin.Double): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_add_hatch(
+        it,
+        
+        FfiConverterSequenceTypePoint2D.lower(`outerLoop`),
+        FfiConverterSequenceSequenceTypePoint2D.lower(`islands`),
+        FfiConverterTypeHatchPattern.lower(`pattern`),
+        FfiConverterDouble.lower(`scale`),
+        FfiConverterDouble.lower(`angleDeg`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CadException::class)override fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind): Layer {
             return FfiConverterTypeLayer.lift(
     callWithHandle {
@@ -2237,6 +2373,81 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     }
     
 
+    
+    @Throws(CadException::class)override fun `arrayPolar`(`ids`: List<kotlin.ULong>, `center`: Point2D, `itemCount`: kotlin.UInt, `fillAngleDeg`: kotlin.Double, `rotateItems`: kotlin.Boolean): List<kotlin.ULong> {
+            return FfiConverterSequenceULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_array_polar(
+        it,
+        
+        FfiConverterSequenceULong.lower(`ids`),
+        FfiConverterTypePoint2D.lower(`center`),
+        FfiConverterUInt.lower(`itemCount`),
+        FfiConverterDouble.lower(`fillAngleDeg`),
+        FfiConverterBoolean.lower(`rotateItems`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `arrayRectangular`(`ids`: List<kotlin.ULong>, `rows`: kotlin.UInt, `cols`: kotlin.UInt, `rowSpacing`: kotlin.Double, `colSpacing`: kotlin.Double): List<kotlin.ULong> {
+            return FfiConverterSequenceULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_array_rectangular(
+        it,
+        
+        FfiConverterSequenceULong.lower(`ids`),
+        FfiConverterUInt.lower(`rows`),
+        FfiConverterUInt.lower(`cols`),
+        FfiConverterDouble.lower(`rowSpacing`),
+        FfiConverterDouble.lower(`colSpacing`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `breakEntityAt`(`entityId`: kotlin.ULong, `p1`: Point2D, `p2`: Point2D?): List<kotlin.ULong> {
+            return FfiConverterSequenceULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_break_entity_at(
+        it,
+        
+        FfiConverterULong.lower(`entityId`),
+        FfiConverterTypePoint2D.lower(`p1`),
+        FfiConverterOptionalTypePoint2D.lower(`p2`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `chamferLines`(`id1`: kotlin.ULong, `pick1`: Point2D, `id2`: kotlin.ULong, `pick2`: Point2D, `dist1`: kotlin.Double, `dist2`: kotlin.Double): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_chamfer_lines(
+        it,
+        
+        FfiConverterULong.lower(`id1`),
+        FfiConverterTypePoint2D.lower(`pick1`),
+        FfiConverterULong.lower(`id2`),
+        FfiConverterTypePoint2D.lower(`pick2`),
+        FfiConverterDouble.lower(`dist1`),
+        FfiConverterDouble.lower(`dist2`),_status)
+}
+    }
+    )
+    }
+    
+
     override fun `clearSelection`()
         = 
     callWithHandle {
@@ -2325,6 +2536,21 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
+    @Throws(CadException::class)override fun `explodeEntities`(`ids`: List<kotlin.ULong>): List<kotlin.ULong> {
+            return FfiConverterSequenceULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_explode_entities(
+        it,
+        
+        FfiConverterSequenceULong.lower(`ids`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CadException::class)override fun `extendAt`(`pickPoint`: Point2D, `toleranceWorld`: kotlin.Double): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -2353,6 +2579,47 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterULong.lower(`id2`),
         FfiConverterTypePoint2D.lower(`pick2`),
         FfiConverterDouble.lower(`radius`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `findHatchBoundaryAt`(`pickPoint`: Point2D): HatchBoundary? {
+            return FfiConverterOptionalTypeHatchBoundary.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_find_hatch_boundary_at(
+        it,
+        
+        FfiConverterTypePoint2D.lower(`pickPoint`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `findHatchBoundaryFromIds`(`ids`: List<kotlin.ULong>): HatchBoundary? {
+            return FfiConverterOptionalTypeHatchBoundary.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_find_hatch_boundary_from_ids(
+        it,
+        
+        FfiConverterSequenceULong.lower(`ids`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `findHatchBoundaryFromSelected`(): HatchBoundary? {
+            return FfiConverterOptionalTypeHatchBoundary.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_find_hatch_boundary_from_selected(
+        it,
+        _status)
 }
     }
     )
@@ -2477,6 +2744,22 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         
         FfiConverterTypePoint2D.lower(`worldPt`),
         FfiConverterDouble.lower(`toleranceWorld`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `joinEntities`(`ids`: List<kotlin.ULong>, `tolerance`: kotlin.Double): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_join_entities(
+        it,
+        
+        FfiConverterSequenceULong.lower(`ids`),
+        FfiConverterDouble.lower(`tolerance`),_status)
 }
     }
     )
@@ -2651,6 +2934,22 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     }
     
 
+    
+    @Throws(CadException::class)override fun `scaleEntities`(`ids`: List<kotlin.ULong>, `base`: Point2D, `factor`: kotlin.Double)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_scale_entities(
+        it,
+        
+        FfiConverterSequenceULong.lower(`ids`),
+        FfiConverterTypePoint2D.lower(`base`),
+        FfiConverterDouble.lower(`factor`),_status)
+}
+    }
+    
+    
+
     override fun `selectAt`(`worldPt`: Point2D, `toleranceWorld`: kotlin.Double, `additive`: kotlin.Boolean): kotlin.ULong? {
             return FfiConverterOptionalULong.lift(
     callWithHandle {
@@ -2764,6 +3063,26 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
+    @Throws(CadException::class)override fun `stretchInWindow`(`minX`: kotlin.Double, `minY`: kotlin.Double, `maxX`: kotlin.Double, `maxY`: kotlin.Double, `dx`: kotlin.Double, `dy`: kotlin.Double): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_stretch_in_window(
+        it,
+        
+        FfiConverterDouble.lower(`minX`),
+        FfiConverterDouble.lower(`minY`),
+        FfiConverterDouble.lower(`maxX`),
+        FfiConverterDouble.lower(`maxY`),
+        FfiConverterDouble.lower(`dx`),
+        FfiConverterDouble.lower(`dy`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CadException::class)override fun `trimAt`(`pickPoint`: Point2D, `toleranceWorld`: kotlin.Double): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -2824,6 +3143,23 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterOptionalUInt.lower(`colorOverride`),
         FfiConverterOptionalFloat.lower(`lineweightOverride`),
         FfiConverterOptionalTypeLineTypeKind.lower(`linetypeOverride`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(CadException::class)override fun `updateHatchProperties`(`entityId`: kotlin.ULong, `pattern`: HatchPattern, `scale`: kotlin.Double, `angleDeg`: kotlin.Double)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_update_hatch_properties(
+        it,
+        
+        FfiConverterULong.lower(`entityId`),
+        FfiConverterTypeHatchPattern.lower(`pattern`),
+        FfiConverterDouble.lower(`scale`),
+        FfiConverterDouble.lower(`angleDeg`),_status)
 }
     }
     
@@ -3142,6 +3478,12 @@ data class EntityProperties (
     , 
     val `closed`: kotlin.Boolean
     , 
+    val `hatchPattern`: HatchPattern?
+    , 
+    val `hatchScale`: kotlin.Double?
+    , 
+    val `hatchAngleDeg`: kotlin.Double?
+    , 
     val `grips`: List<Point2D>
     
 ){
@@ -3174,6 +3516,9 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalDouble.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalTypeHatchPattern.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
             FfiConverterSequenceTypePoint2D.read(buf),
         )
     }
@@ -3194,6 +3539,9 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterOptionalString.allocationSize(value.`textContent`) +
             FfiConverterOptionalDouble.allocationSize(value.`textHeight`) +
             FfiConverterBoolean.allocationSize(value.`closed`) +
+            FfiConverterOptionalTypeHatchPattern.allocationSize(value.`hatchPattern`) +
+            FfiConverterOptionalDouble.allocationSize(value.`hatchScale`) +
+            FfiConverterOptionalDouble.allocationSize(value.`hatchAngleDeg`) +
             FfiConverterSequenceTypePoint2D.allocationSize(value.`grips`)
     )
 
@@ -3213,6 +3561,9 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterOptionalString.write(value.`textContent`, buf)
             FfiConverterOptionalDouble.write(value.`textHeight`, buf)
             FfiConverterBoolean.write(value.`closed`, buf)
+            FfiConverterOptionalTypeHatchPattern.write(value.`hatchPattern`, buf)
+            FfiConverterOptionalDouble.write(value.`hatchScale`, buf)
+            FfiConverterOptionalDouble.write(value.`hatchAngleDeg`, buf)
             FfiConverterSequenceTypePoint2D.write(value.`grips`, buf)
     }
 }
@@ -3270,6 +3621,109 @@ public object FfiConverterTypeFileIoSummary: FfiConverterRustBuffer<FileIoSummar
             FfiConverterUInt.write(value.`entitiesCount`, buf)
             FfiConverterUInt.write(value.`layersCount`, buf)
             FfiConverterSequenceString.write(value.`warnings`, buf)
+    }
+}
+
+
+
+/**
+ * Flat solid-fill polygon primitive (even-odd fill with optional holes) for `RenderBuffer`.
+ */
+data class FilledPolygon (
+    val `entityId`: kotlin.ULong
+    , 
+    val `colorArgb`: kotlin.UInt
+    , 
+    val `selected`: kotlin.Boolean
+    , 
+    /**
+     * Flat outer loop coordinates `[x0, y0, x1, y1, ...]`.
+     */
+    val `outer`: List<kotlin.Float>
+    , 
+    /**
+     * Optional island hole contours, each flat `[x0, y0, x1, y1, ...]`.
+     */
+    val `holes`: List<List<kotlin.Float>>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFilledPolygon: FfiConverterRustBuffer<FilledPolygon> {
+    override fun read(buf: ByteBuffer): FilledPolygon {
+        return FilledPolygon(
+            FfiConverterULong.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceFloat.read(buf),
+            FfiConverterSequenceSequenceFloat.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FilledPolygon) = (
+            FfiConverterULong.allocationSize(value.`entityId`) +
+            FfiConverterUInt.allocationSize(value.`colorArgb`) +
+            FfiConverterBoolean.allocationSize(value.`selected`) +
+            FfiConverterSequenceFloat.allocationSize(value.`outer`) +
+            FfiConverterSequenceSequenceFloat.allocationSize(value.`holes`)
+    )
+
+    override fun write(value: FilledPolygon, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`entityId`, buf)
+            FfiConverterUInt.write(value.`colorArgb`, buf)
+            FfiConverterBoolean.write(value.`selected`, buf)
+            FfiConverterSequenceFloat.write(value.`outer`, buf)
+            FfiConverterSequenceSequenceFloat.write(value.`holes`, buf)
+    }
+}
+
+
+
+/**
+ * Detected closed hatch boundary (outer contour + nested island holes).
+ */
+data class HatchBoundary (
+    val `outerLoop`: List<Point2D>
+    , 
+    val `islands`: List<List<Point2D>>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHatchBoundary: FfiConverterRustBuffer<HatchBoundary> {
+    override fun read(buf: ByteBuffer): HatchBoundary {
+        return HatchBoundary(
+            FfiConverterSequenceTypePoint2D.read(buf),
+            FfiConverterSequenceSequenceTypePoint2D.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: HatchBoundary) = (
+            FfiConverterSequenceTypePoint2D.allocationSize(value.`outerLoop`) +
+            FfiConverterSequenceSequenceTypePoint2D.allocationSize(value.`islands`)
+    )
+
+    override fun write(value: HatchBoundary, buf: ByteBuffer) {
+            FfiConverterSequenceTypePoint2D.write(value.`outerLoop`, buf)
+            FfiConverterSequenceSequenceTypePoint2D.write(value.`islands`, buf)
     }
 }
 
@@ -3397,7 +3851,7 @@ public object FfiConverterTypePoint2D: FfiConverterRustBuffer<Point2D> {
 data class RenderBuffer (
     /**
      * Flat array of world-space line segments: `[x1, y1, x2, y2, x1, y1, x2, y2, ...]`.
-     * Circles, arcs, rectangles, polylines, ellipses, splines, XLines, and dimension lines are tessellated here in Rust.
+     * Circles, arcs, rectangles, polylines, ellipses, splines, XLines, hatches, and dimension lines are tessellated here in Rust.
      */
     val `segments`: List<kotlin.Float>
     , 
@@ -3447,6 +3901,11 @@ data class RenderBuffer (
     val `pointSelected`: kotlin.ByteArray
     , 
     /**
+     * Culled solid-fill hatch polygons (outer + island contours rendered via EVEN_ODD fill).
+     */
+    val `filledPolygons`: List<FilledPolygon>
+    , 
+    /**
      * Culled text and dimension-value labels.
      */
     val `texts`: List<TextPrimitive>
@@ -3491,6 +3950,7 @@ public object FfiConverterTypeRenderBuffer: FfiConverterRustBuffer<RenderBuffer>
             FfiConverterSequenceUInt.read(buf),
             FfiConverterSequenceULong.read(buf),
             FfiConverterByteArray.read(buf),
+            FfiConverterSequenceTypeFilledPolygon.read(buf),
             FfiConverterSequenceTypeTextPrimitive.read(buf),
             FfiConverterSequenceFloat.read(buf),
             FfiConverterUInt.read(buf),
@@ -3509,6 +3969,7 @@ public object FfiConverterTypeRenderBuffer: FfiConverterRustBuffer<RenderBuffer>
             FfiConverterSequenceUInt.allocationSize(value.`pointColors`) +
             FfiConverterSequenceULong.allocationSize(value.`pointEntityIds`) +
             FfiConverterByteArray.allocationSize(value.`pointSelected`) +
+            FfiConverterSequenceTypeFilledPolygon.allocationSize(value.`filledPolygons`) +
             FfiConverterSequenceTypeTextPrimitive.allocationSize(value.`texts`) +
             FfiConverterSequenceFloat.allocationSize(value.`selectedGrips`) +
             FfiConverterUInt.allocationSize(value.`totalEntities`) +
@@ -3526,6 +3987,7 @@ public object FfiConverterTypeRenderBuffer: FfiConverterRustBuffer<RenderBuffer>
             FfiConverterSequenceUInt.write(value.`pointColors`, buf)
             FfiConverterSequenceULong.write(value.`pointEntityIds`, buf)
             FfiConverterByteArray.write(value.`pointSelected`, buf)
+            FfiConverterSequenceTypeFilledPolygon.write(value.`filledPolygons`, buf)
             FfiConverterSequenceTypeTextPrimitive.write(value.`texts`, buf)
             FfiConverterSequenceFloat.write(value.`selectedGrips`, buf)
             FfiConverterUInt.write(value.`totalEntities`, buf)
@@ -3890,6 +4352,49 @@ public object FfiConverterTypeCadFileVersion: FfiConverterRustBuffer<CadFileVers
 
 
 /**
+ * Standard 2D CAD hatch patterns supported by SlateCAD.
+ */
+
+enum class HatchPattern {
+    
+    SOLID,
+    ANSI31,
+    ANSI37,
+    CROSS,
+    DASH,
+    DOTS,
+    BRICK,
+    CONCRETE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHatchPattern: FfiConverterRustBuffer<HatchPattern> {
+    override fun read(buf: ByteBuffer) = try {
+        HatchPattern.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: HatchPattern) = 4UL
+
+    override fun write(value: HatchPattern, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Standard CAD linetypes supported in viewport rendering and DXF/DWG I/O.
  */
 
@@ -4238,6 +4743,38 @@ public object FfiConverterOptionalTypeEntityProperties: FfiConverterRustBuffer<E
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeHatchBoundary: FfiConverterRustBuffer<HatchBoundary?> {
+    override fun read(buf: ByteBuffer): HatchBoundary? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeHatchBoundary.read(buf)
+    }
+
+    override fun allocationSize(value: HatchBoundary?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeHatchBoundary.allocationSize(value)
+        }
+    }
+
+    override fun write(value: HatchBoundary?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeHatchBoundary.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypePoint2D: FfiConverterRustBuffer<Point2D?> {
     override fun read(buf: ByteBuffer): Point2D? {
         if (buf.get().toInt() == 0) {
@@ -4292,6 +4829,38 @@ public object FfiConverterOptionalTypeSnapResult: FfiConverterRustBuffer<SnapRes
         } else {
             buf.put(1)
             FfiConverterTypeSnapResult.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeHatchPattern: FfiConverterRustBuffer<HatchPattern?> {
+    override fun read(buf: ByteBuffer): HatchPattern? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeHatchPattern.read(buf)
+    }
+
+    override fun allocationSize(value: HatchPattern?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeHatchPattern.allocationSize(value)
+        }
+    }
+
+    override fun write(value: HatchPattern?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeHatchPattern.write(value, buf)
         }
     }
 }
@@ -4446,6 +5015,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeFilledPolygon: FfiConverterRustBuffer<List<FilledPolygon>> {
+    override fun read(buf: ByteBuffer): List<FilledPolygon> {
+        val len = buf.getInt()
+        return List<FilledPolygon>(len) {
+            FfiConverterTypeFilledPolygon.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FilledPolygon>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFilledPolygon.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FilledPolygon>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFilledPolygon.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeLayer: FfiConverterRustBuffer<List<Layer>> {
     override fun read(buf: ByteBuffer): List<Layer> {
         val len = buf.getInt()
@@ -4520,6 +5117,62 @@ public object FfiConverterSequenceTypeTextPrimitive: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeTextPrimitive.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceSequenceFloat: FfiConverterRustBuffer<List<List<kotlin.Float>>> {
+    override fun read(buf: ByteBuffer): List<List<kotlin.Float>> {
+        val len = buf.getInt()
+        return List<List<kotlin.Float>>(len) {
+            FfiConverterSequenceFloat.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<List<kotlin.Float>>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterSequenceFloat.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<List<kotlin.Float>>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterSequenceFloat.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceSequenceTypePoint2D: FfiConverterRustBuffer<List<List<Point2D>>> {
+    override fun read(buf: ByteBuffer): List<List<Point2D>> {
+        val len = buf.getInt()
+        return List<List<Point2D>>(len) {
+            FfiConverterSequenceTypePoint2D.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<List<Point2D>>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterSequenceTypePoint2D.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<List<Point2D>>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterSequenceTypePoint2D.write(it, buf)
         }
     }
 }

@@ -34,6 +34,7 @@ import com.s25cad.state.ActiveCommandState
 import com.s25cad.state.DraftingTool
 import com.s25cad.ui.theme.CadColors
 import com.s25cad.ui.viewport.DraftingOverlays.drawGrid
+import com.s25cad.ui.viewport.DraftingOverlays.drawHatchPreview
 import com.s25cad.ui.viewport.DraftingOverlays.drawRubberBand
 import com.s25cad.ui.viewport.DraftingOverlays.drawStylusCrosshair
 import com.s25cad.ui.viewport.DraftingOverlays.drawUcsIcon
@@ -41,6 +42,8 @@ import kotlin.math.PI
 import kotlin.math.hypot
 
 private const val TWO_TO_ONE_GRACE_MS = 80L
+private const val FINGER_DRAW_DISAMBIG_MS = 24L
+private const val FINGER_TAP_SLOP_PX = 10f
 private const val MIN_PINCH_SPAN_PX = 12f
 private const val CANONICAL_TEXT_PX = 64f
 private const val MAX_TEXT_WRAP_CACHE_ENTRIES = 4096
@@ -65,6 +68,10 @@ private data class FingerGestureState(
     val prevCentroid: Offset? = null,
     val prevSpan: Float? = null,
     val panResumeAfterMs: Long = 0L,
+    val drawActive: Boolean = false,
+    val drawPendingDownMs: Long = 0L,
+    val drawStartPos: Offset? = null,
+    val suppressedUntilAllUp: Boolean = false,
 )
 
 private data class FingerSample(
@@ -135,9 +142,11 @@ private fun sampleActiveFingers(event: MotionEvent): FingerSample {
 }
 
 /**
- * Hardware-accelerated 120Hz CAD drafting viewport with strict S Pen / finger separation:
+ * Hardware-accelerated 120Hz CAD drafting viewport with strict S Pen / finger separation
+ * and optional Finger Drawing Mode (locked out automatically while S Pen is detached):
  * - `TOOL_TYPE_STYLUS`: hover crosshair, live OSNAP, rubber-band preview, draw/select, side button radial menu
- * - `TOOL_TYPE_FINGER`: deterministic pointer-ID-tracked 1-finger pan & 2-finger pinch-zoom (implicit palm rejection)
+ * - `TOOL_TYPE_FINGER` when `canDrawWithFinger == false`: 1-finger pan & 2-finger pinch-zoom (implicit palm rejection)
+ * - `TOOL_TYPE_FINGER` when `canDrawWithFinger == true`: 1-finger drafting (with 24ms pinch disambiguation), 2-finger pan/zoom
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -148,6 +157,8 @@ fun CadViewport(
     activeSnap: SnapResult?,
     units: UnitSystem,
     showGrid: Boolean,
+    canDrawWithFinger: Boolean = false,
+    onStylusActivityDetected: () -> Unit = {},
     onViewportSized: (Float, Float) -> Unit,
     onPanBy: (Float, Float) -> Unit,
     onPanAndZoomAt: (Float, Float, Float, Float, Double) -> Unit,
@@ -163,6 +174,7 @@ fun CadViewport(
 ) {
     val currentViewport by rememberUpdatedState(viewport)
     val currentCommand by rememberUpdatedState(command)
+    val currentCanFingerDraw by rememberUpdatedState(canDrawWithFinger)
 
     var stylusScreenPos by remember { mutableStateOf<Offset?>(null) }
     var stylusEffectiveWorld by remember { mutableStateOf<Point2D?>(null) }
@@ -170,6 +182,12 @@ fun CadViewport(
 
     // Mutable holder avoids recomposing Canvas just to track raw gesture pointer state.
     val fingerState = remember { mutableStateOf(FingerGestureState()) }
+
+    val solidFillPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+    }
 
     val entityTextPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -215,6 +233,7 @@ fun CadViewport(
                     (actionToolType == MotionEvent.TOOL_TYPE_STYLUS || actionToolType == MotionEvent.TOOL_TYPE_ERASER)
                 ) {
                     stylusButtonDown = true
+                    onStylusActivityDetected()
                     onStylusPrimaryButton(event.x, event.y)
                     return@pointerInteropFilter true
                 } else if (!primaryDown && stylusButtonDown) {
@@ -230,6 +249,7 @@ fun CadViewport(
                     actionToolType == MotionEvent.TOOL_TYPE_ERASER ||
                     (hasStylus && (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_EXIT))
                 ) {
+                    onStylusActivityDetected()
                     val idx = (0 until event.pointerCount).firstOrNull {
                         val tt = event.getToolType(it)
                         tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER
@@ -297,17 +317,65 @@ fun CadViewport(
                         return@pointerInteropFilter true
                     }
 
-                    // Immediately clear stylus crosshair/HUD whenever finger touch starts.
-                    if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-                        clearHoverOverlay()
-                    }
-
                     val sample = sampleActiveFingers(event)
                     val prev = fingerState.value
+                    val vp = currentViewport
+                    val fingerDraw = currentCanFingerDraw
 
-                    // Pointer count or ID set changed (0->1, 1->2, 2->1, swap, lift):
-                    // reset centroid & span and emit ZERO pan/zoom on this transition frame.
+                    // Pointer count or ID set changed (0->1, 1->2, 2->1, swap, lift)
                     if (sample.ids != prev.activeIds) {
+                        // A) Finger Draw Mode: lifting single finger cleanly commits pending draft/tap
+                        if (fingerDraw && prev.activeIds.size == 1 && sample.ids.isEmpty() && !prev.suppressedUntilAllUp) {
+                            val liftPos = prev.prevCentroid ?: prev.drawStartPos
+                            if (liftPos != null && (prev.drawActive || action == MotionEvent.ACTION_UP)) {
+                                val rawWorld = vp.screenToWorld(liftPos.x, liftPos.y)
+                                if (currentCommand.tool == DraftingTool.REVCLOUD && prev.drawActive) {
+                                    onRevcloudDragEnd(rawWorld)
+                                } else {
+                                    onStylusCommit(rawWorld)
+                                }
+                            }
+                            clearHoverOverlay()
+                            fingerState.value = FingerGestureState()
+                            return@pointerInteropFilter true
+                        }
+
+                        // B) Finger Draw Mode: 0 -> 1 finger begins disambiguation window (so pinch cancels draft)
+                        if (fingerDraw && prev.activeIds.isEmpty() && sample.ids.size == 1 && sample.centroid != null && action == MotionEvent.ACTION_DOWN) {
+                            val raw = sample.centroid
+                            val rawWorld = vp.screenToWorld(raw.x, raw.y)
+                            val (eff, _) = onResolveDraftingPoint(rawWorld)
+                            stylusScreenPos = raw
+                            stylusEffectiveWorld = eff
+                            onHoverCoordsChanged(eff)
+                            fingerState.value = FingerGestureState(
+                                activeIds = sample.ids,
+                                prevCentroid = raw,
+                                prevSpan = null,
+                                panResumeAfterMs = 0L,
+                                drawActive = false,
+                                drawPendingDownMs = event.eventTime,
+                                drawStartPos = raw,
+                                suppressedUntilAllUp = false,
+                            )
+                            return@pointerInteropFilter true
+                        }
+
+                        // C) Entering 2+ fingers cancels any single-finger draw and suppresses commit until all lift.
+                        if (sample.ids.size >= 2) {
+                            clearHoverOverlay()
+                            fingerState.value = FingerGestureState(
+                                activeIds = sample.ids,
+                                prevCentroid = sample.centroid,
+                                prevSpan = sample.span,
+                                panResumeAfterMs = prev.panResumeAfterMs,
+                                drawActive = false,
+                                suppressedUntilAllUp = true,
+                            )
+                            return@pointerInteropFilter true
+                        }
+
+                        // D) Dropping 2 -> 1 finger starts 80ms grace period and keeps suppressed until lift.
                         val graceUntil = if (prev.activeIds.size >= 2 && sample.ids.size == 1) {
                             event.eventTime + TWO_TO_ONE_GRACE_MS
                         } else if (sample.ids.isEmpty()) {
@@ -315,11 +383,16 @@ fun CadViewport(
                         } else {
                             prev.panResumeAfterMs
                         }
+                        if (sample.ids.isEmpty() || !fingerDraw) {
+                            clearHoverOverlay()
+                        }
                         fingerState.value = FingerGestureState(
                             activeIds = sample.ids,
                             prevCentroid = sample.centroid,
                             prevSpan = sample.span,
                             panResumeAfterMs = graceUntil,
+                            drawActive = false,
+                            suppressedUntilAllUp = if (sample.ids.isEmpty()) false else (prev.suppressedUntilAllUp || prev.activeIds.size >= 2),
                         )
                         return@pointerInteropFilter true
                     }
@@ -328,15 +401,41 @@ fun CadViewport(
                         val curCentroid = sample.centroid
                         val prevCentroid = prev.prevCentroid
                         if (sample.ids.size == 1 && curCentroid != null && prevCentroid != null) {
-                            if (event.eventTime >= prev.panResumeAfterMs) {
+                            if (fingerDraw && !prev.suppressedUntilAllUp) {
+                                // Activate live 1-finger drafting after 24ms or tap-slop movement.
+                                val dist = prev.drawStartPos?.let { hypot(curCentroid.x - it.x, curCentroid.y - it.y) } ?: 0f
+                                val elapsed = event.eventTime - prev.drawPendingDownMs
+                                val shouldActivate = prev.drawActive || elapsed >= FINGER_DRAW_DISAMBIG_MS || dist >= FINGER_TAP_SLOP_PX
+                                if (shouldActivate) {
+                                    val rawWorld = vp.screenToWorld(curCentroid.x, curCentroid.y)
+                                    if (currentCommand.tool == DraftingTool.REVCLOUD) {
+                                        if (!prev.drawActive) onRevcloudDragStart(rawWorld)
+                                        onRevcloudDragMove(rawWorld)
+                                    }
+                                    val (eff, _) = onResolveDraftingPoint(rawWorld)
+                                    stylusScreenPos = curCentroid
+                                    stylusEffectiveWorld = eff
+                                    onHoverCoordsChanged(eff)
+                                    fingerState.value = prev.copy(
+                                        prevCentroid = curCentroid,
+                                        drawActive = true,
+                                    )
+                                } else {
+                                    fingerState.value = prev.copy(prevCentroid = curCentroid)
+                                }
+                            } else if (!fingerDraw && event.eventTime >= prev.panResumeAfterMs) {
+                                clearHoverOverlay()
                                 val dx = curCentroid.x - prevCentroid.x
                                 val dy = curCentroid.y - prevCentroid.y
                                 if (hypot(dx, dy) > 0.2f) {
                                     onPanBy(dx, dy)
                                 }
+                                fingerState.value = prev.copy(prevCentroid = curCentroid, prevSpan = null)
+                            } else {
+                                fingerState.value = prev.copy(prevCentroid = curCentroid, prevSpan = null)
                             }
-                            fingerState.value = prev.copy(prevCentroid = curCentroid, prevSpan = null)
                         } else if (sample.ids.size >= 2 && curCentroid != null && prevCentroid != null) {
+                            clearHoverOverlay()
                             val dx = curCentroid.x - prevCentroid.x
                             val dy = curCentroid.y - prevCentroid.y
                             val curSpan = sample.span
@@ -349,10 +448,9 @@ fun CadViewport(
                                 1.0
                             }
                             if (hypot(dx, dy) > 0.1f || zoomFactor != 1.0) {
-                                // Viewport-local centroid pivot: pan delta then zoom around curCentroid atomically.
                                 onPanAndZoomAt(dx, dy, curCentroid.x, curCentroid.y, zoomFactor)
                             }
-                            fingerState.value = prev.copy(prevCentroid = curCentroid, prevSpan = curSpan)
+                            fingerState.value = prev.copy(prevCentroid = curCentroid, prevSpan = curSpan, suppressedUntilAllUp = true)
                         }
                     }
                     true
@@ -370,6 +468,39 @@ fun CadViewport(
 
             // 2. Viewport-culled entity primitives from Rust R*-tree flat buffers
             if (renderBuffer != null) {
+                // Solid-fill Hatch polygons rendered underneath line geometry via EVEN_ODD fill (clean island holes).
+                val fills = renderBuffer.filledPolygons
+                if (fills.isNotEmpty()) {
+                    val ncFill = drawContext.canvas.nativeCanvas
+                    for (poly in fills) {
+                        if (poly.outer.size < 6) continue
+                        val p = android.graphics.Path().apply {
+                            fillType = android.graphics.Path.FillType.EVEN_ODD
+                            var i = 0
+                            while (i + 1 < poly.outer.size) {
+                                val sx = viewport.worldToScreenX(poly.outer[i].toDouble())
+                                val sy = viewport.worldToScreenY(poly.outer[i + 1].toDouble())
+                                if (i == 0) moveTo(sx, sy) else lineTo(sx, sy)
+                                i += 2
+                            }
+                            close()
+                            for (hole in poly.holes) {
+                                if (hole.size < 6) continue
+                                var j = 0
+                                while (j + 1 < hole.size) {
+                                    val sx = viewport.worldToScreenX(hole[j].toDouble())
+                                    val sy = viewport.worldToScreenY(hole[j + 1].toDouble())
+                                    if (j == 0) moveTo(sx, sy) else lineTo(sx, sy)
+                                    j += 2
+                                }
+                                close()
+                            }
+                        }
+                        solidFillPaint.color = if (poly.selected) 0xBB00D4FF.toInt() else poly.colorArgb.toInt()
+                        ncFill.drawPath(p, solidFillPaint)
+                    }
+                }
+
                 val segs = renderBuffer.segments
                 val colors = renderBuffer.segmentColors
                 val widths = renderBuffer.segmentWidths
@@ -501,6 +632,12 @@ fun CadViewport(
                     )
                     g += 2
                 }
+            }
+
+            // 2.5 Active Hatch boundary preview
+            val hPrev = command.hatchPreview
+            if (hPrev != null) {
+                drawHatchPreview(viewport, hPrev)
             }
 
             // 3. Active command rubber-band preview

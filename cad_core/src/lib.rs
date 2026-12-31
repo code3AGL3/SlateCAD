@@ -2,6 +2,7 @@ pub mod document;
 pub mod entity;
 pub mod ffi;
 pub mod geometry;
+pub mod hatch;
 pub mod io_acad;
 pub mod layer;
 pub mod modify;
@@ -17,6 +18,7 @@ pub use entity::{
     EntityProperties,
 };
 pub use ffi::CadEngine;
+pub use hatch::{FilledPolygon, HatchBoundary, HatchPattern};
 pub use io_acad::FileIoSummary;
 pub use layer::{Layer, LineTypeKind};
 pub use types::{

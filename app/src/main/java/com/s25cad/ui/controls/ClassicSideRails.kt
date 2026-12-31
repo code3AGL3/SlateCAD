@@ -74,7 +74,7 @@ private val DrawRailItems = listOf(
     RailItem(ClassicGlyph.ELLIPSE, "Ellipse", "EL", DraftingTool.ELLIPSE),
     RailItem(ClassicGlyph.BLOCK, "Insert / Make Block"),
     RailItem(ClassicGlyph.POINT, "Point", "PO", DraftingTool.POINT),
-    RailItem(ClassicGlyph.HATCH, "Hatch"),
+    RailItem(ClassicGlyph.HATCH, "Hatch", "H", DraftingTool.HATCH),
     RailItem(ClassicGlyph.TEXT, "Text", "T", DraftingTool.TEXT),
 )
 
@@ -84,18 +84,18 @@ private val ModifyRailItems = listOf(
     RailItem(ClassicGlyph.COPY, "Copy", "CO", DraftingTool.COPY),
     RailItem(ClassicGlyph.MIRROR, "Mirror", "MI", DraftingTool.MIRROR),
     RailItem(ClassicGlyph.OFFSET, "Offset", "O", DraftingTool.OFFSET),
-    RailItem(ClassicGlyph.ARRAY, "Array"),
+    RailItem(ClassicGlyph.ARRAY, "Array", "AR", DraftingTool.ARRAY),
     RailItem(ClassicGlyph.MOVE, "Move", "M", DraftingTool.MOVE),
     RailItem(ClassicGlyph.ROTATE, "Rotate", "RO", DraftingTool.ROTATE),
-    RailItem(ClassicGlyph.SCALE, "Scale"),
-    RailItem(ClassicGlyph.STRETCH, "Stretch"),
+    RailItem(ClassicGlyph.SCALE, "Scale", "SC", DraftingTool.SCALE),
+    RailItem(ClassicGlyph.STRETCH, "Stretch", "S", DraftingTool.STRETCH),
     RailItem(ClassicGlyph.TRIM, "Trim", "TR", DraftingTool.TRIM),
     RailItem(ClassicGlyph.EXTEND, "Extend", "EX", DraftingTool.EXTEND),
-    RailItem(ClassicGlyph.BREAK, "Break"),
-    RailItem(ClassicGlyph.JOIN, "Join"),
-    RailItem(ClassicGlyph.CHAMFER, "Chamfer"),
+    RailItem(ClassicGlyph.BREAK, "Break", "BR", DraftingTool.BREAK),
+    RailItem(ClassicGlyph.JOIN, "Join", "J", DraftingTool.JOIN),
+    RailItem(ClassicGlyph.CHAMFER, "Chamfer", "CHA", DraftingTool.CHAMFER),
     RailItem(ClassicGlyph.FILLET, "Fillet", "F", DraftingTool.FILLET),
-    RailItem(ClassicGlyph.EXPLODE, "Explode"),
+    RailItem(ClassicGlyph.EXPLODE, "Explode", "X", DraftingTool.EXPLODE),
 )
 
 @Composable

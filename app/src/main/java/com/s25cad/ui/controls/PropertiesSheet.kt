@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.s25cad.core.EntityProperties
+import com.s25cad.core.HatchPattern
 import com.s25cad.core.Layer
 import com.s25cad.core.LineTypeKind
 import com.s25cad.core.Point2D
@@ -56,11 +57,13 @@ fun PropertiesSheet(
     layers: List<Layer>,
     onUpdateStyle: (ULong, UInt, UInt?, Float?, LineTypeKind?) -> Unit,
     onUpdateGeometry: (ULong, Point2D, Point2D?, Double?, String?, Double?) -> Unit,
+    onUpdateHatch: (ULong, HatchPattern, Double, Double) -> Unit = { _, _, _, _ -> },
     onErase: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isDimension = props.kindName.contains("Dimension", ignoreCase = true)
     val isText = props.kindName.equals("Text", ignoreCase = true)
+    val isHatch = props.hatchPattern != null
     val showsTextField = isDimension || props.textContent != null
     val showsHeightField = isDimension || isText
 
@@ -75,6 +78,9 @@ fun PropertiesSheet(
             props.textHeight?.takeIf { it > 0.0 }?.let { "%.3f".format(it).trimEnd('0').trimEnd('.') } ?: "",
         )
     }
+    var hatchPat by remember(props.id) { mutableStateOf(props.hatchPattern ?: HatchPattern.ANSI31) }
+    var hatchScaleVal by remember(props.id) { mutableStateOf("%.2f".format(props.hatchScale ?: 1.0)) }
+    var hatchAngleVal by remember(props.id) { mutableStateOf("%.1f".format(props.hatchAngleDeg ?: 0.0)) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -263,6 +269,48 @@ fun PropertiesSheet(
                 }
             }
 
+            if (isHatch) {
+                Text("Hatch Pattern", color = CadColors.TextSecondary, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    HatchPattern.entries.forEach { p ->
+                        FilterChip(
+                            selected = hatchPat == p,
+                            onClick = {
+                                hatchPat = p
+                                onUpdateHatch(
+                                    props.id,
+                                    p,
+                                    hatchScaleVal.toDoubleOrNull() ?: props.hatchScale ?: 1.0,
+                                    hatchAngleVal.toDoubleOrNull() ?: props.hatchAngleDeg ?: 0.0,
+                                )
+                            },
+                            label = { Text(p.shortLabel(), fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hatchScaleVal,
+                        onValueChange = { hatchScaleVal = it },
+                        label = { Text("Scale") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = hatchAngleVal,
+                        onValueChange = { hatchAngleVal = it },
+                        label = { Text("Angle (°)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
             Button(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
@@ -273,6 +321,14 @@ fun PropertiesSheet(
                     val nr = if (!showsHeightField) props.radius?.let { radius.toDoubleOrNull() ?: it } else null
                     val nt = if (showsTextField) textVal else null
                     val nh = if (showsHeightField) heightVal.toDoubleOrNull()?.takeIf { it > 0.0 } else null
+                    if (isHatch) {
+                        onUpdateHatch(
+                            props.id,
+                            hatchPat,
+                            hatchScaleVal.toDoubleOrNull()?.takeIf { it > 0.0 } ?: (props.hatchScale ?: 1.0),
+                            hatchAngleVal.toDoubleOrNull() ?: (props.hatchAngleDeg ?: 0.0),
+                        )
+                    }
                     onUpdateGeometry(props.id, np1, np2, nr, nt, nh)
                 },
             ) {

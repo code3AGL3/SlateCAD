@@ -91,6 +91,22 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             fit_points: fit_points.iter().map(|p| p.add(dx, dy)).collect(),
             closed: *closed,
         },
+        EntityGeometry::Hatch {
+            outer_loop,
+            islands,
+            pattern,
+            scale,
+            angle_deg,
+        } => EntityGeometry::Hatch {
+            outer_loop: outer_loop.iter().map(|p| p.add(dx, dy)).collect(),
+            islands: islands
+                .iter()
+                .map(|hole| hole.iter().map(|p| p.add(dx, dy)).collect())
+                .collect(),
+            pattern: *pattern,
+            scale: *scale,
+            angle_deg: *angle_deg,
+        },
     };
     out
 }
@@ -201,6 +217,29 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
                 .map(|p| geometry::rotate_point(*p, center, angle_rad))
                 .collect(),
             closed: *closed,
+        },
+        EntityGeometry::Hatch {
+            outer_loop,
+            islands,
+            pattern,
+            scale,
+            angle_deg,
+        } => EntityGeometry::Hatch {
+            outer_loop: outer_loop
+                .iter()
+                .map(|p| geometry::rotate_point(*p, center, angle_rad))
+                .collect(),
+            islands: islands
+                .iter()
+                .map(|hole| {
+                    hole.iter()
+                        .map(|p| geometry::rotate_point(*p, center, angle_rad))
+                        .collect()
+                })
+                .collect(),
+            pattern: *pattern,
+            scale: *scale,
+            angle_deg: (*angle_deg + angle_rad.to_degrees()).rem_euclid(360.0),
         },
     };
     out
@@ -326,6 +365,29 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
                 .map(|p| geometry::mirror_point(*p, a, b))
                 .collect(),
             closed: *closed,
+        },
+        EntityGeometry::Hatch {
+            outer_loop,
+            islands,
+            pattern,
+            scale,
+            angle_deg,
+        } => EntityGeometry::Hatch {
+            outer_loop: outer_loop
+                .iter()
+                .map(|p| geometry::mirror_point(*p, a, b))
+                .collect(),
+            islands: islands
+                .iter()
+                .map(|hole| {
+                    hole.iter()
+                        .map(|p| geometry::mirror_point(*p, a, b))
+                        .collect()
+                })
+                .collect(),
+            pattern: *pattern,
+            scale: *scale,
+            angle_deg: (2.0 * axis_angle.to_degrees() - angle_deg).rem_euclid(360.0),
         },
     };
     out
@@ -929,3 +991,935 @@ fn mirror_dim_cache(
         }),
     }
 }
+
+#[inline]
+fn scale_point(p: Point2D, base: Point2D, factor: f64) -> Point2D {
+    Point2D::new(
+        base.x + (p.x - base.x) * factor,
+        base.y + (p.y - base.y) * factor,
+    )
+}
+
+/// Uniformly scale an entity about `base` by `factor > 0`.
+pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
+    let f = if factor.is_finite() && factor > geometry::EPS {
+        factor
+    } else {
+        1.0
+    };
+    let mut out = entity.clone();
+    out.geometry = match &entity.geometry {
+        EntityGeometry::Line { start, end } => EntityGeometry::Line {
+            start: scale_point(*start, base, f),
+            end: scale_point(*end, base, f),
+        },
+        EntityGeometry::Polyline { points, closed } => EntityGeometry::Polyline {
+            points: points.iter().map(|p| scale_point(*p, base, f)).collect(),
+            closed: *closed,
+        },
+        EntityGeometry::Rectangle { p1, p2 } => EntityGeometry::Rectangle {
+            p1: scale_point(*p1, base, f),
+            p2: scale_point(*p2, base, f),
+        },
+        EntityGeometry::Circle { center, radius } => EntityGeometry::Circle {
+            center: scale_point(*center, base, f),
+            radius: (*radius * f).max(geometry::EPS),
+        },
+        EntityGeometry::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => EntityGeometry::Arc {
+            center: scale_point(*center, base, f),
+            radius: (*radius * f).max(geometry::EPS),
+            start_angle: *start_angle,
+            end_angle: *end_angle,
+        },
+        EntityGeometry::Text {
+            position,
+            content,
+            height,
+            rotation_rad,
+            h_align,
+            v_align,
+            wrap_width,
+        } => EntityGeometry::Text {
+            position: scale_point(*position, base, f),
+            content: content.clone(),
+            height: (*height * f).max(0.001),
+            rotation_rad: *rotation_rad,
+            h_align: *h_align,
+            v_align: *v_align,
+            wrap_width: *wrap_width * f,
+        },
+        EntityGeometry::Dimension {
+            p1,
+            p2,
+            dim_line_point,
+            aligned,
+            text_override,
+            text_height,
+            ..
+        } => EntityGeometry::Dimension {
+            p1: scale_point(*p1, base, f),
+            p2: scale_point(*p2, base, f),
+            dim_line_point: scale_point(*dim_line_point, base, f),
+            aligned: *aligned,
+            text_override: text_override.clone(),
+            text_height: (*text_height * f).max(0.001),
+            block_cache: None,
+        },
+        EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
+            origin: scale_point(*origin, base, f),
+            direction: *direction,
+        },
+        EntityGeometry::Point { position } => EntityGeometry::Point {
+            position: scale_point(*position, base, f),
+        },
+        EntityGeometry::Ellipse {
+            center,
+            major_axis_vec,
+            minor_ratio,
+            start_angle,
+            end_angle,
+        } => EntityGeometry::Ellipse {
+            center: scale_point(*center, base, f),
+            major_axis_vec: Point2D::new(major_axis_vec.x * f, major_axis_vec.y * f),
+            minor_ratio: *minor_ratio,
+            start_angle: *start_angle,
+            end_angle: *end_angle,
+        },
+        EntityGeometry::Spline { fit_points, closed } => EntityGeometry::Spline {
+            fit_points: fit_points.iter().map(|p| scale_point(*p, base, f)).collect(),
+            closed: *closed,
+        },
+        EntityGeometry::Hatch {
+            outer_loop,
+            islands,
+            pattern,
+            scale,
+            angle_deg,
+        } => EntityGeometry::Hatch {
+            outer_loop: outer_loop.iter().map(|p| scale_point(*p, base, f)).collect(),
+            islands: islands
+                .iter()
+                .map(|hole| hole.iter().map(|p| scale_point(*p, base, f)).collect())
+                .collect(),
+            pattern: *pattern,
+            scale: (*scale * f).max(0.001),
+            angle_deg: *angle_deg,
+        },
+    };
+    out
+}
+
+#[inline]
+fn stretch_pt(p: Point2D, crossing: crate::types::Bounds2D, dx: f64, dy: f64) -> (Point2D, bool) {
+    if p.x >= crossing.min_x
+        && p.x <= crossing.max_x
+        && p.y >= crossing.min_y
+        && p.y <= crossing.max_y
+    {
+        (p.add(dx, dy), true)
+    } else {
+        (p, false)
+    }
+}
+
+/// True CAD Stretch: vertices/endpoints inside `crossing` translate by `(dx, dy)` while others stay anchored.
+/// Returns `None` if no vertex of the entity fell inside the crossing window.
+pub fn stretch_entity(
+    entity: &Entity2D,
+    crossing: crate::types::Bounds2D,
+    dx: f64,
+    dy: f64,
+) -> Option<Entity2D> {
+    let mut out = entity.clone();
+    let mut moved_any = false;
+    out.geometry = match &entity.geometry {
+        EntityGeometry::Line { start, end } => {
+            let (s, ms) = stretch_pt(*start, crossing, dx, dy);
+            let (e, me) = stretch_pt(*end, crossing, dx, dy);
+            moved_any = ms || me;
+            EntityGeometry::Line { start: s, end: e }
+        }
+        EntityGeometry::Polyline { points, closed } => {
+            let pts: Vec<Point2D> = points
+                .iter()
+                .map(|p| {
+                    let (np, m) = stretch_pt(*p, crossing, dx, dy);
+                    if m {
+                        moved_any = true;
+                    }
+                    np
+                })
+                .collect();
+            EntityGeometry::Polyline {
+                points: pts,
+                closed: *closed,
+            }
+        }
+        EntityGeometry::Rectangle { p1, p2 } => {
+            let corners = geometry::rect_corners(*p1, *p2);
+            let pts: Vec<Point2D> = corners
+                .iter()
+                .map(|p| {
+                    let (np, m) = stretch_pt(*p, crossing, dx, dy);
+                    if m {
+                        moved_any = true;
+                    }
+                    np
+                })
+                .collect();
+            if moved_any {
+                let all_inside = corners.iter().all(|c| stretch_pt(*c, crossing, 0.0, 0.0).1);
+                if all_inside {
+                    EntityGeometry::Rectangle {
+                        p1: p1.add(dx, dy),
+                        p2: p2.add(dx, dy),
+                    }
+                } else {
+                    EntityGeometry::Polyline {
+                        points: pts,
+                        closed: true,
+                    }
+                }
+            } else {
+                entity.geometry.clone()
+            }
+        }
+        EntityGeometry::Circle { center, radius } => {
+            let (c, m) = stretch_pt(*center, crossing, dx, dy);
+            moved_any = m;
+            EntityGeometry::Circle {
+                center: c,
+                radius: *radius,
+            }
+        }
+        EntityGeometry::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            let (c, m) = stretch_pt(*center, crossing, dx, dy);
+            let sp = Point2D::new(
+                center.x + radius * start_angle.cos(),
+                center.y + radius * start_angle.sin(),
+            );
+            let ep = Point2D::new(
+                center.x + radius * end_angle.cos(),
+                center.y + radius * end_angle.sin(),
+            );
+            let (_, ms) = stretch_pt(sp, crossing, dx, dy);
+            let (_, me) = stretch_pt(ep, crossing, dx, dy);
+            moved_any = m || (ms && me);
+            if moved_any {
+                EntityGeometry::Arc {
+                    center: if m { c } else { center.add(dx, dy) },
+                    radius: *radius,
+                    start_angle: *start_angle,
+                    end_angle: *end_angle,
+                }
+            } else {
+                entity.geometry.clone()
+            }
+        }
+        EntityGeometry::Text {
+            position,
+            content,
+            height,
+            rotation_rad,
+            h_align,
+            v_align,
+            wrap_width,
+        } => {
+            let (np, m) = stretch_pt(*position, crossing, dx, dy);
+            moved_any = m;
+            EntityGeometry::Text {
+                position: np,
+                content: content.clone(),
+                height: *height,
+                rotation_rad: *rotation_rad,
+                h_align: *h_align,
+                v_align: *v_align,
+                wrap_width: *wrap_width,
+            }
+        }
+        EntityGeometry::Dimension {
+            p1,
+            p2,
+            dim_line_point,
+            aligned,
+            text_override,
+            text_height,
+            block_cache,
+        } => {
+            let (np1, m1) = stretch_pt(*p1, crossing, dx, dy);
+            let (np2, m2) = stretch_pt(*p2, crossing, dx, dy);
+            let (nd, md) = stretch_pt(*dim_line_point, crossing, dx, dy);
+            moved_any = m1 || m2 || md;
+            let new_cache = if m1 && m2 && md {
+                block_cache.as_ref().map(|c| translate_dim_cache(c, dx, dy))
+            } else if moved_any {
+                None
+            } else {
+                block_cache.clone()
+            };
+            EntityGeometry::Dimension {
+                p1: np1,
+                p2: np2,
+                dim_line_point: nd,
+                aligned: *aligned,
+                text_override: text_override.clone(),
+                text_height: *text_height,
+                block_cache: new_cache,
+            }
+        }
+        EntityGeometry::XLine { origin, direction } => {
+            let (no, m) = stretch_pt(*origin, crossing, dx, dy);
+            moved_any = m;
+            EntityGeometry::XLine {
+                origin: no,
+                direction: *direction,
+            }
+        }
+        EntityGeometry::Point { position } => {
+            let (np, m) = stretch_pt(*position, crossing, dx, dy);
+            moved_any = m;
+            EntityGeometry::Point { position: np }
+        }
+        EntityGeometry::Ellipse {
+            center,
+            major_axis_vec,
+            minor_ratio,
+            start_angle,
+            end_angle,
+        } => {
+            let (nc, m) = stretch_pt(*center, crossing, dx, dy);
+            moved_any = m;
+            EntityGeometry::Ellipse {
+                center: nc,
+                major_axis_vec: *major_axis_vec,
+                minor_ratio: *minor_ratio,
+                start_angle: *start_angle,
+                end_angle: *end_angle,
+            }
+        }
+        EntityGeometry::Spline { fit_points, closed } => {
+            let pts: Vec<Point2D> = fit_points
+                .iter()
+                .map(|p| {
+                    let (np, m) = stretch_pt(*p, crossing, dx, dy);
+                    if m {
+                        moved_any = true;
+                    }
+                    np
+                })
+                .collect();
+            EntityGeometry::Spline {
+                fit_points: pts,
+                closed: *closed,
+            }
+        }
+        EntityGeometry::Hatch {
+            outer_loop,
+            islands,
+            pattern,
+            scale,
+            angle_deg,
+        } => {
+            let no: Vec<Point2D> = outer_loop
+                .iter()
+                .map(|p| {
+                    let (np, m) = stretch_pt(*p, crossing, dx, dy);
+                    if m {
+                        moved_any = true;
+                    }
+                    np
+                })
+                .collect();
+            let ni: Vec<Vec<Point2D>> = islands
+                .iter()
+                .map(|hole| {
+                    hole.iter()
+                        .map(|p| {
+                            let (np, m) = stretch_pt(*p, crossing, dx, dy);
+                            if m {
+                                moved_any = true;
+                            }
+                            np
+                        })
+                        .collect()
+                })
+                .collect();
+            EntityGeometry::Hatch {
+                outer_loop: no,
+                islands: ni,
+                pattern: *pattern,
+                scale: *scale,
+                angle_deg: *angle_deg,
+            }
+        }
+    };
+    moved_any.then_some(out)
+}
+
+/// Chamfer two lines with setback distances `dist1` (along line 1) and `dist2` (along line 2).
+/// When both distances are 0, trims/extends both lines to their sharp intersection corner.
+#[allow(clippy::too_many_arguments)]
+pub fn chamfer_two_lines(
+    a1: Point2D,
+    b1: Point2D,
+    pick1: Point2D,
+    a2: Point2D,
+    b2: Point2D,
+    pick2: Point2D,
+    dist1: f64,
+    dist2: f64,
+) -> Option<(EntityGeometry, EntityGeometry, Option<EntityGeometry>)> {
+    let (ip, _, _) = geometry::line_line_intersection_infinite(a1, b1, a2, b2)?;
+    let d1_keep = if pick1.dist(a1) <= pick1.dist(b1) { a1 } else { b1 };
+    let d2_keep = if pick2.dist(a2) <= pick2.dist(b2) { a2 } else { b2 };
+
+    let dir1 = geometry::normalize_dir(d1_keep.sub(ip))?;
+    let dir2 = geometry::normalize_dir(d2_keep.sub(ip))?;
+
+    let s1 = dist1.max(0.0);
+    let s2 = dist2.max(0.0);
+
+    let c1 = ip.add(dir1.x * s1, dir1.y * s1);
+    let c2 = ip.add(dir2.x * s2, dir2.y * s2);
+
+    let new_l1 = EntityGeometry::Line {
+        start: d1_keep,
+        end: c1,
+    };
+    let new_l2 = EntityGeometry::Line {
+        start: d2_keep,
+        end: c2,
+    };
+    let bevel = (c1.dist(c2) > geometry::EPS).then_some(EntityGeometry::Line {
+        start: c1,
+        end: c2,
+    });
+    Some((new_l1, new_l2, bevel))
+}
+
+/// Break a `Line`, `Polyline`, `Circle`, or `Arc` at `p1` (and optionally remove span to `p2`).
+/// When `p2_opt` is `None`, performs Break-at-Point splitting into 2 touching entities at `p1`.
+pub fn break_entity(
+    geom: &EntityGeometry,
+    p1: Point2D,
+    p2_opt: Option<Point2D>,
+) -> Option<Vec<EntityGeometry>> {
+    match geom {
+        EntityGeometry::Line { start, end } => {
+            let (_, t1) = geometry::project_point_onto_line(p1, *start, *end)?;
+            let t1 = t1.clamp(0.0, 1.0);
+            let dir = end.sub(*start);
+            let pt_at = |t: f64| Point2D::new(start.x + dir.x * t, start.y + dir.y * t);
+
+            match p2_opt {
+                None => {
+                    if t1 <= 1e-4 || t1 >= 1.0 - 1e-4 {
+                        return None;
+                    }
+                    let mid = pt_at(t1);
+                    Some(vec![
+                        EntityGeometry::Line {
+                            start: *start,
+                            end: mid,
+                        },
+                        EntityGeometry::Line {
+                            start: mid,
+                            end: *end,
+                        },
+                    ])
+                }
+                Some(p2) => {
+                    let (_, t2) = geometry::project_point_onto_line(p2, *start, *end)?;
+                    let t2 = t2.clamp(0.0, 1.0);
+                    let (lo, hi) = (t1.min(t2), t1.max(t2));
+                    if hi - lo <= 1e-4 {
+                        return break_entity(geom, p1, None);
+                    }
+                    let mut out = Vec::new();
+                    if lo > 1e-4 {
+                        out.push(EntityGeometry::Line {
+                            start: *start,
+                            end: pt_at(lo),
+                        });
+                    }
+                    if hi < 1.0 - 1e-4 {
+                        out.push(EntityGeometry::Line {
+                            start: pt_at(hi),
+                            end: *end,
+                        });
+                    }
+                    (!out.is_empty()).then_some(out)
+                }
+            }
+        }
+        EntityGeometry::Circle { center, radius } => {
+            let a1 = geometry::normalize_angle((p1.y - center.y).atan2(p1.x - center.x));
+            let a2 = match p2_opt {
+                Some(p2) => geometry::normalize_angle((p2.y - center.y).atan2(p2.x - center.x)),
+                None => geometry::normalize_angle(a1 + 0.001),
+            };
+            if (a1 - a2).abs() <= 1e-5 {
+                return None;
+            }
+            // Remove CCW span from a1 to a2, keeping CCW arc from a2 to a1.
+            Some(vec![EntityGeometry::Arc {
+                center: *center,
+                radius: *radius,
+                start_angle: a2,
+                end_angle: a1,
+            }])
+        }
+        EntityGeometry::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => {
+            let sweep = geometry::ccw_sweep(*start_angle, *end_angle);
+            let rel_angle = |pt: Point2D| -> f64 {
+                let a = (pt.y - center.y).atan2(pt.x - center.x);
+                geometry::ccw_sweep(*start_angle, a)
+            };
+            let s1 = rel_angle(p1);
+            if s1 <= 1e-4 || s1 >= sweep - 1e-4 {
+                return None;
+            }
+            match p2_opt {
+                None => {
+                    let mid = geometry::normalize_angle(start_angle + s1);
+                    Some(vec![
+                        EntityGeometry::Arc {
+                            center: *center,
+                            radius: *radius,
+                            start_angle: *start_angle,
+                            end_angle: mid,
+                        },
+                        EntityGeometry::Arc {
+                            center: *center,
+                            radius: *radius,
+                            start_angle: mid,
+                            end_angle: *end_angle,
+                        },
+                    ])
+                }
+                Some(p2) => {
+                    let s2 = rel_angle(p2).min(sweep);
+                    let (lo, hi) = (s1.min(s2), s1.max(s2));
+                    let mut out = Vec::new();
+                    if lo > 1e-4 {
+                        out.push(EntityGeometry::Arc {
+                            center: *center,
+                            radius: *radius,
+                            start_angle: *start_angle,
+                            end_angle: geometry::normalize_angle(start_angle + lo),
+                        });
+                    }
+                    if hi < sweep - 1e-4 {
+                        out.push(EntityGeometry::Arc {
+                            center: *center,
+                            radius: *radius,
+                            start_angle: geometry::normalize_angle(start_angle + hi),
+                            end_angle: *end_angle,
+                        });
+                    }
+                    (!out.is_empty()).then_some(out)
+                }
+            }
+        }
+        EntityGeometry::Polyline { points, closed } => {
+            if points.len() < 2 {
+                return None;
+            }
+            let seg_count = if *closed && points.len() >= 3 {
+                points.len()
+            } else {
+                points.len() - 1
+            };
+            let nearest_seg = |pt: Point2D| -> (usize, f64, Point2D) {
+                let mut best = (0usize, 0.0f64, points[0], f64::INFINITY);
+                for i in 0..seg_count {
+                    let a = points[i];
+                    let b = points[(i + 1) % points.len()];
+                    if let Some((proj, t)) = geometry::project_point_onto_line(pt, a, b) {
+                        let tc = t.clamp(0.0, 1.0);
+                        let cp = Point2D::new(a.x + (b.x - a.x) * tc, a.y + (b.y - a.y) * tc);
+                        let d = pt.dist(cp);
+                        if d < best.3 {
+                            best = (i, tc, proj, d);
+                        }
+                    }
+                }
+                (best.0, best.1, best.2)
+            };
+
+            let (i1, t1, proj1) = nearest_seg(p1);
+            let mut work = points.clone();
+            if *closed && work.len() >= 3 {
+                // Open closed polyline at break point p1
+                let a = work[i1];
+                let b = work[(i1 + 1) % work.len()];
+                let bp = if t1 > 1e-4 && t1 < 1.0 - 1e-4 {
+                    Point2D::new(a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1)
+                } else {
+                    proj1
+                };
+                let mut opened = vec![bp];
+                for k in 1..=work.len() {
+                    let idx = (i1 + k) % work.len();
+                    opened.push(work[idx]);
+                }
+                opened.push(bp);
+                return Some(vec![EntityGeometry::Polyline {
+                    points: opened,
+                    closed: false,
+                }]);
+            }
+
+            // Open polyline: split at (i1, t1) and optional (i2, t2)
+            let split_at = |pts: &[Point2D], seg: usize, t: f64| -> (Vec<Point2D>, Vec<Point2D>) {
+                let a = pts[seg];
+                let b = pts[seg + 1];
+                let bp = Point2D::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                let mut left = pts[..=seg].to_vec();
+                if left.last().is_none_or(|p| p.dist(bp) > 1e-5) {
+                    left.push(bp);
+                }
+                let mut right = vec![bp];
+                for p in &pts[(seg + 1)..] {
+                    if right.last().is_none_or(|lp| lp.dist(*p) > 1e-5) {
+                        right.push(*p);
+                    }
+                }
+                (left, right)
+            };
+
+            match p2_opt {
+                None => {
+                    let (left, right) = split_at(&work, i1, t1);
+                    let mut out = Vec::new();
+                    if left.len() >= 2 {
+                        out.push(EntityGeometry::Polyline {
+                            points: left,
+                            closed: false,
+                        });
+                    }
+                    if right.len() >= 2 {
+                        out.push(EntityGeometry::Polyline {
+                            points: right,
+                            closed: false,
+                        });
+                    }
+                    (!out.is_empty()).then_some(out)
+                }
+                Some(p2) => {
+                    let (i2, t2, _) = nearest_seg(p2);
+                    let ((lo_i, lo_t), (hi_i, hi_t)) =
+                        if i1 < i2 || (i1 == i2 && t1 <= t2) {
+                            ((i1, t1), (i2, t2))
+                        } else {
+                            ((i2, t2), (i1, t1))
+                        };
+                    let (left, _) = split_at(&work, lo_i, lo_t);
+                    let (_, right) = split_at(&work, hi_i, hi_t);
+                    work.clear();
+                    let mut out = Vec::new();
+                    if left.len() >= 2 {
+                        out.push(EntityGeometry::Polyline {
+                            points: left,
+                            closed: false,
+                        });
+                    }
+                    if right.len() >= 2 {
+                        out.push(EntityGeometry::Polyline {
+                            points: right,
+                            closed: false,
+                        });
+                    }
+                    (!out.is_empty()).then_some(out)
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Join 2+ touching/collinear `Line`, `Arc`, or open `Polyline` entities into a single `Line` or `Polyline`.
+pub fn join_entities(entities: &[Entity2D], tol: f64) -> Option<EntityGeometry> {
+    if entities.len() < 2 {
+        return None;
+    }
+    let eps = tol.max(1e-4);
+
+    // Special case: all Lines and collinear -> merge into one single Line spanning extremes.
+    if entities
+        .iter()
+        .all(|e| matches!(e.geometry, EntityGeometry::Line { .. }))
+    {
+        let mut pts = Vec::new();
+        for e in entities {
+            if let EntityGeometry::Line { start, end } = e.geometry {
+                pts.push((start, end));
+            }
+        }
+        let (a0, b0) = pts[0];
+        if let Some(dir) = geometry::normalize_dir(b0.sub(a0)) {
+            let all_collinear = pts.iter().all(|(a, b)| {
+                let da = a.sub(a0).cross(dir).abs();
+                let db = b.sub(a0).cross(dir).abs();
+                da <= eps && db <= eps
+            });
+            if all_collinear {
+                let mut proj: Vec<(f64, Point2D)> = Vec::new();
+                for (a, b) in pts {
+                    proj.push((a.sub(a0).dot(dir), a));
+                    proj.push((b.sub(a0).dot(dir), b));
+                }
+                proj.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+                let p_min = proj.first().unwrap().1;
+                let p_max = proj.last().unwrap().1;
+                if p_min.dist(p_max) > geometry::EPS {
+                    return Some(EntityGeometry::Line {
+                        start: p_min,
+                        end: p_max,
+                    });
+                }
+            }
+        }
+    }
+
+    // General chain joining into a Polyline
+    let mut chains: Vec<Vec<Point2D>> = Vec::new();
+    for e in entities {
+        match &e.geometry {
+            EntityGeometry::Line { start, end } => chains.push(vec![*start, *end]),
+            EntityGeometry::Polyline { points, closed } if !closed && points.len() >= 2 => {
+                chains.push(points.clone());
+            }
+            EntityGeometry::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let sweep = geometry::ccw_sweep(*start_angle, *end_angle);
+                let n = 16usize;
+                let pts: Vec<Point2D> = (0..=n)
+                    .map(|i| {
+                        let a = start_angle + sweep * (i as f64) / (n as f64);
+                        Point2D::new(center.x + radius * a.cos(), center.y + radius * a.sin())
+                    })
+                    .collect();
+                chains.push(pts);
+            }
+            _ => {}
+        }
+    }
+    if chains.len() < 2 {
+        return None;
+    }
+
+    let mut current = chains.remove(0);
+    let mut joined_any = false;
+    loop {
+        let mut found_idx = None;
+        let head = *current.first().unwrap();
+        let tail = *current.last().unwrap();
+        for (i, ch) in chains.iter().enumerate() {
+            let cs = *ch.first().unwrap();
+            let ce = *ch.last().unwrap();
+            if tail.dist(cs) <= eps {
+                found_idx = Some((i, true, false));
+                break;
+            } else if tail.dist(ce) <= eps {
+                found_idx = Some((i, true, true));
+                break;
+            } else if head.dist(ce) <= eps {
+                found_idx = Some((i, false, false));
+                break;
+            } else if head.dist(cs) <= eps {
+                found_idx = Some((i, false, true));
+                break;
+            }
+        }
+        let Some((idx, append, reverse)) = found_idx else {
+            break;
+        };
+        let mut next = chains.remove(idx);
+        if reverse {
+            next.reverse();
+        }
+        if append {
+            current.extend_from_slice(&next[1..]);
+        } else {
+            next.extend_from_slice(&current[1..]);
+            current = next;
+        }
+        joined_any = true;
+    }
+
+    if !joined_any || current.len() < 2 {
+        return None;
+    }
+    let mut closed = false;
+    if current.len() >= 4 && current.first().unwrap().dist(*current.last().unwrap()) <= eps {
+        current.pop();
+        closed = true;
+    }
+    Some(EntityGeometry::Polyline {
+        points: current,
+        closed,
+    })
+}
+
+/// Explode a composite entity (`Polyline`, `Rectangle`, `Dimension`, `Hatch`) into primitive geometries.
+pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
+    match &entity.geometry {
+        EntityGeometry::Polyline { points, closed } => {
+            if points.len() < 2 {
+                return None;
+            }
+            let mut out = Vec::new();
+            for w in points.windows(2) {
+                if w[0].dist(w[1]) > geometry::EPS {
+                    out.push(EntityGeometry::Line {
+                        start: w[0],
+                        end: w[1],
+                    });
+                }
+            }
+            if *closed && points.len() >= 3 && points.last().unwrap().dist(points[0]) > geometry::EPS {
+                out.push(EntityGeometry::Line {
+                    start: *points.last().unwrap(),
+                    end: points[0],
+                });
+            }
+            (!out.is_empty()).then_some(out)
+        }
+        EntityGeometry::Rectangle { p1, p2 } => {
+            let c = geometry::rect_corners(*p1, *p2);
+            Some(
+                (0..4)
+                    .map(|i| EntityGeometry::Line {
+                        start: c[i],
+                        end: c[(i + 1) % 4],
+                    })
+                    .collect(),
+            )
+        }
+        EntityGeometry::Dimension {
+            p1,
+            p2,
+            dim_line_point,
+            aligned,
+            text_override,
+            text_height,
+            block_cache,
+        } => {
+            let mut out = Vec::new();
+            if let Some(cache) = block_cache {
+                for s in &cache.segments {
+                    out.push(EntityGeometry::Line {
+                        start: s.start,
+                        end: s.end,
+                    });
+                }
+                if let Some(lbl) = &cache.label {
+                    out.push(EntityGeometry::Text {
+                        position: lbl.position,
+                        content: lbl.content.clone(),
+                        height: lbl.height,
+                        rotation_rad: lbl.rotation_rad,
+                        h_align: lbl.h_align,
+                        v_align: lbl.v_align,
+                        wrap_width: lbl.wrap_width,
+                    });
+                }
+            } else {
+                let (d1, d2) =
+                    geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                out.push(EntityGeometry::Line { start: *p1, end: d1 });
+                out.push(EntityGeometry::Line { start: *p2, end: d2 });
+                out.push(EntityGeometry::Line { start: d1, end: d2 });
+                let dir = d2.sub(d1);
+                let len = dir.len();
+                if len > geometry::EPS {
+                    let ux = dir.x / len;
+                    let uy = dir.y / len;
+                    let mut rot = uy.atan2(ux);
+                    if rot > std::f64::consts::FRAC_PI_2 {
+                        rot -= std::f64::consts::PI;
+                    } else if rot <= -std::f64::consts::FRAC_PI_2 {
+                        rot += std::f64::consts::PI;
+                    }
+                    let nx = -rot.sin();
+                    let ny = rot.cos();
+                    let mid = d1
+                        .midpoint(d2)
+                        .add(nx * (*text_height * 0.35), ny * (*text_height * 0.35));
+                    let formatted = crate::mtext::format_dimension_value(len);
+                    let content = match text_override {
+                        Some(ov) if !ov.trim().is_empty() => ov.replace("<>", &formatted),
+                        _ => formatted,
+                    };
+                    out.push(EntityGeometry::Text {
+                        position: mid,
+                        content,
+                        height: *text_height,
+                        rotation_rad: rot,
+                        h_align: 1,
+                        v_align: 0,
+                        wrap_width: 0.0,
+                    });
+                }
+            }
+            (!out.is_empty()).then_some(out)
+        }
+        EntityGeometry::Hatch {
+            outer_loop,
+            islands,
+            pattern,
+            scale,
+            angle_deg,
+        } => {
+            let mut out = Vec::new();
+            if outer_loop.len() >= 3 {
+                out.push(EntityGeometry::Polyline {
+                    points: outer_loop.clone(),
+                    closed: true,
+                });
+            }
+            for hole in islands {
+                if hole.len() >= 3 {
+                    out.push(EntityGeometry::Polyline {
+                        points: hole.clone(),
+                        closed: true,
+                    });
+                }
+            }
+            if *pattern != crate::hatch::HatchPattern::Solid {
+                for (a, b) in crate::hatch::generate_hatch_segments(
+                    outer_loop,
+                    islands,
+                    *pattern,
+                    *scale,
+                    *angle_deg,
+                ) {
+                    out.push(EntityGeometry::Line { start: a, end: b });
+                }
+            }
+            (!out.is_empty()).then_some(out)
+        }
+        _ => None,
+    }
+}
+

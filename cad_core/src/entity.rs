@@ -1,4 +1,5 @@
 use crate::geometry;
+use crate::hatch::{self, HatchPattern};
 use crate::layer::LineTypeKind;
 use crate::types::{Bounds2D, Point2D};
 
@@ -114,6 +115,14 @@ pub enum EntityGeometry {
         fit_points: Vec<Point2D>,
         closed: bool,
     },
+    /// 2D closed hatch region (outer loop + optional island holes).
+    Hatch {
+        outer_loop: Vec<Point2D>,
+        islands: Vec<Vec<Point2D>>,
+        pattern: HatchPattern,
+        scale: f64,
+        angle_deg: f64,
+    },
 }
 
 /// Complete 2D CAD entity with layer and optional style overrides.
@@ -153,6 +162,7 @@ impl Entity2D {
             EntityGeometry::Point { .. } => "Point",
             EntityGeometry::Ellipse { .. } => "Ellipse",
             EntityGeometry::Spline { .. } => "Spline",
+            EntityGeometry::Hatch { .. } => "Hatch",
         }
     }
 
@@ -287,6 +297,24 @@ impl Entity2D {
                 let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 12);
                 Bounds2D::from_points(&sampled)?
             }
+            EntityGeometry::Hatch {
+                outer_loop,
+                islands,
+                ..
+            } => {
+                if outer_loop.len() < 3 || outer_loop.iter().any(|p| !p.is_finite()) {
+                    return None;
+                }
+                let mut b = Bounds2D::from_points(outer_loop)?;
+                for hole in islands {
+                    if let Some(hb) = Bounds2D::from_points(hole) {
+                        if hb.is_finite() {
+                            b = b.union(&hb);
+                        }
+                    }
+                }
+                b
+            }
         };
         if b.is_finite() { Some(b) } else { None }
     }
@@ -401,6 +429,35 @@ impl Entity2D {
                 }
                 best
             }
+            EntityGeometry::Hatch {
+                outer_loop,
+                islands,
+                ..
+            } => {
+                if hatch::point_in_hatch(p, outer_loop, islands) {
+                    return 0.0;
+                }
+                let mut best = f64::INFINITY;
+                let n = outer_loop.len();
+                for i in 0..n {
+                    best = best.min(geometry::dist_point_to_segment(
+                        p,
+                        outer_loop[i],
+                        outer_loop[(i + 1) % n],
+                    ));
+                }
+                for hole in islands {
+                    let m = hole.len();
+                    for i in 0..m {
+                        best = best.min(geometry::dist_point_to_segment(
+                            p,
+                            hole[i],
+                            hole[(i + 1) % m],
+                        ));
+                    }
+                }
+                best
+            }
         }
     }
 
@@ -451,6 +508,15 @@ impl Entity2D {
                 vec![*center, q[0], q[1], q[2], q[3]]
             }
             EntityGeometry::Spline { fit_points, .. } => fit_points.clone(),
+            EntityGeometry::Hatch { outer_loop, .. } => {
+                if outer_loop.is_empty() {
+                    Vec::new()
+                } else {
+                    let cx = outer_loop.iter().map(|p| p.x).sum::<f64>() / outer_loop.len() as f64;
+                    let cy = outer_loop.iter().map(|p| p.y).sum::<f64>() / outer_loop.len() as f64;
+                    vec![Point2D::new(cx, cy)]
+                }
+            }
         }
     }
 }
@@ -474,6 +540,9 @@ pub struct EntityProperties {
     pub text_content: Option<String>,
     pub text_height: Option<f64>,
     pub closed: bool,
+    pub hatch_pattern: Option<HatchPattern>,
+    pub hatch_scale: Option<f64>,
+    pub hatch_angle_deg: Option<f64>,
     pub grips: Vec<Point2D>,
 }
 
@@ -496,6 +565,9 @@ impl Entity2D {
                 text_content: None,
                 text_height: None,
                 closed: false,
+                hatch_pattern: None,
+                hatch_scale: None,
+                hatch_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Polyline { points, closed } => {
@@ -522,6 +594,9 @@ impl Entity2D {
                     text_content: None,
                     text_height: None,
                     closed: *closed,
+                    hatch_pattern: None,
+                    hatch_scale: None,
+                    hatch_angle_deg: None,
                     grips: self.grips(),
                 }
             }
@@ -541,6 +616,9 @@ impl Entity2D {
                 text_content: None,
                 text_height: None,
                 closed: true,
+                hatch_pattern: None,
+                hatch_scale: None,
+                hatch_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Circle { center, radius } => EntityProperties {
@@ -559,6 +637,9 @@ impl Entity2D {
                 text_content: None,
                 text_height: None,
                 closed: true,
+                hatch_pattern: None,
+                hatch_scale: None,
+                hatch_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Arc {
@@ -584,6 +665,9 @@ impl Entity2D {
                     text_content: None,
                     text_height: None,
                     closed: false,
+                    hatch_pattern: None,
+                    hatch_scale: None,
+                    hatch_angle_deg: None,
                     grips: self.grips(),
                 }
             }
@@ -609,6 +693,9 @@ impl Entity2D {
                 text_content: Some(content.clone()),
                 text_height: Some(*height),
                 closed: false,
+                hatch_pattern: None,
+                hatch_scale: None,
+                hatch_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Dimension {
@@ -647,6 +734,9 @@ impl Entity2D {
                     text_content: eff_text,
                     text_height: Some(*text_height),
                     closed: false,
+                    hatch_pattern: None,
+                    hatch_scale: None,
+                    hatch_angle_deg: None,
                     grips: self.grips(),
                 }
             }
@@ -666,6 +756,9 @@ impl Entity2D {
                 text_content: None,
                 text_height: None,
                 closed: false,
+                hatch_pattern: None,
+                hatch_scale: None,
+                hatch_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Point { position } => EntityProperties {
@@ -684,6 +777,9 @@ impl Entity2D {
                 text_content: None,
                 text_height: None,
                 closed: false,
+                hatch_pattern: None,
+                hatch_scale: None,
+                hatch_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Ellipse {
@@ -711,6 +807,9 @@ impl Entity2D {
                     text_content: None,
                     text_height: None,
                     closed: geometry::is_full_ellipse(*start_angle, *end_angle),
+                    hatch_pattern: None,
+                    hatch_scale: None,
+                    hatch_angle_deg: None,
                     grips: self.grips(),
                 }
             }
@@ -736,6 +835,43 @@ impl Entity2D {
                     text_content: None,
                     text_height: None,
                     closed: *closed,
+                    hatch_pattern: None,
+                    hatch_scale: None,
+                    hatch_angle_deg: None,
+                    grips: self.grips(),
+                }
+            }
+            EntityGeometry::Hatch {
+                outer_loop,
+                islands,
+                pattern,
+                scale,
+                angle_deg,
+            } => {
+                let mut area = hatch::signed_area(outer_loop).abs();
+                for h in islands {
+                    area = (area - hatch::signed_area(h).abs()).max(0.0);
+                }
+                let p1 = outer_loop.first().copied().unwrap_or(Point2D::ZERO);
+                EntityProperties {
+                    id: self.id,
+                    kind_name: "Hatch".into(),
+                    layer_id: self.layer_id,
+                    color_override: self.color_override,
+                    lineweight_override: self.lineweight_override,
+                    linetype_override: self.linetype_override,
+                    p1,
+                    p2: None,
+                    radius: None,
+                    start_angle_deg: None,
+                    end_angle_deg: None,
+                    length_or_area: area,
+                    text_content: None,
+                    text_height: None,
+                    closed: true,
+                    hatch_pattern: Some(*pattern),
+                    hatch_scale: Some(*scale),
+                    hatch_angle_deg: Some(*angle_deg),
                     grips: self.grips(),
                 }
             }

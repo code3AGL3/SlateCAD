@@ -12,15 +12,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
+import com.s25cad.state.SPenStateMonitor
 import com.s25cad.ui.CadDraftingScreen
 import com.s25cad.ui.theme.S25CadTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private val incomingFileUri = MutableStateFlow<Uri?>(null)
+    private lateinit var sPenMonitor: SPenStateMonitor
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        sPenMonitor = SPenStateMonitor(this)
         enableEdgeToEdge()
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -32,13 +35,27 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val externalUri by incomingFileUri.collectAsState()
+            val isSPenOut by sPenMonitor.isSPenOut.collectAsState()
             S25CadTheme {
                 CadDraftingScreen(
                     incomingExternalUri = externalUri,
                     onConsumeExternalUri = { incomingFileUri.value = null },
+                    isSPenOut = isSPenOut,
+                    onStylusActivityDetected = { sPenMonitor.onStylusActivityDetected() },
+                    onClearStylusFallback = { sPenMonitor.clearStylusFallbackIfDocked() },
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        sPenMonitor.start()
+    }
+
+    override fun onStop() {
+        sPenMonitor.stop()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {

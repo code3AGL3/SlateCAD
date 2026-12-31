@@ -37,10 +37,13 @@ fun SettingsDialog(
     osnapMask: UInt,
     exportVersion: CadFileVersion,
     radialPrimaryAction: RadialAction?,
+    fingerDrawEnabled: Boolean,
+    isSPenOut: Boolean,
     onSetUnits: (UnitSystem) -> Unit,
     onToggleOsnapBit: (UInt) -> Unit,
     onSetExportVersion: (CadFileVersion) -> Unit,
     onSetRadialPrimaryAction: (RadialAction?) -> Unit,
+    onToggleFingerDraw: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -111,6 +114,22 @@ fun SettingsDialog(
                         )
                     }
                 }
+
+                Text("Touch Drafting", color = CadColors.TextSecondary, fontSize = 12.sp)
+                FilterChip(
+                    selected = fingerDrawEnabled && !isSPenOut,
+                    onClick = onToggleFingerDraw,
+                    label = {
+                        Text(
+                            when {
+                                fingerDrawEnabled && isSPenOut -> "Finger Draw (Paused — S Pen Out)"
+                                fingerDrawEnabled -> "Finger Draw: ON (2-finger pan/zoom)"
+                                else -> "Finger Draw: OFF (S Pen only)"
+                            },
+                            fontSize = 11.sp,
+                        )
+                    },
+                )
             }
         },
         confirmButton = {

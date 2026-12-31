@@ -306,8 +306,8 @@ private fun buildMenuActions(
         MenuAction("Spline (SPL)", onClick = { onSelectTool(DraftingTool.SPLINE) }),
         MenuAction("Ellipse (EL)", onClick = { onSelectTool(DraftingTool.ELLIPSE) }),
         MenuAction("Point (PO)", onClick = { onSelectTool(DraftingTool.POINT) }),
+        MenuAction("Hatch (H)", onClick = { onSelectTool(DraftingTool.HATCH) }),
         MenuAction("Text", onClick = { onSelectTool(DraftingTool.TEXT) }),
-        MenuAction("Hatch / Block", onClick = { onComingSoon("Hatch / Block") }),
     )
     "Dimension" -> listOf(
         MenuAction("Linear Dimension", onClick = { onSelectTool(DraftingTool.DIM_LINEAR) }),
@@ -316,15 +316,22 @@ private fun buildMenuActions(
     )
     "Modify" -> listOf(
         MenuAction("Select / Escape", onClick = { onSelectTool(DraftingTool.SELECT) }),
-        MenuAction("Erase", onClick = { onSelectTool(DraftingTool.ERASE) }),
-        MenuAction("Copy", onClick = { onSelectTool(DraftingTool.COPY) }),
-        MenuAction("Mirror", onClick = { onSelectTool(DraftingTool.MIRROR) }),
-        MenuAction("Offset", onClick = { onSelectTool(DraftingTool.OFFSET) }),
-        MenuAction("Move", onClick = { onSelectTool(DraftingTool.MOVE) }),
-        MenuAction("Rotate", onClick = { onSelectTool(DraftingTool.ROTATE) }),
-        MenuAction("Trim", onClick = { onSelectTool(DraftingTool.TRIM) }),
-        MenuAction("Extend", onClick = { onSelectTool(DraftingTool.EXTEND) }),
-        MenuAction("Fillet", onClick = { onSelectTool(DraftingTool.FILLET) }),
+        MenuAction("Erase (E)", onClick = { onSelectTool(DraftingTool.ERASE) }),
+        MenuAction("Copy (CO)", onClick = { onSelectTool(DraftingTool.COPY) }),
+        MenuAction("Mirror (MI)", onClick = { onSelectTool(DraftingTool.MIRROR) }),
+        MenuAction("Offset (O)", onClick = { onSelectTool(DraftingTool.OFFSET) }),
+        MenuAction("Array (AR)", onClick = { onSelectTool(DraftingTool.ARRAY) }),
+        MenuAction("Move (M)", onClick = { onSelectTool(DraftingTool.MOVE) }),
+        MenuAction("Rotate (RO)", onClick = { onSelectTool(DraftingTool.ROTATE) }),
+        MenuAction("Scale (SC)", onClick = { onSelectTool(DraftingTool.SCALE) }),
+        MenuAction("Stretch (S)", onClick = { onSelectTool(DraftingTool.STRETCH) }),
+        MenuAction("Trim (TR)", onClick = { onSelectTool(DraftingTool.TRIM) }),
+        MenuAction("Extend (EX)", onClick = { onSelectTool(DraftingTool.EXTEND) }),
+        MenuAction("Break (BR)", onClick = { onSelectTool(DraftingTool.BREAK) }),
+        MenuAction("Join (J)", onClick = { onSelectTool(DraftingTool.JOIN) }),
+        MenuAction("Chamfer (CHA)", onClick = { onSelectTool(DraftingTool.CHAMFER) }),
+        MenuAction("Fillet (F)", onClick = { onSelectTool(DraftingTool.FILLET) }),
+        MenuAction("Explode (X)", onClick = { onSelectTool(DraftingTool.EXPLODE) }),
     )
     "Window" -> listOf(
         MenuAction("Tile / Cascade", onClick = { onComingSoon("Multi-Document Windows") }),

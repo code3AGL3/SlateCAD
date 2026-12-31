@@ -309,6 +309,7 @@ pub fn find_snap(
                     }
                 }
             }
+            EntityGeometry::Hatch { .. } => {}
         }
     }
 

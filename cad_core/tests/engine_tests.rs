@@ -603,4 +603,220 @@ fn per_entity_linetype_override_persists_and_renders() {
     }
 }
 
+#[test]
+fn hatch_boundary_clipping_solid_and_round_trip() {
+    use cad_core::HatchPattern;
+
+    let mut doc = CadDocument2D::new();
+    // Outer rectangle (0,0)-(100,60) and inner island (30,20)-(70,40).
+    let outer_id = doc
+        .add_rectangle(Point2D::new(0.0, 0.0), Point2D::new(100.0, 60.0))
+        .unwrap();
+    let island_id = doc
+        .add_rectangle(Point2D::new(30.0, 20.0), Point2D::new(70.0, 40.0))
+        .unwrap();
+
+    // Mode A: selected closed objects detect outer + island.
+    let b_sel = doc
+        .find_hatch_boundary_from_ids(&[outer_id, island_id])
+        .expect("Mode A boundary");
+    assert_eq!(b_sel.outer_loop.len(), 4);
+    assert_eq!(b_sel.islands.len(), 1);
+
+    // Mode B: pick internal point inside outer but outside island.
+    let b_pick = doc
+        .find_hatch_boundary_at(Point2D::new(10.0, 10.0))
+        .expect("Mode B boundary");
+    assert_eq!(b_pick.outer_loop.len(), 4);
+    assert_eq!(b_pick.islands.len(), 1);
+
+    // ANSI31 hatch: no pattern segment midpoint may fall inside the island hole!
+    let h_ansi = doc
+        .add_hatch(
+            b_pick.outer_loop.clone(),
+            b_pick.islands.clone(),
+            HatchPattern::Ansi31,
+            2.0,
+            0.0,
+        )
+        .unwrap();
+    let buf_ansi = doc.build_render_buffer(Bounds2D::new(-10.0, -10.0, 110.0, 70.0), 0.5);
+    let mut ansi_seg_count = 0usize;
+    for (idx, chunk) in buf_ansi.segments.chunks_exact(4).enumerate() {
+        if buf_ansi.segment_entity_ids[idx] == h_ansi {
+            ansi_seg_count += 1;
+            let mx = 0.5 * (chunk[0] + chunk[2]) as f64;
+            let my = 0.5 * (chunk[1] + chunk[3]) as f64;
+            let in_hole = mx > 30.01 && mx < 69.99 && my > 20.01 && my < 39.99;
+            assert!(!in_hole, "ANSI31 hatch leaked into island hole at ({mx}, {my})");
+        }
+    }
+    assert!(ansi_seg_count > 5, "expected clipped ANSI31 hatch segments");
+
+    // Solid hatch emits lightweight filled_polygons with 1 hole contour.
+    let h_solid = doc
+        .add_hatch(
+            b_sel.outer_loop,
+            b_sel.islands,
+            HatchPattern::Solid,
+            1.0,
+            0.0,
+        )
+        .unwrap();
+    let buf_solid = doc.build_render_buffer(Bounds2D::new(-10.0, -10.0, 110.0, 70.0), 0.5);
+    let poly = buf_solid
+        .filled_polygons
+        .iter()
+        .find(|p| p.entity_id == h_solid)
+        .expect("expected Solid filled polygon");
+    assert_eq!(poly.outer.len(), 8);
+    assert_eq!(poly.holes.len(), 1);
+
+    // Hit-test inside hatch returns hatch; inside island hole does not return 0 distance.
+    assert_eq!(doc.entities.get(&h_solid).unwrap().distance_to(Point2D::new(10.0, 10.0)), 0.0);
+    assert!(doc.entities.get(&h_solid).unwrap().distance_to(Point2D::new(50.0, 30.0)) > 5.0);
+
+    // DXF and DWG round-trip preserves both hatches and their island holes.
+    for (path, force_dxf) in [
+        ("/tmp/s25cad_hatch_rt.dxf", true),
+        ("/tmp/s25cad_hatch_rt.dwg", false),
+    ] {
+        doc.save_file(path, CadFileVersion::R2018, force_dxf).unwrap();
+        let mut loaded = CadDocument2D::new();
+        loaded.load_file(path).unwrap();
+        let hatches: Vec<_> = loaded
+            .entities
+            .values()
+            .filter(|e| matches!(e.geometry, cad_core::EntityGeometry::Hatch { .. }))
+            .collect();
+        assert_eq!(hatches.len(), 2, "expected 2 hatches after round-trip in {path}");
+        for h in hatches {
+            if let cad_core::EntityGeometry::Hatch { islands, .. } = &h.geometry {
+                assert_eq!(islands.len(), 1, "expected 1 island hole in {path}");
+            }
+        }
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn seven_modify_operations_and_undo() {
+    // 1. Scale
+    let mut doc = CadDocument2D::new();
+    let l1 = doc
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(10.0, 0.0))
+        .unwrap();
+    let c1 = doc.add_circle(Point2D::new(20.0, 0.0), 5.0).unwrap();
+    doc.scale_entities(&[l1, c1], Point2D::ZERO, 2.0).unwrap();
+    assert!((doc.get_entity_properties(l1).unwrap().length_or_area - 20.0).abs() < 1e-6);
+    assert!((doc.get_entity_properties(c1).unwrap().radius.unwrap() - 10.0).abs() < 1e-6);
+    assert!(doc.undo());
+    assert!((doc.get_entity_properties(l1).unwrap().length_or_area - 10.0).abs() < 1e-6);
+
+    // 2. Stretch (partial crossing window moves only endpoints inside)
+    let moved = doc
+        .stretch_in_window(Bounds2D::new(8.0, -5.0, 12.0, 5.0), 15.0, 0.0)
+        .unwrap();
+    assert_eq!(moved, 1);
+    let lp = doc.get_entity_properties(l1).unwrap();
+    assert!((lp.p1.x - 0.0).abs() < 1e-6); // outside window -> anchored!
+    assert!((lp.p2.unwrap().x - 25.0).abs() < 1e-6); // inside window -> shifted +15!
+    assert!(doc.undo());
+    assert!((doc.get_entity_properties(l1).unwrap().p2.unwrap().x - 10.0).abs() < 1e-6);
+
+    // 3. Array (rectangular + polar)
+    let r_ids = doc.array_rectangular(&[l1], 2, 3, 20.0, 30.0).unwrap();
+    assert_eq!(r_ids.len(), 5);
+    let p_ids = doc
+        .array_polar(&[c1], Point2D::ZERO, 4, 360.0, true)
+        .unwrap();
+    assert_eq!(p_ids.len(), 3);
+    assert!(doc.undo());
+    assert_eq!(doc.entities.len(), 7);
+
+    // 4. Chamfer
+    let mut cdoc = CadDocument2D::new();
+    let ch1 = cdoc
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(100.0, 0.0))
+        .unwrap();
+    let ch2 = cdoc
+        .add_line(Point2D::new(100.0, 0.0), Point2D::new(100.0, 80.0))
+        .unwrap();
+    assert!(cdoc
+        .chamfer_lines(
+            ch1,
+            Point2D::new(10.0, 0.0),
+            ch2,
+            Point2D::new(100.0, 70.0),
+            10.0,
+            15.0,
+        )
+        .unwrap());
+    assert_eq!(cdoc.entities.len(), 3); // 2 trimmed lines + bevel line
+    assert!((cdoc.get_entity_properties(ch1).unwrap().p2.unwrap().x - 90.0).abs() < 1e-6);
+    assert!((cdoc.get_entity_properties(ch2).unwrap().p2.unwrap().y - 15.0).abs() < 1e-6);
+    assert!(cdoc.undo());
+    assert_eq!(cdoc.entities.len(), 2);
+
+    // 5. Break (Line span removal + Circle -> Arc)
+    let mut bdoc = CadDocument2D::new();
+    let bl = bdoc
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(100.0, 0.0))
+        .unwrap();
+    let parts = bdoc
+        .break_entity_at(bl, Point2D::new(30.0, 0.0), Some(Point2D::new(60.0, 0.0)))
+        .unwrap();
+    assert_eq!(parts.len(), 2);
+    let bc = bdoc.add_circle(Point2D::new(0.0, 50.0), 20.0).unwrap();
+    let arc_parts = bdoc
+        .break_entity_at(bc, Point2D::new(20.0, 50.0), Some(Point2D::new(0.0, 70.0)))
+        .unwrap();
+    assert_eq!(arc_parts.len(), 1);
+    assert!(matches!(
+        bdoc.entities.get(&arc_parts[0]).unwrap().geometry,
+        cad_core::EntityGeometry::Arc { .. }
+    ));
+
+    // 6. Join (collinear lines -> 1 line, touching lines -> Polyline)
+    let mut jdoc = CadDocument2D::new();
+    let j1 = jdoc
+        .add_line(Point2D::new(0.0, 0.0), Point2D::new(20.0, 0.0))
+        .unwrap();
+    let j2 = jdoc
+        .add_line(Point2D::new(20.0, 0.0), Point2D::new(50.0, 0.0))
+        .unwrap();
+    let joined_line = jdoc.join_entities_by_ids(&[j1, j2], 0.5).unwrap();
+    assert_eq!(jdoc.entities.len(), 1);
+    assert!((jdoc.get_entity_properties(joined_line).unwrap().length_or_area - 50.0).abs() < 1e-6);
+
+    let j3 = jdoc
+        .add_line(Point2D::new(50.0, 0.0), Point2D::new(50.0, 30.0))
+        .unwrap();
+    let joined_pl = jdoc.join_entities_by_ids(&[joined_line, j3], 0.5).unwrap();
+    assert!(matches!(
+        jdoc.entities.get(&joined_pl).unwrap().geometry,
+        cad_core::EntityGeometry::Polyline { .. }
+    ));
+
+    // 7. Explode (Polyline -> Lines, Dimension -> Lines + Text, Hatch -> Polyline + Lines)
+    let exploded_pl = jdoc.explode_entities(&[joined_pl]).unwrap();
+    assert_eq!(exploded_pl.len(), 2);
+    assert!(jdoc.undo());
+    assert_eq!(jdoc.entities.len(), 1);
+
+    let dim_id = jdoc
+        .add_dimension(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(50.0, 0.0),
+            Point2D::new(25.0, -10.0),
+            true,
+            3.0,
+        )
+        .unwrap();
+    let exploded_dim = jdoc.explode_entities(&[dim_id]).unwrap();
+    assert!(exploded_dim.len() >= 4);
+    assert!(jdoc.undo());
+}
+
+
 

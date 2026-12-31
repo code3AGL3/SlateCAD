@@ -1,5 +1,7 @@
 package com.s25cad.state
 
+import com.s25cad.core.HatchBoundary
+import com.s25cad.core.HatchPattern
 import com.s25cad.core.Point2D
 
 enum class ToolGroup(val label: String) {
@@ -16,12 +18,22 @@ enum class XLineMode(val shortLabel: String) {
     ANGLE("A"),
 }
 
+enum class HatchPickMode(val shortLabel: String) {
+    PICK_POINT("Pick Pt"),
+    SELECT_OBJECT("Select Obj"),
+}
+
+enum class ArrayMode(val shortLabel: String) {
+    RECTANGULAR("Rect"),
+    POLAR("Polar"),
+}
+
 enum class DraftingTool(
     val label: String,
     val group: ToolGroup,
     val shortHint: String,
 ) {
-    SELECT("Select", ToolGroup.SELECT, "Tap entity with S Pen to select"),
+    SELECT("Select", ToolGroup.SELECT, "Tap entity to select"),
 
     // Draw tools
     LINE("Line", ToolGroup.DRAW, "Tap start point"),
@@ -35,17 +47,25 @@ enum class DraftingTool(
     SPLINE("Spline", ToolGroup.DRAW, "Tap fit points · Enter to finish"),
     ELLIPSE("Ellipse", ToolGroup.DRAW, "Tap center point"),
     POINT("Point", ToolGroup.DRAW, "Tap location to place point"),
+    HATCH("Hatch", ToolGroup.DRAW, "Pick internal point or select closed object"),
     TEXT("Text", ToolGroup.DRAW, "Tap insertion point"),
 
-    // Modify tools
+    // Modify tools (all 17 classic AutoCAD Modify rail items wired)
     MOVE("Move", ToolGroup.MODIFY, "Select entity or tap base point"),
     COPY("Copy", ToolGroup.MODIFY, "Select entity or tap base point"),
     ROTATE("Rotate", ToolGroup.MODIFY, "Tap pivot center"),
     MIRROR("Mirror", ToolGroup.MODIFY, "Tap first mirror axis point"),
     OFFSET("Offset", ToolGroup.MODIFY, "Tap entity to offset"),
+    ARRAY("Array", ToolGroup.MODIFY, "Select entity, configure array, Apply"),
+    SCALE("Scale", ToolGroup.MODIFY, "Select entity, tap base point, enter factor"),
+    STRETCH("Stretch", ToolGroup.MODIFY, "Tap/drag two corners for crossing box"),
     TRIM("Trim", ToolGroup.MODIFY, "Tap segment to trim"),
     EXTEND("Extend", ToolGroup.MODIFY, "Tap line near end to extend"),
+    BREAK("Break", ToolGroup.MODIFY, "Tap entity at first break point"),
+    JOIN("Join", ToolGroup.MODIFY, "Tap touching/collinear entities, then Join"),
+    CHAMFER("Chamfer", ToolGroup.MODIFY, "Tap first line"),
     FILLET("Fillet", ToolGroup.MODIFY, "Tap first line"),
+    EXPLODE("Explode", ToolGroup.MODIFY, "Tap composite entity to explode"),
     ERASE("Erase", ToolGroup.MODIFY, "Tap entity to erase"),
 
     // Annotate tools
@@ -59,6 +79,18 @@ enum class NumericInputMode(val label: String, val unitSuffix: String) {
     ANGLE("Angle", "°"),
     OFFSET_DIST("Offset", ""),
     FILLET_RADIUS("Fillet R", ""),
+    CHAMFER_DIST1("Dist 1", ""),
+    CHAMFER_DIST2("Dist 2", ""),
+    SCALE_FACTOR("Scale Factor", "×"),
+    SCALE_REF_LEN("New Ref Len", ""),
+    HATCH_SCALE("Hatch Scale", "×"),
+    HATCH_ANGLE("Hatch Angle", "°"),
+    ARRAY_ROWS("Rows", ""),
+    ARRAY_COLS("Cols", ""),
+    ARRAY_ROW_SPACING("Row Spacing", ""),
+    ARRAY_COL_SPACING("Col Spacing", ""),
+    ARRAY_ITEMS("Items", ""),
+    ARRAY_FILL_ANGLE("Fill Angle", "°"),
     POLYGON_SIDES("Sides", ""),
     MINOR_RADIUS("Minor R", ""),
     REVCLOUD_ARC_LEN("Arc Len", ""),
@@ -82,6 +114,28 @@ data class ActiveCommandState(
     val lockedAngleDeg: Double? = null,
     val offsetDistance: Double = 10.0,
     val filletRadius: Double = 0.0,
+    val chamferDist1: Double = 2.0,
+    val chamferDist2: Double = 2.0,
+    val breakAtSinglePoint: Boolean = false,
+    val scaleFactor: Double = 1.5,
+    val scaleReferenceMode: Boolean = false,
+    val scaleRefLength: Double? = null,
+    val stretchCorner1: Point2D? = null,
+    val stretchCorner2: Point2D? = null,
+    val arrayMode: ArrayMode = ArrayMode.RECTANGULAR,
+    val arrayRows: Int = 2,
+    val arrayCols: Int = 3,
+    val arrayRowSpacing: Double = 20.0,
+    val arrayColSpacing: Double = 20.0,
+    val arrayPolarCenter: Point2D? = null,
+    val arrayPolarItems: Int = 6,
+    val arrayPolarFillDeg: Double = 360.0,
+    val arrayPolarRotate: Boolean = true,
+    val hatchPickMode: HatchPickMode = HatchPickMode.PICK_POINT,
+    val hatchPattern: HatchPattern = HatchPattern.ANSI31,
+    val hatchScale: Double = 1.0,
+    val hatchAngleDeg: Double = 0.0,
+    val hatchPreview: HatchBoundary? = null,
     val xlineMode: XLineMode = XLineMode.TWO_POINT,
     val xlineAngleDeg: Double = 0.0,
     val polygonSides: Int = 6,

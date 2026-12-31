@@ -24,19 +24,46 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.s25cad.core.HatchPattern
 import com.s25cad.state.ActiveCommandState
+import com.s25cad.state.ArrayMode
 import com.s25cad.state.DraftingTool
+import com.s25cad.state.HatchPickMode
 import com.s25cad.state.NumericInputMode
 import com.s25cad.state.XLineMode
 import com.s25cad.ui.theme.CadColors
 
+fun HatchPattern.shortLabel(): String = when (this) {
+    HatchPattern.SOLID -> "SOLID"
+    HatchPattern.ANSI31 -> "ANSI31"
+    HatchPattern.ANSI37 -> "ANSI37"
+    HatchPattern.CROSS -> "CROSS"
+    HatchPattern.DASH -> "DASH"
+    HatchPattern.DOTS -> "DOTS"
+    HatchPattern.BRICK -> "BRICK"
+    HatchPattern.CONCRETE -> "CONCRETE"
+}
+
 @Composable
 fun NumericInputChipBar(
     command: ActiveCommandState,
+    selectedCount: UInt,
     onOpenMode: (NumericInputMode) -> Unit,
     onSetXLineMode: (XLineMode) -> Unit,
     onSetPolygonSides: (Int) -> Unit,
     onTogglePolygonCircumscribed: () -> Unit,
+    onSetHatchPickMode: (HatchPickMode) -> Unit,
+    onSetHatchPattern: (HatchPattern) -> Unit,
+    onApplyHatch: () -> Unit,
+    onCancelHatch: () -> Unit,
+    onToggleBreakAtSinglePoint: () -> Unit,
+    onToggleScaleRefMode: () -> Unit,
+    onApplyScale: () -> Unit,
+    onSetArrayMode: (ArrayMode) -> Unit,
+    onToggleArrayPolarRotate: () -> Unit,
+    onApplyArray: () -> Unit,
+    onApplyJoin: () -> Unit,
+    onClearStretch: () -> Unit,
     onConfirmCommand: () -> Unit,
     onCloseCurve: () -> Unit,
     modifier: Modifier = Modifier,
@@ -47,12 +74,19 @@ fun NumericInputChipBar(
         DraftingTool.CIRCLE,
         DraftingTool.OFFSET,
         DraftingTool.FILLET,
+        DraftingTool.CHAMFER,
+        DraftingTool.BREAK,
+        DraftingTool.SCALE,
+        DraftingTool.STRETCH,
+        DraftingTool.ARRAY,
+        DraftingTool.JOIN,
         DraftingTool.ROTATE,
         DraftingTool.XLINE,
         DraftingTool.POLYGON,
         DraftingTool.ELLIPSE,
         DraftingTool.SPLINE,
         DraftingTool.REVCLOUD,
+        DraftingTool.HATCH,
     )
     if (!hasContent) return
 
@@ -80,6 +114,28 @@ fun NumericInputChipBar(
                     }
                     if (command.tool == DraftingTool.POLYLINE && command.points.size >= 3) {
                         QuickChip("Close", onClick = onCloseCurve)
+                    }
+                }
+                DraftingTool.HATCH -> {
+                    HatchPickMode.entries.forEach { m ->
+                        QuickChip(m.shortLabel, selected = command.hatchPickMode == m) {
+                            onSetHatchPickMode(m)
+                        }
+                    }
+                    HatchPattern.entries.forEach { p ->
+                        QuickChip(p.shortLabel(), selected = command.hatchPattern == p) {
+                            onSetHatchPattern(p)
+                        }
+                    }
+                    QuickChip("S: ${"%.2f".format(command.hatchScale)}") {
+                        onOpenMode(NumericInputMode.HATCH_SCALE)
+                    }
+                    QuickChip("∠${"%.0f".format(command.hatchAngleDeg)}°") {
+                        onOpenMode(NumericInputMode.HATCH_ANGLE)
+                    }
+                    if (command.hatchPreview != null) {
+                        QuickChip("Apply", selected = true, onClick = onApplyHatch)
+                        QuickChip("Cancel", onClick = onCancelHatch)
                     }
                 }
                 DraftingTool.XLINE -> {
@@ -152,6 +208,65 @@ fun NumericInputChipBar(
                 DraftingTool.FILLET -> {
                     QuickChip("Fillet R: ${"%.2f".format(command.filletRadius)}") {
                         onOpenMode(NumericInputMode.FILLET_RADIUS)
+                    }
+                }
+                DraftingTool.CHAMFER -> {
+                    QuickChip("D1: ${"%.2f".format(command.chamferDist1)}") {
+                        onOpenMode(NumericInputMode.CHAMFER_DIST1)
+                    }
+                    QuickChip("D2: ${"%.2f".format(command.chamferDist2)}") {
+                        onOpenMode(NumericInputMode.CHAMFER_DIST2)
+                    }
+                }
+                DraftingTool.BREAK -> {
+                    QuickChip(
+                        if (command.breakAtSinglePoint) "Mode: At Pt" else "Mode: 2-Pt",
+                        selected = true,
+                        onClick = onToggleBreakAtSinglePoint,
+                    )
+                }
+                DraftingTool.SCALE -> {
+                    QuickChip("Factor: ${"%.2f".format(command.scaleFactor)}×") {
+                        onOpenMode(NumericInputMode.SCALE_FACTOR)
+                    }
+                    QuickChip("Ref (R)", selected = command.scaleReferenceMode, onClick = onToggleScaleRefMode)
+                    if (selectedCount > 0u && command.points.isNotEmpty()) {
+                        QuickChip("Apply", selected = true, onClick = onApplyScale)
+                    }
+                }
+                DraftingTool.STRETCH -> {
+                    QuickChip(
+                        if (command.stretchCorner2 != null) "Box Ready" else "Crossing Box",
+                        selected = command.stretchCorner2 != null,
+                    ) { }
+                    if (command.stretchCorner1 != null) {
+                        QuickChip("Reset Box", onClick = onClearStretch)
+                    }
+                }
+                DraftingTool.ARRAY -> {
+                    ArrayMode.entries.forEach { m ->
+                        QuickChip(m.shortLabel, selected = command.arrayMode == m) {
+                            onSetArrayMode(m)
+                        }
+                    }
+                    if (command.arrayMode == ArrayMode.RECTANGULAR) {
+                        QuickChip("R:${command.arrayRows}") { onOpenMode(NumericInputMode.ARRAY_ROWS) }
+                        QuickChip("C:${command.arrayCols}") { onOpenMode(NumericInputMode.ARRAY_COLS) }
+                        QuickChip("dY:${"%.1f".format(command.arrayRowSpacing)}") { onOpenMode(NumericInputMode.ARRAY_ROW_SPACING) }
+                        QuickChip("dX:${"%.1f".format(command.arrayColSpacing)}") { onOpenMode(NumericInputMode.ARRAY_COL_SPACING) }
+                    } else {
+                        QuickChip("Items:${command.arrayPolarItems}") { onOpenMode(NumericInputMode.ARRAY_ITEMS) }
+                        QuickChip("Fill:${"%.0f".format(command.arrayPolarFillDeg)}°") { onOpenMode(NumericInputMode.ARRAY_FILL_ANGLE) }
+                        QuickChip(if (command.arrayPolarRotate) "Rot: ON" else "Rot: OFF", selected = command.arrayPolarRotate, onClick = onToggleArrayPolarRotate)
+                    }
+                    if (selectedCount > 0u) {
+                        QuickChip("Apply", selected = true, onClick = onApplyArray)
+                    }
+                }
+                DraftingTool.JOIN -> {
+                    QuickChip("Selected: $selectedCount") { }
+                    if (selectedCount >= 2u) {
+                        QuickChip("Join", selected = true, onClick = onApplyJoin)
                     }
                 }
                 DraftingTool.ROTATE -> {

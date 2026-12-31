@@ -2,9 +2,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use acadrust::entities::{
-    AttachmentPoint, Dimension as AcadDimension, DimensionAligned, DimensionBase, DimensionLinear,
-    Ellipse as AcadEllipse, EntityCommon, LwVertex, Point as AcadPoint, Spline as AcadSpline,
-    TextHorizontalAlignment, TextVerticalAlignment, XLine as AcadXLine,
+    AttachmentPoint, BoundaryEdge, BoundaryPath, Dimension as AcadDimension, DimensionAligned,
+    DimensionBase, DimensionLinear, Ellipse as AcadEllipse, EntityCommon, Hatch as AcadHatch,
+    HatchPattern as AcadHatchPattern, HatchPatternLine, HatchPatternType, LwVertex,
+    Point as AcadPoint, PolylineEdge, Spline as AcadSpline, TextHorizontalAlignment,
+    TextVerticalAlignment, XLine as AcadXLine,
 };
 use acadrust::tables::{LineType, LineTypeElement};
 use acadrust::{
@@ -17,6 +19,7 @@ use crate::entity::{
     CachedDimSegment, CachedDimText, DimensionBlockCache, Entity2D, EntityGeometry,
 };
 use crate::geometry;
+use crate::hatch::HatchPattern;
 use crate::layer::{Layer, LineTypeKind};
 use crate::mtext;
 use crate::types::{CadError, CadFileVersion, Point2D};
@@ -1059,8 +1062,134 @@ fn convert_basic_entity<'a>(
                 },
             ))
         }
+        EntityType::Hatch(h) => {
+            let mut loops: Vec<(bool, f64, Vec<Point2D>)> = Vec::new();
+            for path in &h.paths {
+                let pts = sample_hatch_boundary_path(path, xf);
+                if pts.len() >= 3 {
+                    let area = crate::hatch::signed_area(&pts).abs();
+                    if area > 1e-6 {
+                        loops.push((path.flags.is_external(), area, pts));
+                    }
+                }
+            }
+            if loops.is_empty() {
+                return None;
+            }
+            // Prefer explicit external loop with largest area; otherwise largest loop overall.
+            loops.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+            });
+            let outer_loop = loops.remove(0).2;
+            let islands: Vec<Vec<Point2D>> = loops.into_iter().map(|(_, _, pts)| pts).collect();
+            let pattern = HatchPattern::from_acad_name(&h.pattern.name, h.is_solid);
+            let scale = if h.pattern_scale.is_finite() && h.pattern_scale > 1e-5 {
+                h.pattern_scale
+            } else {
+                1.0
+            };
+            let angle_deg = if h.pattern_angle.is_finite() {
+                h.pattern_angle.to_degrees().rem_euclid(360.0)
+            } else {
+                0.0
+            };
+            let (layer, col, lw, lt) = resolve_style(
+                h.common.layer.as_str(),
+                h.common.color,
+                h.common.line_weight,
+                h.common.linetype.as_str(),
+            );
+            Some((
+                layer,
+                col,
+                lw,
+                lt,
+                EntityGeometry::Hatch {
+                    outer_loop,
+                    islands,
+                    pattern,
+                    scale,
+                    angle_deg,
+                },
+            ))
+        }
         _ => None,
     }
+}
+
+fn sample_hatch_boundary_path(path: &BoundaryPath, xf: &Transform2D) -> Vec<Point2D> {
+    let mut pts: Vec<Point2D> = Vec::new();
+    let push_pt = |out: &mut Vec<Point2D>, p: Point2D| {
+        if p.is_finite() && out.last().is_none_or(|prev| prev.dist(p) > 1e-5) {
+            out.push(p);
+        }
+    };
+    for edge in &path.edges {
+        match edge {
+            BoundaryEdge::Polyline(pe) => {
+                for v in &pe.vertices {
+                    push_pt(&mut pts, xf.apply_pt(v.x, v.y));
+                }
+            }
+            BoundaryEdge::Line(le) => {
+                push_pt(&mut pts, xf.apply_pt(le.start.x, le.start.y));
+                push_pt(&mut pts, xf.apply_pt(le.end.x, le.end.y));
+            }
+            BoundaryEdge::CircularArc(ae) => {
+                let mut sa = ae.start_angle;
+                let mut ea = ae.end_angle;
+                if !ae.counter_clockwise {
+                    std::mem::swap(&mut sa, &mut ea);
+                    sa = -sa;
+                    ea = -ea;
+                }
+                let sweep = geometry::ccw_sweep(sa, ea);
+                let steps = ((sweep / (std::f64::consts::PI / 12.0)).ceil() as usize).clamp(4, 48);
+                for i in 0..=steps {
+                    let a = sa + sweep * (i as f64) / (steps as f64);
+                    let x = ae.center.x + ae.radius * a.cos();
+                    let y = ae.center.y + ae.radius * a.sin();
+                    push_pt(&mut pts, xf.apply_pt(x, y));
+                }
+            }
+            BoundaryEdge::EllipticArc(ee) => {
+                let mut sa = ee.start_angle;
+                let mut ea = ee.end_angle;
+                if !ee.counter_clockwise {
+                    std::mem::swap(&mut sa, &mut ea);
+                    sa = -sa;
+                    ea = -ea;
+                }
+                let sweep = geometry::ccw_sweep(sa, ea);
+                let c = Point2D::new(ee.center.x, ee.center.y);
+                let maj = Point2D::new(ee.major_axis_endpoint.x, ee.major_axis_endpoint.y);
+                let steps = 24usize;
+                for i in 0..=steps {
+                    let t = sa + sweep * (i as f64) / (steps as f64);
+                    let p = geometry::ellipse_point(c, maj, ee.minor_axis_ratio, t);
+                    push_pt(&mut pts, xf.apply_pt(p.x, p.y));
+                }
+            }
+            BoundaryEdge::Spline(se) => {
+                let raw = if se.fit_points.len() >= 2 {
+                    &se.fit_points
+                } else {
+                    &se.control_points
+                        .iter()
+                        .map(|v| Vector2::new(v.x, v.y))
+                        .collect::<Vec<_>>()
+                };
+                for v in raw {
+                    push_pt(&mut pts, xf.apply_pt(v.x, v.y));
+                }
+            }
+        }
+    }
+    if pts.len() >= 2 && pts.first().unwrap().dist(*pts.last().unwrap()) <= 1e-5 {
+        pts.pop();
+    }
+    pts
 }
 
 fn color_override_opt(c: Color) -> Option<u32> {
@@ -1396,6 +1525,75 @@ pub fn write_cad_file(
                 }
                 apply_common(&mut sp.common, e);
                 EntityType::Spline(sp)
+            }
+            EntityGeometry::Hatch {
+                outer_loop,
+                islands,
+                pattern,
+                scale,
+                angle_deg,
+            } => {
+                let mut h = if *pattern == HatchPattern::Solid {
+                    AcadHatch::solid()
+                } else {
+                    let mut pat = AcadHatchPattern::new(pattern.as_acad_name());
+                    let ang = angle_deg.to_radians();
+                    let s = scale.max(0.001);
+                    let mut pl = HatchPatternLine {
+                        angle: ang + std::f64::consts::FRAC_PI_4,
+                        base_point: Vector2::ZERO,
+                        offset: Vector2::new(
+                            -(ang + std::f64::consts::FRAC_PI_4).sin() * 3.175 * s,
+                            (ang + std::f64::consts::FRAC_PI_4).cos() * 3.175 * s,
+                        ),
+                        dash_lengths: Vec::new(),
+                    };
+                    if *pattern == HatchPattern::Cross || *pattern == HatchPattern::Ansi37 {
+                        let a2 = if *pattern == HatchPattern::Cross {
+                            ang
+                        } else {
+                            ang + 3.0 * std::f64::consts::FRAC_PI_4
+                        };
+                        let sp_len = if *pattern == HatchPattern::Cross { 5.0 * s } else { 3.175 * s };
+                        pl.angle = a2;
+                        pl.offset = Vector2::new(-a2.sin() * sp_len, a2.cos() * sp_len);
+                        pat.add_line(pl.clone());
+                        let a3 = a2 + std::f64::consts::FRAC_PI_2;
+                        pat.add_line(HatchPatternLine {
+                            angle: a3,
+                            base_point: Vector2::ZERO,
+                            offset: Vector2::new(-a3.sin() * sp_len, a3.cos() * sp_len),
+                            dash_lengths: Vec::new(),
+                        });
+                    } else {
+                        pat.add_line(pl);
+                    }
+                    let mut hp = AcadHatch::with_pattern(pat);
+                    hp.pattern_type = HatchPatternType::Predefined;
+                    hp.pattern_scale = s;
+                    hp.pattern_angle = ang;
+                    hp
+                };
+                if outer_loop.len() >= 3 {
+                    let mut outer_path = BoundaryPath::external();
+                    outer_path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+                        outer_loop.iter().map(|p| Vector2::new(p.x, p.y)).collect(),
+                        true,
+                    )));
+                    h.add_path(outer_path);
+                }
+                for hole in islands {
+                    if hole.len() >= 3 {
+                        let mut hole_path = BoundaryPath::new();
+                        hole_path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+                            hole.iter().map(|p| Vector2::new(p.x, p.y)).collect(),
+                            true,
+                        )));
+                        h.add_path(hole_path);
+                    }
+                }
+                apply_common(&mut h.common, e);
+                EntityType::Hatch(Box::new(h))
             }
         };
         doc.add_entity(acad_ent).map_err(|err| CadError::Format {

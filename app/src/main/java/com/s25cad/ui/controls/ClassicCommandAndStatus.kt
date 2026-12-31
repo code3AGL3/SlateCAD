@@ -60,10 +60,13 @@ fun ClassicCommandAndStatus(
     showGrid: Boolean,
     orthoEnabled: Boolean,
     osnapEnabled: Boolean,
+    fingerDrawEnabled: Boolean,
+    isSPenOut: Boolean,
     onSubmitCommand: (String) -> Unit,
     onToggleGrid: () -> Unit,
     onToggleOrtho: () -> Unit,
     onToggleOsnap: () -> Unit,
+    onToggleFingerDraw: () -> Unit,
     onComingSoon: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -226,6 +229,26 @@ fun ClassicCommandAndStatus(
             StatusToggleButton("OTRACK", "Object Snap Tracking — Coming soon", active = false, placeholder = true) { onComingSoon("OTRACK") }
             StatusToggleButton("DYN", "Dynamic Input — Coming soon", active = false, placeholder = true) { onComingSoon("DYN") }
             StatusToggleButton("LWT", "Lineweight Display — Coming soon", active = false, placeholder = true) { onComingSoon("LWT") }
+            val fingerLocked = fingerDrawEnabled && isSPenOut
+            val fingerActive = fingerDrawEnabled && !isSPenOut
+            val fingerLabel = when {
+                fingerLocked -> "PEN OUT"
+                fingerActive -> "FINGER ON"
+                else -> "FINGER"
+            }
+            val fingerTooltip = when {
+                fingerLocked -> "S Pen detached — dock pen to draw with finger"
+                fingerActive -> "Finger Drawing ON (2-finger pan/zoom)"
+                else -> "Enable Finger Drawing Mode"
+            }
+            StatusToggleButton(
+                label = fingerLabel,
+                tooltip = fingerTooltip,
+                active = fingerActive,
+                placeholder = false,
+                amberLocked = fingerLocked,
+                onClick = onToggleFingerDraw,
+            )
         }
     }
 }
@@ -236,25 +259,42 @@ private fun StatusToggleButton(
     tooltip: String,
     active: Boolean,
     placeholder: Boolean,
+    amberLocked: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val fgColor = when {
+        amberLocked -> CadColors.AccentAmber
+        active -> CadColors.AccentCyan
+        else -> CadColors.TextPrimary
+    }
+    val borderColor = when {
+        amberLocked -> CadColors.AccentAmber.copy(alpha = 0.7f)
+        active -> CadColors.AccentCyan
+        else -> CadColors.Hairline
+    }
     HoverableToolButton(
         tooltip = tooltip,
         placement = TooltipPlacement.ABOVE,
         active = active,
-        dimmed = placeholder,
+        dimmed = placeholder || amberLocked,
         cornerRadiusDp = 2,
         onClick = onClick,
         modifier = Modifier
             .height(20.dp)
-            .background(if (active) Color.Transparent else CadColors.VoidBlack.copy(alpha = 0.55f))
-            .border(0.75.dp, if (active) CadColors.AccentCyan else CadColors.Hairline),
+            .background(
+                when {
+                    amberLocked -> CadColors.AccentAmber.copy(alpha = 0.14f)
+                    active -> Color.Transparent
+                    else -> CadColors.VoidBlack.copy(alpha = 0.55f)
+                },
+            )
+            .border(0.75.dp, borderColor),
     ) {
         Text(
             text = label,
-            color = if (active) CadColors.AccentCyan else CadColors.TextPrimary,
+            color = fgColor,
             fontSize = 9.5.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (active || amberLocked) FontWeight.Bold else FontWeight.Medium,
             fontFamily = FontFamily.Monospace,
             modifier = Modifier.padding(horizontal = 6.dp),
         )

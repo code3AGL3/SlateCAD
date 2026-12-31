@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::entity::{Entity2D, EntityGeometry, EntityId, EntityProperties};
 use crate::geometry;
+use crate::hatch::{self, FilledPolygon, HatchBoundary, HatchPattern};
 use crate::io_acad::{self, FileIoSummary};
 use crate::layer::{Layer, LineTypeKind};
 use crate::modify;
@@ -36,7 +37,7 @@ pub struct TextPrimitive {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct RenderBuffer {
     /// Flat array of world-space line segments: `[x1, y1, x2, y2, x1, y1, x2, y2, ...]`.
-    /// Circles, arcs, rectangles, polylines, ellipses, splines, XLines, and dimension lines are tessellated here in Rust.
+    /// Circles, arcs, rectangles, polylines, ellipses, splines, XLines, hatches, and dimension lines are tessellated here in Rust.
     pub segments: Vec<f32>,
     /// One packed ARGB color per line segment (`segments.len() / 4`).
     pub segment_colors: Vec<u32>,
@@ -56,6 +57,8 @@ pub struct RenderBuffer {
     pub point_entity_ids: Vec<u64>,
     /// Bit flag per point marker: `1` = selected, `0` = normal.
     pub point_selected: Vec<u8>,
+    /// Culled solid-fill hatch polygons (outer + island contours rendered via EVEN_ODD fill).
+    pub filled_polygons: Vec<FilledPolygon>,
     /// Culled text and dimension-value labels.
     pub texts: Vec<TextPrimitive>,
     /// Control grip points for currently selected entities (`[x, y, x, y, ...]`).
@@ -453,6 +456,89 @@ impl CadDocument2D {
             });
         }
         self.add_entity_geom(EntityGeometry::Spline { fit_points, closed })
+    }
+
+    pub fn add_hatch(
+        &mut self,
+        outer_loop: Vec<Point2D>,
+        islands: Vec<Vec<Point2D>>,
+        pattern: HatchPattern,
+        scale: f64,
+        angle_deg: f64,
+    ) -> Result<EntityId, CadError> {
+        if outer_loop.len() < 3 || outer_loop.iter().any(|p| !p.is_finite()) {
+            return Err(CadError::InvalidOperation {
+                reason: "Hatch outer boundary requires at least 3 finite points".into(),
+            });
+        }
+        let s = if scale.is_finite() && scale > 1e-4 { scale } else { 1.0 };
+        let a = if angle_deg.is_finite() {
+            angle_deg.rem_euclid(360.0)
+        } else {
+            0.0
+        };
+        self.add_entity_geom(EntityGeometry::Hatch {
+            outer_loop,
+            islands,
+            pattern,
+            scale: s,
+            angle_deg: a,
+        })
+    }
+
+    pub fn find_hatch_boundary_at(&self, pick_point: Point2D) -> Option<HatchBoundary> {
+        hatch::find_hatch_boundary_at(pick_point, &self.entities, &self.layers)
+    }
+
+    pub fn find_hatch_boundary_from_ids(&self, ids: &[EntityId]) -> Option<HatchBoundary> {
+        let ents: Vec<&Entity2D> = ids
+            .iter()
+            .filter_map(|id| self.entities.get(id))
+            .filter(|e| self.layers.get(&e.layer_id).is_some_and(|l| l.visible))
+            .collect();
+        hatch::boundary_from_selected_entities(&ents)
+    }
+
+    pub fn find_hatch_boundary_from_selected(&self) -> Option<HatchBoundary> {
+        let ids: Vec<EntityId> = self.selected_ids.iter().copied().collect();
+        self.find_hatch_boundary_from_ids(&ids)
+    }
+
+    pub fn update_hatch_properties(
+        &mut self,
+        entity_id: EntityId,
+        pattern: HatchPattern,
+        scale: f64,
+        angle_deg: f64,
+    ) -> Result<(), CadError> {
+        let before = self.ensure_entity_editable(entity_id)?.clone();
+        let mut after = before.clone();
+        if let EntityGeometry::Hatch {
+            pattern: p,
+            scale: s,
+            angle_deg: a,
+            ..
+        } = &mut after.geometry
+        {
+            *p = pattern;
+            if scale.is_finite() && scale > 1e-4 {
+                *s = scale;
+            }
+            if angle_deg.is_finite() {
+                *a = angle_deg.rem_euclid(360.0);
+            }
+        } else {
+            return Err(CadError::InvalidOperation {
+                reason: "Selected entity is not a Hatch".into(),
+            });
+        }
+        self.insert_entity_raw(after.clone());
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![before],
+            after: vec![after],
+        });
+        self.dirty = true;
+        Ok(())
     }
 
     // ---- Layers ----
@@ -943,6 +1029,24 @@ impl CadDocument2D {
                     }
                 }
             }
+            EntityGeometry::Hatch {
+                outer_loop,
+                islands,
+                ..
+            } => {
+                if let Some(first) = outer_loop.first().copied() {
+                    let dx = p1.x - first.x;
+                    let dy = p1.y - first.y;
+                    for pt in outer_loop.iter_mut() {
+                        *pt = pt.add(dx, dy);
+                    }
+                    for hole in islands.iter_mut() {
+                        for pt in hole.iter_mut() {
+                            *pt = pt.add(dx, dy);
+                        }
+                    }
+                }
+            }
         }
         self.insert_entity_raw(after.clone());
         self.undo_stack.push(UndoCommand::ReplaceEntities {
@@ -1291,6 +1395,346 @@ impl CadDocument2D {
         Ok(true)
     }
 
+    pub fn scale_entities(
+        &mut self,
+        ids: &[EntityId],
+        base: Point2D,
+        factor: f64,
+    ) -> Result<(), CadError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        if !factor.is_finite() || factor <= geometry::EPS {
+            return Err(CadError::InvalidOperation {
+                reason: "Scale factor must be greater than zero".into(),
+            });
+        }
+        let mut before = Vec::with_capacity(ids.len());
+        let mut after = Vec::with_capacity(ids.len());
+        for id in ids {
+            let e = self.ensure_entity_editable(*id)?.clone();
+            after.push(modify::scale_entity(&e, base, factor));
+            before.push(e);
+        }
+        for e in &after {
+            self.insert_entity_raw(e.clone());
+        }
+        self.undo_stack
+            .push(UndoCommand::ReplaceEntities { before, after });
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn stretch_in_window(
+        &mut self,
+        crossing: Bounds2D,
+        dx: f64,
+        dy: f64,
+    ) -> Result<u32, CadError> {
+        if !dx.is_finite() || !dy.is_finite() || (dx.abs() <= 1e-12 && dy.abs() <= 1e-12) {
+            return Ok(0);
+        }
+        let ids: Vec<EntityId> = self.entities.keys().copied().collect();
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        for id in ids {
+            let Some(e) = self.entities.get(&id).cloned() else {
+                continue;
+            };
+            let Some(layer) = self.layers.get(&e.layer_id) else {
+                continue;
+            };
+            if !layer.visible || layer.locked {
+                continue;
+            }
+            if let Some(stretched) = modify::stretch_entity(&e, crossing, dx, dy) {
+                before.push(e);
+                after.push(stretched);
+            }
+        }
+        let count = after.len() as u32;
+        if count > 0 {
+            for e in &after {
+                self.insert_entity_raw(e.clone());
+            }
+            self.undo_stack
+                .push(UndoCommand::ReplaceEntities { before, after });
+            self.dirty = true;
+        }
+        Ok(count)
+    }
+
+    pub fn array_rectangular(
+        &mut self,
+        ids: &[EntityId],
+        rows: u32,
+        cols: u32,
+        row_spacing: f64,
+        col_spacing: f64,
+    ) -> Result<Vec<EntityId>, CadError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let r_cnt = rows.clamp(1, 50);
+        let c_cnt = cols.clamp(1, 50);
+        let sources: Vec<Entity2D> = ids
+            .iter()
+            .filter_map(|id| self.entities.get(id).cloned())
+            .collect();
+        if sources.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut added = Vec::new();
+        let mut new_ids = Vec::new();
+        for r in 0..r_cnt {
+            for c in 0..c_cnt {
+                if r == 0 && c == 0 {
+                    continue;
+                }
+                let dx = (c as f64) * col_spacing;
+                let dy = (r as f64) * row_spacing;
+                for src in &sources {
+                    let mut copy = modify::translate_entity(src, dx, dy);
+                    copy.id = self.alloc_entity_id();
+                    new_ids.push(copy.id);
+                    added.push(copy);
+                }
+            }
+        }
+        for e in &added {
+            self.insert_entity_raw(e.clone());
+        }
+        if !added.is_empty() {
+            self.undo_stack.push(UndoCommand::AddEntities(added));
+            self.dirty = true;
+        }
+        Ok(new_ids)
+    }
+
+    pub fn array_polar(
+        &mut self,
+        ids: &[EntityId],
+        center: Point2D,
+        item_count: u32,
+        fill_angle_deg: f64,
+        rotate_items: bool,
+    ) -> Result<Vec<EntityId>, CadError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let count = item_count.clamp(2, 120);
+        let sources: Vec<Entity2D> = ids
+            .iter()
+            .filter_map(|id| self.entities.get(id).cloned())
+            .collect();
+        if sources.is_empty() {
+            return Ok(Vec::new());
+        }
+        let fill_rad = fill_angle_deg.to_radians();
+        let full_circle = (fill_angle_deg.abs() - 360.0).abs() < 1e-3;
+        let step = if full_circle {
+            fill_rad / (count as f64)
+        } else {
+            fill_rad / ((count - 1).max(1) as f64)
+        };
+        let mut added = Vec::new();
+        let mut new_ids = Vec::new();
+        for i in 1..count {
+            let ang = (i as f64) * step;
+            for src in &sources {
+                let mut copy = if rotate_items {
+                    modify::rotate_entity(src, center, ang)
+                } else {
+                    let g0 = src.grips().first().copied().unwrap_or(center);
+                    let g1 = geometry::rotate_point(g0, center, ang);
+                    modify::translate_entity(src, g1.x - g0.x, g1.y - g0.y)
+                };
+                copy.id = self.alloc_entity_id();
+                new_ids.push(copy.id);
+                added.push(copy);
+            }
+        }
+        for e in &added {
+            self.insert_entity_raw(e.clone());
+        }
+        if !added.is_empty() {
+            self.undo_stack.push(UndoCommand::AddEntities(added));
+            self.dirty = true;
+        }
+        Ok(new_ids)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn chamfer_lines(
+        &mut self,
+        id1: EntityId,
+        pick1: Point2D,
+        id2: EntityId,
+        pick2: Point2D,
+        dist1: f64,
+        dist2: f64,
+    ) -> Result<bool, CadError> {
+        if id1 == id2 {
+            return Ok(false);
+        }
+        let e1 = self.ensure_entity_editable(id1)?.clone();
+        let e2 = self.ensure_entity_editable(id2)?.clone();
+        let (a1, b1) = match e1.geometry {
+            EntityGeometry::Line { start, end } => (start, end),
+            _ => {
+                return Err(CadError::InvalidOperation {
+                    reason: "Chamfer requires two Line entities".into(),
+                });
+            }
+        };
+        let (a2, b2) = match e2.geometry {
+            EntityGeometry::Line { start, end } => (start, end),
+            _ => {
+                return Err(CadError::InvalidOperation {
+                    reason: "Chamfer requires two Line entities".into(),
+                });
+            }
+        };
+        let Some((ng1, ng2, bevel_opt)) =
+            modify::chamfer_two_lines(a1, b1, pick1, a2, b2, pick2, dist1, dist2)
+        else {
+            return Ok(false);
+        };
+        let mut after1 = e1.clone();
+        after1.geometry = ng1;
+        let mut after2 = e2.clone();
+        after2.geometry = ng2;
+        self.insert_entity_raw(after1.clone());
+        self.insert_entity_raw(after2.clone());
+        let mut after = vec![after1, after2];
+        if let Some(bevel_geom) = bevel_opt {
+            let bevel_id = self.alloc_entity_id();
+            let mut bevel_ent = Entity2D::new(bevel_id, e1.layer_id, bevel_geom);
+            bevel_ent.color_override = e1.color_override;
+            bevel_ent.lineweight_override = e1.lineweight_override;
+            bevel_ent.linetype_override = e1.linetype_override;
+            self.insert_entity_raw(bevel_ent.clone());
+            after.push(bevel_ent);
+        }
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![e1, e2],
+            after,
+        });
+        self.dirty = true;
+        Ok(true)
+    }
+
+    pub fn break_entity_at(
+        &mut self,
+        entity_id: EntityId,
+        p1: Point2D,
+        p2: Option<Point2D>,
+    ) -> Result<Vec<EntityId>, CadError> {
+        let target = self.ensure_entity_editable(entity_id)?.clone();
+        let Some(parts) = modify::break_entity(&target.geometry, p1, p2) else {
+            return Err(CadError::InvalidOperation {
+                reason: "Cannot break this entity at the specified point(s)".into(),
+            });
+        };
+        let removed = self.remove_entity_raw(entity_id).unwrap();
+        let mut added = Vec::with_capacity(parts.len());
+        let mut out_ids = Vec::with_capacity(parts.len());
+        for geom in parts {
+            let id = self.alloc_entity_id();
+            let mut e = Entity2D::new(id, target.layer_id, geom);
+            e.color_override = target.color_override;
+            e.lineweight_override = target.lineweight_override;
+            e.linetype_override = target.linetype_override;
+            out_ids.push(id);
+            self.insert_entity_raw(e.clone());
+            added.push(e);
+        }
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![removed],
+            after: added,
+        });
+        self.dirty = true;
+        Ok(out_ids)
+    }
+
+    pub fn join_entities_by_ids(
+        &mut self,
+        ids: &[EntityId],
+        tolerance: f64,
+    ) -> Result<EntityId, CadError> {
+        if ids.len() < 2 {
+            return Err(CadError::InvalidOperation {
+                reason: "Select at least 2 entities to join".into(),
+            });
+        }
+        let mut before = Vec::with_capacity(ids.len());
+        for id in ids {
+            before.push(self.ensure_entity_editable(*id)?.clone());
+        }
+        let Some(joined_geom) = modify::join_entities(&before, tolerance) else {
+            return Err(CadError::InvalidOperation {
+                reason: "Selected entities are not collinear or connected within tolerance".into(),
+            });
+        };
+        let first = before[0].clone();
+        for e in &before {
+            self.remove_entity_raw(e.id);
+        }
+        let new_id = self.alloc_entity_id();
+        let mut joined = Entity2D::new(new_id, first.layer_id, joined_geom);
+        joined.color_override = first.color_override;
+        joined.lineweight_override = first.lineweight_override;
+        joined.linetype_override = first.linetype_override;
+        self.insert_entity_raw(joined.clone());
+        self.selected_ids.clear();
+        self.selected_ids.insert(new_id);
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before,
+            after: vec![joined],
+        });
+        self.dirty = true;
+        Ok(new_id)
+    }
+
+    pub fn explode_entities(&mut self, ids: &[EntityId]) -> Result<Vec<EntityId>, CadError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        let mut new_ids = Vec::new();
+        for id in ids {
+            let e = self.ensure_entity_editable(*id)?.clone();
+            if let Some(parts) = modify::explode_entity(&e) {
+                before.push(e.clone());
+                for geom in parts {
+                    let nid = self.alloc_entity_id();
+                    let mut child = Entity2D::new(nid, e.layer_id, geom);
+                    child.color_override = e.color_override;
+                    child.lineweight_override = e.lineweight_override;
+                    child.linetype_override = e.linetype_override;
+                    new_ids.push(nid);
+                    after.push(child);
+                }
+            }
+        }
+        if before.is_empty() {
+            return Err(CadError::InvalidOperation {
+                reason: "No explodable entities selected (Polyline, Rectangle, Dimension, Hatch)".into(),
+            });
+        }
+        for e in &before {
+            self.remove_entity_raw(e.id);
+        }
+        for e in &after {
+            self.insert_entity_raw(e.clone());
+        }
+        self.undo_stack
+            .push(UndoCommand::ReplaceEntities { before, after });
+        self.dirty = true;
+        Ok(new_ids)
+    }
+
     // ---- Undo / Redo ----
 
     pub fn undo(&mut self) -> bool {
@@ -1447,6 +1891,7 @@ impl CadDocument2D {
         let mut point_colors: Vec<u32> = Vec::new();
         let mut point_entity_ids: Vec<u64> = Vec::new();
         let mut point_selected: Vec<u8> = Vec::new();
+        let mut filled_polygons: Vec<FilledPolygon> = Vec::new();
         let mut texts: Vec<TextPrimitive> = Vec::new();
         let mut selected_grips: Vec<f32> = Vec::new();
         let mut visible_entities = 0u32;
@@ -1876,6 +2321,58 @@ impl CadDocument2D {
                         );
                     }
                 }
+                EntityGeometry::Hatch {
+                    outer_loop,
+                    islands,
+                    pattern,
+                    scale,
+                    angle_deg,
+                } => {
+                    visible_entities += 1;
+                    if *pattern == HatchPattern::Solid {
+                        let outer_flat: Vec<f32> = outer_loop
+                            .iter()
+                            .flat_map(|p| [p.x as f32, p.y as f32])
+                            .collect();
+                        let hole_flats: Vec<Vec<f32>> = islands
+                            .iter()
+                            .map(|h| h.iter().flat_map(|p| [p.x as f32, p.y as f32]).collect())
+                            .collect();
+                        filled_polygons.push(FilledPolygon {
+                            entity_id: e.id,
+                            color_argb: color,
+                            selected: is_sel,
+                            outer: outer_flat,
+                            holes: hole_flats,
+                        });
+                    } else {
+                        let h_segs = hatch::generate_hatch_segments(
+                            outer_loop,
+                            islands,
+                            *pattern,
+                            *scale,
+                            *angle_deg,
+                        );
+                        let h_w = (width * 0.55).max(0.11);
+                        for (a, b) in h_segs {
+                            push_seg(
+                                a,
+                                b,
+                                color,
+                                h_w,
+                                LineTypeKind::Continuous.code(),
+                                e.id,
+                                sel_flag,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                            );
+                        }
+                    }
+                }
             }
         }
 
@@ -1890,6 +2387,7 @@ impl CadDocument2D {
             point_colors,
             point_entity_ids,
             point_selected,
+            filled_polygons,
             texts,
             selected_grips,
             total_entities: self.entities.len() as u32,

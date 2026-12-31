@@ -66,6 +66,9 @@ import kotlinx.coroutines.launch
 fun CadDraftingScreen(
     incomingExternalUri: Uri? = null,
     onConsumeExternalUri: () -> Unit = {},
+    isSPenOut: Boolean = false,
+    onStylusActivityDetected: () -> Unit = {},
+    onClearStylusFallback: () -> Unit = {},
     vm: CadViewModel = viewModel(),
 ) {
     val state by vm.uiState.collectAsState()
@@ -73,6 +76,15 @@ fun CadDraftingScreen(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
         configuration.screenHeightDp < 500
+    val canDrawWithFinger = state.fingerDrawEnabled && !isSPenOut
+
+    var prevPenOut by remember { mutableStateOf(isSPenOut) }
+    LaunchedEffect(isSPenOut, state.fingerDrawEnabled) {
+        if (isSPenOut && !prevPenOut && state.fingerDrawEnabled) {
+            vm.notifySPenDetachedWhileFingerDrawOn()
+        }
+        prevPenOut = isSPenOut
+    }
 
     var cleanScreen by remember { mutableStateOf(false) }
     var isMenuOpen by remember { mutableStateOf(false) }
@@ -280,6 +292,8 @@ fun CadDraftingScreen(
                         activeSnap = state.activeSnap,
                         units = state.stats.units,
                         showGrid = state.showGrid,
+                        canDrawWithFinger = canDrawWithFinger,
+                        onStylusActivityDetected = onStylusActivityDetected,
                         onViewportSized = vm::onViewportSized,
                         onPanBy = vm::panBy,
                         onPanAndZoomAt = vm::panAndZoomAt,
@@ -297,10 +311,23 @@ fun CadDraftingScreen(
                     // Floating tap-to-type numeric dimension chip & quick mode chips
                     NumericInputChipBar(
                         command = state.command,
+                        selectedCount = state.stats.selectedCount,
                         onOpenMode = vm::openNumericDialog,
                         onSetXLineMode = vm::setXLineMode,
                         onSetPolygonSides = vm::setPolygonSides,
                         onTogglePolygonCircumscribed = vm::togglePolygonCircumscribed,
+                        onSetHatchPickMode = vm::setHatchPickMode,
+                        onSetHatchPattern = vm::setHatchPattern,
+                        onApplyHatch = vm::applyHatch,
+                        onCancelHatch = vm::cancelHatch,
+                        onToggleBreakAtSinglePoint = vm::toggleBreakAtSinglePoint,
+                        onToggleScaleRefMode = vm::toggleScaleRefMode,
+                        onApplyScale = vm::applyScale,
+                        onSetArrayMode = vm::setArrayMode,
+                        onToggleArrayPolarRotate = vm::toggleArrayPolarRotate,
+                        onApplyArray = vm::applyArray,
+                        onApplyJoin = vm::applyJoin,
+                        onClearStretch = vm::clearStretchBox,
                         onConfirmCommand = vm::confirmCommand,
                         onCloseCurve = vm::closePolyline,
                         modifier = Modifier
@@ -352,10 +379,13 @@ fun CadDraftingScreen(
                 showGrid = state.showGrid,
                 orthoEnabled = state.stats.orthoEnabled,
                 osnapEnabled = state.stats.osnapEnabled,
+                fingerDrawEnabled = state.fingerDrawEnabled,
+                isSPenOut = isSPenOut,
                 onSubmitCommand = vm::submitCommandLineInput,
                 onToggleGrid = vm::toggleGrid,
                 onToggleOrtho = vm::toggleOrtho,
                 onToggleOsnap = vm::toggleOsnap,
+                onToggleFingerDraw = { vm.toggleFingerDraw(isSPenOut, onClearStylusFallback) },
                 onComingSoon = showComingSoon,
             )
         }
@@ -397,6 +427,7 @@ fun CadDraftingScreen(
             layers = state.layers,
             onUpdateStyle = vm::updateEntityStyle,
             onUpdateGeometry = vm::updateEntityGeometry,
+            onUpdateHatch = vm::updateHatchProperties,
             onErase = vm::eraseSelectedEntity,
             onDismiss = { vm.setPropertiesSheetOpen(false) },
         )
@@ -409,10 +440,13 @@ fun CadDraftingScreen(
             osnapMask = state.stats.osnapMask,
             exportVersion = state.exportVersion,
             radialPrimaryAction = state.radialPrimaryAction,
+            fingerDrawEnabled = state.fingerDrawEnabled,
+            isSPenOut = isSPenOut,
             onSetUnits = vm::setUnits,
             onToggleOsnapBit = vm::toggleOsnapFlag,
             onSetExportVersion = vm::setExportVersion,
             onSetRadialPrimaryAction = vm::setRadialPrimaryAction,
+            onToggleFingerDraw = { vm.toggleFingerDraw(isSPenOut, onClearStylusFallback) },
             onDismiss = { vm.setSettingsDialogOpen(false) },
         )
     }
@@ -430,6 +464,18 @@ fun CadDraftingScreen(
             }
             NumericInputMode.OFFSET_DIST -> state.command.offsetDistance.toString()
             NumericInputMode.FILLET_RADIUS -> state.command.filletRadius.toString()
+            NumericInputMode.CHAMFER_DIST1 -> state.command.chamferDist1.toString()
+            NumericInputMode.CHAMFER_DIST2 -> state.command.chamferDist2.toString()
+            NumericInputMode.SCALE_FACTOR -> state.command.scaleFactor.toString()
+            NumericInputMode.SCALE_REF_LEN -> state.command.scaleRefLength?.let { "%.2f".format(it) } ?: ""
+            NumericInputMode.HATCH_SCALE -> state.command.hatchScale.toString()
+            NumericInputMode.HATCH_ANGLE -> state.command.hatchAngleDeg.toString()
+            NumericInputMode.ARRAY_ROWS -> state.command.arrayRows.toString()
+            NumericInputMode.ARRAY_COLS -> state.command.arrayCols.toString()
+            NumericInputMode.ARRAY_ROW_SPACING -> state.command.arrayRowSpacing.toString()
+            NumericInputMode.ARRAY_COL_SPACING -> state.command.arrayColSpacing.toString()
+            NumericInputMode.ARRAY_ITEMS -> state.command.arrayPolarItems.toString()
+            NumericInputMode.ARRAY_FILL_ANGLE -> state.command.arrayPolarFillDeg.toString()
             NumericInputMode.POLYGON_SIDES -> state.command.polygonSides.toString()
             NumericInputMode.MINOR_RADIUS -> ""
             NumericInputMode.REVCLOUD_ARC_LEN -> state.command.revcloudArcLength?.toString() ?: ""
