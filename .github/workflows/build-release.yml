@@ -21,35 +21,64 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache compiled Rust outputs
+        id: rust-artifacts-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libcad_core.so
+            app/src/main/java/com/s25cad/core/cad_core.kt
+          key: cad-core-v1-${{ runner.os }}-arm64-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'cad_core/**', 'scripts/build_rust.sh') }}
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Set up Android SDK & NDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358"
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - name: Cache Android NDK
+        id: ndk-cache
+        if: steps.rust-artifacts-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.ANDROID_SDK_ROOT }}/ndk/${{ env.ANDROID_NDK_VERSION }}
+          key: android-ndk-${{ runner.os }}-${{ env.ANDROID_NDK_VERSION }}
+
+      - name: Install Android NDK
+        if: steps.rust-artifacts-cache.outputs.cache-hit != 'true' && steps.ndk-cache.outputs.cache-hit != 'true'
+        run: |
+          { yes || true; } | sdkmanager --install "ndk;${ANDROID_NDK_VERSION}"
 
       - name: Export ANDROID_NDK_HOME
+        if: steps.rust-artifacts-cache.outputs.cache-hit != 'true'
         run: |
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" >> $GITHUB_ENV
 
       - name: Install Rust toolchain
+        if: steps.rust-artifacts-cache.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
       - name: Cache Rust dependencies
+        if: steps.rust-artifacts-cache.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
 
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Install prebuilt cargo-ndk
+        if: steps.rust-artifacts-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk@4.1.2
 
       - name: Build Rust core & generate UniFFI bindings
+        if: steps.rust-artifacts-cache.outputs.cache-hit != 'true'
         run: |
           chmod +x scripts/build_rust.sh
           ./scripts/build_rust.sh release
