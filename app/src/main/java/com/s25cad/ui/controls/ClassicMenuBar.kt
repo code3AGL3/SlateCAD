@@ -1,0 +1,274 @@
+package com.s25cad.ui.controls
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.s25cad.R
+import com.s25cad.state.DraftingTool
+import com.s25cad.ui.theme.CadColors
+
+private val ClassicMenuNames = listOf(
+    "File", "Edit", "View", "Insert", "Format",
+    "Tools", "Draw", "Dimension", "Modify", "Window", "Help",
+)
+
+private data class MenuAction(
+    val label: String,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit,
+)
+
+/**
+ * AutoCAD 2007 Classic title bar (24dp squircle logo + "SlateCAD — [DrawingName]")
+ * and compact scrollable Menu Bar.
+ */
+@Composable
+fun ClassicTitleAndMenuBar(
+    documentName: String,
+    dirty: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    showGrid: Boolean,
+    orthoEnabled: Boolean,
+    osnapEnabled: Boolean,
+    onNew: () -> Unit,
+    onOpen: () -> Unit,
+    onSaveDxf: () -> Unit,
+    onSaveDwg: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onZoomExtents: () -> Unit,
+    onToggleGrid: () -> Unit,
+    onToggleOrtho: () -> Unit,
+    onToggleOsnap: () -> Unit,
+    onSelectTool: (DraftingTool) -> Unit,
+    onOpenLayers: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onComingSoon: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expandedMenu by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(CadColors.SurfaceDark)
+            .statusBarsPadding(),
+    ) {
+        // Window Title Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .background(CadColors.SurfaceElevated)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.app_logo),
+                contentDescription = "SlateCAD Logo",
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = "SlateCAD — [${if (dirty) "$documentName*" else documentName}]",
+                color = CadColors.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+
+        // Classic AutoCAD 2007 Menu Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .background(CadColors.SurfaceDark)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            ClassicMenuNames.forEach { menuName ->
+                Box {
+                    Text(
+                        text = menuName,
+                        color = if (expandedMenu == menuName) CadColors.AccentCyan else CadColors.TextPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clickable { expandedMenu = if (expandedMenu == menuName) null else menuName }
+                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                    )
+                    DropdownMenu(
+                        expanded = expandedMenu == menuName,
+                        onDismissRequest = { expandedMenu = null },
+                        modifier = Modifier.background(CadColors.SurfaceElevated),
+                    ) {
+                        val items = buildMenuActions(
+                            menuName = menuName,
+                            canUndo = canUndo,
+                            canRedo = canRedo,
+                            showGrid = showGrid,
+                            orthoEnabled = orthoEnabled,
+                            osnapEnabled = osnapEnabled,
+                            onNew = onNew,
+                            onOpen = onOpen,
+                            onSaveDxf = onSaveDxf,
+                            onSaveDwg = onSaveDwg,
+                            onUndo = onUndo,
+                            onRedo = onRedo,
+                            onZoomExtents = onZoomExtents,
+                            onToggleGrid = onToggleGrid,
+                            onToggleOrtho = onToggleOrtho,
+                            onToggleOsnap = onToggleOsnap,
+                            onSelectTool = onSelectTool,
+                            onOpenLayers = onOpenLayers,
+                            onOpenSettings = onOpenSettings,
+                            onComingSoon = onComingSoon,
+                        )
+                        items.forEach { action ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        action.label,
+                                        fontSize = 12.5.sp,
+                                        color = if (action.enabled) CadColors.TextPrimary else CadColors.TextSecondary,
+                                    )
+                                },
+                                enabled = action.enabled,
+                                onClick = {
+                                    expandedMenu = null
+                                    action.onClick()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+    }
+}
+
+private fun buildMenuActions(
+    menuName: String,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    showGrid: Boolean,
+    orthoEnabled: Boolean,
+    osnapEnabled: Boolean,
+    onNew: () -> Unit,
+    onOpen: () -> Unit,
+    onSaveDxf: () -> Unit,
+    onSaveDwg: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onZoomExtents: () -> Unit,
+    onToggleGrid: () -> Unit,
+    onToggleOrtho: () -> Unit,
+    onToggleOsnap: () -> Unit,
+    onSelectTool: (DraftingTool) -> Unit,
+    onOpenLayers: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onComingSoon: (String) -> Unit,
+): List<MenuAction> = when (menuName) {
+    "File" -> listOf(
+        MenuAction("New Drawing", onClick = onNew),
+        MenuAction("Open DXF / DWG...", onClick = onOpen),
+        MenuAction("Save As DXF (Safe Fallback)", onClick = onSaveDxf),
+        MenuAction("Export As DWG...", onClick = onSaveDwg),
+        MenuAction("Page Setup / Plot", onClick = { onComingSoon("Plot / Page Setup") }),
+    )
+    "Edit" -> listOf(
+        MenuAction("Undo", enabled = canUndo, onClick = onUndo),
+        MenuAction("Redo", enabled = canRedo, onClick = onRedo),
+        MenuAction("Cut / Copy Clipboard", onClick = { onComingSoon("Clipboard") }),
+    )
+    "View" -> listOf(
+        MenuAction("Zoom Extents", onClick = onZoomExtents),
+        MenuAction("Grid: ${if (showGrid) "ON" else "OFF"}", onClick = onToggleGrid),
+        MenuAction("Named Views", onClick = { onComingSoon("Named Views") }),
+    )
+    "Insert" -> listOf(
+        MenuAction("Block...", onClick = { onComingSoon("Block Insert") }),
+        MenuAction("Xref / Image", onClick = { onComingSoon("External Reference") }),
+    )
+    "Format" -> listOf(
+        MenuAction("Layers...", onClick = onOpenLayers),
+        MenuAction("Units & Drafting Settings...", onClick = onOpenSettings),
+        MenuAction("Text Style", onClick = { onComingSoon("Text Style") }),
+    )
+    "Tools" -> listOf(
+        MenuAction("Ortho Mode: ${if (orthoEnabled) "ON" else "OFF"}", onClick = onToggleOrtho),
+        MenuAction("Object Snap: ${if (osnapEnabled) "ON" else "OFF"}", onClick = onToggleOsnap),
+        MenuAction("Drafting Settings...", onClick = onOpenSettings),
+        MenuAction("Inquiry / Measure", onClick = { onComingSoon("Inquiry / Measure") }),
+    )
+    "Draw" -> listOf(
+        MenuAction("Line", onClick = { onSelectTool(DraftingTool.LINE) }),
+        MenuAction("Polyline", onClick = { onSelectTool(DraftingTool.POLYLINE) }),
+        MenuAction("Rectangle", onClick = { onSelectTool(DraftingTool.RECTANGLE) }),
+        MenuAction("Arc (3-Point)", onClick = { onSelectTool(DraftingTool.ARC) }),
+        MenuAction("Circle", onClick = { onSelectTool(DraftingTool.CIRCLE) }),
+        MenuAction("Text", onClick = { onSelectTool(DraftingTool.TEXT) }),
+        MenuAction("Hatch / Spline / Ellipse", onClick = { onComingSoon("Hatch / Spline / Ellipse") }),
+    )
+    "Dimension" -> listOf(
+        MenuAction("Linear Dimension", onClick = { onSelectTool(DraftingTool.DIM_LINEAR) }),
+        MenuAction("Aligned Dimension", onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) }),
+        MenuAction("Radius / Diameter", onClick = { onComingSoon("Radial Dimension") }),
+    )
+    "Modify" -> listOf(
+        MenuAction("Select / Escape", onClick = { onSelectTool(DraftingTool.SELECT) }),
+        MenuAction("Erase", onClick = { onSelectTool(DraftingTool.ERASE) }),
+        MenuAction("Copy", onClick = { onSelectTool(DraftingTool.COPY) }),
+        MenuAction("Mirror", onClick = { onSelectTool(DraftingTool.MIRROR) }),
+        MenuAction("Offset", onClick = { onSelectTool(DraftingTool.OFFSET) }),
+        MenuAction("Move", onClick = { onSelectTool(DraftingTool.MOVE) }),
+        MenuAction("Rotate", onClick = { onSelectTool(DraftingTool.ROTATE) }),
+        MenuAction("Trim", onClick = { onSelectTool(DraftingTool.TRIM) }),
+        MenuAction("Extend", onClick = { onSelectTool(DraftingTool.EXTEND) }),
+        MenuAction("Fillet", onClick = { onSelectTool(DraftingTool.FILLET) }),
+    )
+    "Window" -> listOf(
+        MenuAction("Tile / Cascade", onClick = { onComingSoon("Multi-Document Windows") }),
+    )
+    else -> listOf(
+        MenuAction("SlateCAD 2D · Rust + Compose", onClick = { onComingSoon("About / Help") }),
+    )
+}

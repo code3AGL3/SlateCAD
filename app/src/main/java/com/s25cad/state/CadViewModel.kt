@@ -50,7 +50,7 @@ data class CadUiState(
     val command: ActiveCommandState = ActiveCommandState(),
     val activeSnap: SnapResult? = null,
     val selectedProps: EntityProperties? = null,
-    val activeDocumentName: String = "Untitled",
+    val activeDocumentName: String = "Drawing1.dwg",
     val activeDocumentIsDwg: Boolean = false,
     val showLayersSheet: Boolean = false,
     val showPropertiesSheet: Boolean = false,
@@ -62,7 +62,9 @@ data class CadUiState(
     val statusMessage: String? = null,
     val isBusy: Boolean = false,
     val exportVersion: CadFileVersion = CadFileVersion.R2018,
-    val snapGridEnabled: Boolean = false,
+    val showGrid: Boolean = true,
+    val hoverWorldCoords: Point2D? = null,
+    val commandPromptHistory: String = "Command:",
 )
 
 class CadViewModel(application: Application) : AndroidViewModel(application) {
@@ -560,6 +562,109 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         refreshStatsAndLayers()
     }
 
+    fun toggleGrid() {
+        val next = !_uiState.value.showGrid
+        _uiState.update {
+            it.copy(
+                showGrid = next,
+                statusMessage = if (next) "GRID ON" else "GRID OFF",
+                commandPromptHistory = if (next) "GRID: <On>" else "GRID: <Off>",
+            )
+        }
+    }
+
+    fun onHoverCoordsChanged(pt: Point2D?) {
+        _uiState.update { it.copy(hoverWorldCoords = pt) }
+    }
+
+    fun showComingSoon(feature: String) {
+        _uiState.update {
+            it.copy(
+                statusMessage = "$feature — Coming soon",
+                commandPromptHistory = "Command: $feature (coming soon)",
+            )
+        }
+    }
+
+    /** Parse AutoCAD-style command line entries: tool aliases, coordinates (x,y), or numeric values. */
+    fun submitCommandLineInput(rawInput: String) {
+        val text = rawInput.trim()
+        if (text.isEmpty()) {
+            confirmCommand()
+            return
+        }
+        val lower = text.lowercase()
+        val state = _uiState.value
+
+        // 1. Exact 2D coordinate entry: "x,y"
+        val coordParts = text.split(",")
+        if (coordParts.size == 2) {
+            val x = coordParts[0].trim().toDoubleOrNull()
+            val y = coordParts[1].trim().toDoubleOrNull()
+            if (x != null && y != null && x.isFinite() && y.isFinite()) {
+                _uiState.update { it.copy(commandPromptHistory = "Point: $x, $y") }
+                onStylusCommit(Point2D(x, y))
+                return
+            }
+        }
+
+        // 2. Single numeric value for active tool (length/radius/offset/fillet/angle)
+        val num = text.toDoubleOrNull()
+        if (num != null && num.isFinite()) {
+            val mode = when (state.command.tool) {
+                DraftingTool.CIRCLE -> NumericInputMode.RADIUS
+                DraftingTool.OFFSET -> NumericInputMode.OFFSET_DIST
+                DraftingTool.FILLET -> NumericInputMode.FILLET_RADIUS
+                DraftingTool.ROTATE -> NumericInputMode.ANGLE
+                else -> NumericInputMode.LENGTH
+            }
+            applyNumericInput(mode, num)
+            _uiState.update { it.copy(commandPromptHistory = "${mode.label}: $num") }
+            return
+        }
+
+        // 3. Common AutoCAD command aliases
+        when (lower) {
+            "l", "line" -> selectTool(DraftingTool.LINE)
+            "pl", "pline", "polyline" -> selectTool(DraftingTool.POLYLINE)
+            "rec", "rect", "rectangle" -> selectTool(DraftingTool.RECTANGLE)
+            "c", "circle" -> {
+                if (state.command.tool == DraftingTool.POLYLINE && state.command.points.size >= 3) {
+                    closePolyline()
+                } else {
+                    selectTool(DraftingTool.CIRCLE)
+                }
+            }
+            "a", "arc" -> selectTool(DraftingTool.ARC)
+            "t", "text", "dt", "mtext" -> selectTool(DraftingTool.TEXT)
+            "m", "move" -> selectTool(DraftingTool.MOVE)
+            "co", "cp", "copy" -> selectTool(DraftingTool.COPY)
+            "ro", "rotate" -> selectTool(DraftingTool.ROTATE)
+            "mi", "mirror" -> selectTool(DraftingTool.MIRROR)
+            "o", "offset" -> selectTool(DraftingTool.OFFSET)
+            "tr", "trim" -> selectTool(DraftingTool.TRIM)
+            "ex", "extend" -> selectTool(DraftingTool.EXTEND)
+            "f", "fillet" -> selectTool(DraftingTool.FILLET)
+            "e", "erase", "del" -> selectTool(DraftingTool.ERASE)
+            "dim", "dli", "dimlin" -> selectTool(DraftingTool.DIM_LINEAR)
+            "dal", "dimaln" -> selectTool(DraftingTool.DIM_ALIGNED)
+            "u", "undo" -> undo()
+            "redo" -> redo()
+            "z", "ze", "fit" -> zoomExtents()
+            "grid" -> toggleGrid()
+            "ortho" -> toggleOrtho()
+            "osnap", "snap" -> toggleOsnap()
+            "la", "layer", "layers" -> setLayersSheetOpen(true)
+            "esc", "cancel" -> cancelCommand()
+            else -> _uiState.update {
+                it.copy(
+                    statusMessage = "Unknown command: $text",
+                    commandPromptHistory = "Unknown command \"$text\".",
+                )
+            }
+        }
+    }
+
     fun setUnits(units: UnitSystem) {
         engine.setUnits(units)
         refreshStatsAndLayers()
@@ -715,7 +820,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         engine.resetDocument()
         _uiState.update {
             it.copy(
-                activeDocumentName = "Untitled",
+                activeDocumentName = "Drawing1.dwg",
                 activeDocumentIsDwg = false,
                 command = ActiveCommandState(),
                 selectedProps = null,

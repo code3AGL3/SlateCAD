@@ -290,7 +290,7 @@ object DraftingOverlays {
         val anchorX = rawScreen.x.coerceIn(0f, size.width)
         val anchorY = rawScreen.y.coerceIn(0f, size.height)
         val hudLeft = (anchorX - boxW - 28f).coerceIn(14f, (size.width - boxW - 14f).coerceAtLeast(14f))
-        val hudTop = (anchorY - boxH - 46f).coerceIn(110f, (size.height - boxH - 14f).coerceAtLeast(110f))
+        val hudTop = (anchorY - boxH - 46f).coerceIn(14f, (size.height - boxH - 14f).coerceAtLeast(14f))
 
         nc.drawRoundRect(hudLeft, hudTop, hudLeft + boxW, hudTop + boxH, 12f, 12f, hudBgPaint)
         nc.drawRoundRect(hudLeft, hudTop, hudLeft + boxW, hudTop + boxH, 12f, 12f, hudBorderPaint)
@@ -298,6 +298,81 @@ object DraftingOverlays {
         if (metaLine.isNotEmpty()) {
             nc.drawText(metaLine, hudLeft + padX, hudTop + padY + 50f, hudSubPaint)
         }
+    }
+
+    private val ucsLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFEAF0F7.toInt()
+        textSize = 24f
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }
+
+    /** Classic AutoCAD 2007 X/Y UCS axis icon anchored at the bottom-left corner of the viewport. */
+    fun DrawScope.drawUcsIcon() {
+        val originX = 34f
+        val originY = size.height - 34f
+        val axisLen = 64f
+        val arrow = 9f
+        val boxHalf = 7f
+
+        // Y axis (green)
+        drawLine(
+            color = Color(0xFF34D399),
+            start = Offset(originX, originY),
+            end = Offset(originX, originY - axisLen),
+            strokeWidth = 2.6f,
+        )
+        drawLine(
+            color = Color(0xFF34D399),
+            start = Offset(originX - arrow * 0.65f, originY - axisLen + arrow),
+            end = Offset(originX, originY - axisLen),
+            strokeWidth = 2.4f,
+        )
+        drawLine(
+            color = Color(0xFF34D399),
+            start = Offset(originX + arrow * 0.65f, originY - axisLen + arrow),
+            end = Offset(originX, originY - axisLen),
+            strokeWidth = 2.4f,
+        )
+
+        // X axis (red)
+        drawLine(
+            color = Color(0xFFF87171),
+            start = Offset(originX, originY),
+            end = Offset(originX + axisLen, originY),
+            strokeWidth = 2.6f,
+        )
+        drawLine(
+            color = Color(0xFFF87171),
+            start = Offset(originX + axisLen - arrow, originY - arrow * 0.65f),
+            end = Offset(originX + axisLen, originY),
+            strokeWidth = 2.4f,
+        )
+        drawLine(
+            color = Color(0xFFF87171),
+            start = Offset(originX + axisLen - arrow, originY + arrow * 0.65f),
+            end = Offset(originX + axisLen, originY),
+            strokeWidth = 2.4f,
+        )
+
+        // Origin square
+        drawRect(
+            color = CadColors.VoidBlack,
+            topLeft = Offset(originX - boxHalf, originY - boxHalf),
+            size = Size(boxHalf * 2f, boxHalf * 2f),
+        )
+        drawRect(
+            color = CadColors.TextPrimary,
+            topLeft = Offset(originX - boxHalf, originY - boxHalf),
+            size = Size(boxHalf * 2f, boxHalf * 2f),
+            style = Stroke(width = 1.8f),
+        )
+
+        // X and Y labels
+        val nc = drawContext.canvas.nativeCanvas
+        ucsLabelPaint.color = 0xFF34D399.toInt()
+        nc.drawText("Y", originX - 8f, originY - axisLen - 10f, ucsLabelPaint)
+        ucsLabelPaint.color = 0xFFF87171.toInt()
+        nc.drawText("X", originX + axisLen + 8f, originY + 8f, ucsLabelPaint)
     }
 
     private fun DrawScope.drawSnapMarker(center: Offset, kind: SnapKind) {

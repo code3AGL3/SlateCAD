@@ -3,15 +3,21 @@ package com.s25cad.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,32 +26,51 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.s25cad.state.CadViewModel
 import com.s25cad.state.NumericInputMode
-import com.s25cad.ui.controls.BottomToolDock
+import com.s25cad.ui.controls.ClassicCommandAndStatus
+import com.s25cad.ui.controls.ClassicDrawRail
+import com.s25cad.ui.controls.ClassicModifyRail
+import com.s25cad.ui.controls.ClassicTitleAndMenuBar
+import com.s25cad.ui.controls.ClassicToolbars
 import com.s25cad.ui.controls.LayersSheet
 import com.s25cad.ui.controls.NumericInputChipBar
 import com.s25cad.ui.controls.NumericInputDialog
 import com.s25cad.ui.controls.PropertiesSheet
 import com.s25cad.ui.controls.RadialMenuOverlay
 import com.s25cad.ui.controls.SettingsDialog
-import com.s25cad.ui.controls.TopActionBar
 import com.s25cad.ui.theme.CadColors
 import com.s25cad.ui.viewport.CadViewport
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
+/**
+ * Root SlateCAD screen arranged in the **AutoCAD 2007 Classic** workspace layout,
+ * adapted for AMOLED dark contrast and S Pen precision drafting on the Galaxy S25 Ultra.
+ */
 @Composable
 fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
     val state by vm.uiState.collectAsState()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    val showComingSoon: (String) -> Unit = { feature ->
+        vm.showComingSoon(feature)
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = "$feature — Coming soon",
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
 
     // SAF Open Document launcher (.dxf / .dwg)
     val openLauncher = rememberLauncherForActivityResult(
@@ -68,12 +93,24 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         if (uri != null) vm.saveDocument(context, uri, forceDxf = false)
     }
 
-    // Auto-clear brief toast status messages
+    val openAction = { openLauncher.launch(arrayOf("*/*")) }
+    val saveDxfAction = {
+        val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
+        saveDxfLauncher.launch("$base.dxf")
+    }
+    val saveDwgAction = {
+        val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
+        saveDwgLauncher.launch("$base.dwg")
+    }
+
+    // Surface non-placeholder engine status messages through the compact snackbar
     LaunchedEffect(state.statusMessage) {
-        if (state.statusMessage != null) {
-            delay(2800)
-            vm.clearStatusMessage()
+        val msg = state.statusMessage ?: return@LaunchedEffect
+        if (!msg.endsWith("Coming soon")) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
         }
+        vm.clearStatusMessage()
     }
 
     Box(
@@ -81,96 +118,145 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
             .fillMaxSize()
             .background(CadColors.VoidBlack),
     ) {
-        // Full-bleed 120Hz CAD drafting canvas
-        CadViewport(
-            viewport = state.viewport,
-            renderBuffer = state.renderBuffer,
-            command = state.command,
-            activeSnap = state.activeSnap,
-            units = state.stats.units,
-            onViewportSized = vm::onViewportSized,
-            onPanBy = vm::panBy,
-            onZoomAt = vm::zoomAt,
-            onResolveDraftingPoint = vm::resolveDraftingPoint,
-            onStylusCommit = vm::onStylusCommit,
-            onStylusPrimaryButton = vm::onStylusPrimaryButton,
-            onHoverExit = vm::onHoverExit,
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        // Minimal top bar
-        TopActionBar(
-            documentName = state.activeDocumentName,
-            dirty = state.stats.dirty,
-            canUndo = state.stats.canUndo,
-            canRedo = state.stats.canRedo,
-            units = state.stats.units,
-            onNew = vm::newDocument,
-            onOpen = { openLauncher.launch(arrayOf("*/*")) },
-            onSaveDxf = {
-                val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "drawing" }
-                saveDxfLauncher.launch("$base.dxf")
-            },
-            onSaveDwg = {
-                val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "drawing" }
-                saveDwgLauncher.launch("$base.dwg")
-            },
-            onUndo = vm::undo,
-            onRedo = vm::redo,
-            onOpenLayers = { vm.setLayersSheetOpen(true) },
-            onOpenSettings = { vm.setSettingsDialogOpen(true) },
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
-
-        // Command prompt & numeric input chip bar above bottom dock
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 112.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            NumericInputChipBar(
-                command = state.command,
-                onOpenMode = vm::openNumericDialog,
-                modifier = Modifier.padding(bottom = 6.dp),
-            )
-
-            Surface(
-                color = CadColors.SurfaceDark.copy(alpha = 0.85f),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Text(
-                    text = state.statusMessage ?: state.command.statusPrompt,
-                    color = if (state.statusMessage != null) CadColors.AccentAmber else CadColors.TextSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-            }
-        }
-
-        // Compact mobile-first bottom tool dock
-        BottomToolDock(
-            activeTool = state.command.tool,
-            orthoEnabled = state.stats.orthoEnabled,
-            osnapEnabled = state.stats.osnapEnabled,
-            onSelectTool = vm::selectTool,
-            onToggleOrtho = vm::toggleOrtho,
-            onToggleOsnap = vm::toggleOsnap,
-            onConfirm = vm::confirmCommand,
-            onCancel = vm::cancelCommand,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
-
-        // S Pen side-button quick radial menu
-        val radialCenter = state.radialMenuCenter
-        if (radialCenter != null) {
-            RadialMenuOverlay(
-                centerPx = radialCenter,
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. Title Bar (24dp cropped logo + "SlateCAD — [Drawing1.dwg]") & Menu Bar
+            ClassicTitleAndMenuBar(
+                documentName = state.activeDocumentName,
+                dirty = state.stats.dirty,
+                canUndo = state.stats.canUndo,
+                canRedo = state.stats.canRedo,
+                showGrid = state.showGrid,
                 orthoEnabled = state.stats.orthoEnabled,
                 osnapEnabled = state.stats.osnapEnabled,
-                onSelect = vm::executeRadialAction,
-                onDismiss = vm::dismissRadialMenu,
+                onNew = vm::newDocument,
+                onOpen = openAction,
+                onSaveDxf = saveDxfAction,
+                onSaveDwg = saveDwgAction,
+                onUndo = vm::undo,
+                onRedo = vm::redo,
+                onZoomExtents = vm::zoomExtents,
+                onToggleGrid = vm::toggleGrid,
+                onToggleOrtho = vm::toggleOrtho,
+                onToggleOsnap = vm::toggleOsnap,
+                onSelectTool = vm::selectTool,
+                onOpenLayers = { vm.setLayersSheetOpen(true) },
+                onOpenSettings = { vm.setSettingsDialogOpen(true) },
+                onComingSoon = showComingSoon,
+            )
+
+            // 2. Top Docked Toolbars (Standard/Annotate + Layer/Properties Control)
+            ClassicToolbars(
+                activeTool = state.command.tool,
+                layers = state.layers,
+                activeLayerId = state.stats.activeLayerId,
+                canUndo = state.stats.canUndo,
+                canRedo = state.stats.canRedo,
+                hasSelection = state.selectedProps != null,
+                onOpen = openAction,
+                onSaveDxf = saveDxfAction,
+                onSaveDwg = saveDwgAction,
+                onUndo = vm::undo,
+                onRedo = vm::redo,
+                onZoomExtents = vm::zoomExtents,
+                onSelectTool = vm::selectTool,
+                onOpenLayers = { vm.setLayersSheetOpen(true) },
+                onOpenProperties = { vm.setPropertiesSheetOpen(true) },
+                onOpenSettings = { vm.setSettingsDialogOpen(true) },
+                onComingSoon = showComingSoon,
+            )
+
+            // 3. Main Drafting Workspace: Left DRAW Rail | Center Viewport | Right MODIFY Rail
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                ClassicDrawRail(
+                    activeTool = state.command.tool,
+                    onSelectTool = vm::selectTool,
+                    onComingSoon = showComingSoon,
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(CadColors.VoidBlack),
+                ) {
+                    CadViewport(
+                        viewport = state.viewport,
+                        renderBuffer = state.renderBuffer,
+                        command = state.command,
+                        activeSnap = state.activeSnap,
+                        units = state.stats.units,
+                        showGrid = state.showGrid,
+                        onViewportSized = vm::onViewportSized,
+                        onPanBy = vm::panBy,
+                        onZoomAt = vm::zoomAt,
+                        onResolveDraftingPoint = vm::resolveDraftingPoint,
+                        onHoverCoordsChanged = vm::onHoverCoordsChanged,
+                        onStylusCommit = vm::onStylusCommit,
+                        onStylusPrimaryButton = vm::onStylusPrimaryButton,
+                        onHoverExit = vm::onHoverExit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    // Floating tap-to-type numeric dimension chip when active tool supports locking
+                    NumericInputChipBar(
+                        command = state.command,
+                        onOpenMode = vm::openNumericDialog,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp),
+                    )
+
+                    // Snackbar host inside viewport (clear of bottom command bar and side rails)
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                    ) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            containerColor = CadColors.SurfaceElevated,
+                            contentColor = CadColors.TextPrimary,
+                        )
+                    }
+
+                    // S Pen side-button quick radial menu (aligned to viewport-local S Pen coords)
+                    val radialCenter = state.radialMenuCenter
+                    if (radialCenter != null) {
+                        RadialMenuOverlay(
+                            centerPx = radialCenter,
+                            orthoEnabled = state.stats.orthoEnabled,
+                            osnapEnabled = state.stats.osnapEnabled,
+                            onSelect = vm::executeRadialAction,
+                            onDismiss = vm::dismissRadialMenu,
+                        )
+                    }
+                }
+
+                ClassicModifyRail(
+                    activeTool = state.command.tool,
+                    onSelectTool = vm::selectTool,
+                    onComingSoon = showComingSoon,
+                )
+            }
+
+            // 4. Bottom Command Line Prompt + Status Bar (live coords + toggles)
+            ClassicCommandAndStatus(
+                command = state.command,
+                commandHistory = state.commandPromptHistory,
+                hoverWorldCoords = state.hoverWorldCoords,
+                showGrid = state.showGrid,
+                orthoEnabled = state.stats.orthoEnabled,
+                osnapEnabled = state.stats.osnapEnabled,
+                onSubmitCommand = vm::submitCommandLineInput,
+                onToggleGrid = vm::toggleGrid,
+                onToggleOrtho = vm::toggleOrtho,
+                onToggleOsnap = vm::toggleOsnap,
+                onComingSoon = showComingSoon,
             )
         }
 
@@ -256,7 +342,7 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
             containerColor = CadColors.SurfaceElevated,
             title = { Text("Insert Text", color = CadColors.TextPrimary) },
             text = {
-                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = textContent,
                         onValueChange = { textContent = it },

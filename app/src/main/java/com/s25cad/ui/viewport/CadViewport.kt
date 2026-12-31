@@ -32,6 +32,7 @@ import com.s25cad.ui.theme.CadColors
 import com.s25cad.ui.viewport.DraftingOverlays.drawGrid
 import com.s25cad.ui.viewport.DraftingOverlays.drawRubberBand
 import com.s25cad.ui.viewport.DraftingOverlays.drawStylusCrosshair
+import com.s25cad.ui.viewport.DraftingOverlays.drawUcsIcon
 import kotlin.math.PI
 import kotlin.math.hypot
 
@@ -48,10 +49,12 @@ fun CadViewport(
     command: ActiveCommandState,
     activeSnap: SnapResult?,
     units: UnitSystem,
+    showGrid: Boolean,
     onViewportSized: (Float, Float) -> Unit,
     onPanBy: (Float, Float) -> Unit,
     onZoomAt: (Float, Float, Double) -> Unit,
     onResolveDraftingPoint: (Point2D) -> Pair<Point2D, SnapResult?>,
+    onHoverCoordsChanged: (Point2D?) -> Unit,
     onStylusCommit: (Point2D) -> Unit,
     onStylusPrimaryButton: (Float, Float) -> Unit,
     onHoverExit: () -> Unit,
@@ -120,11 +123,13 @@ fun CadViewport(
                                 stylusScreenPos = raw
                                 val (eff, _) = onResolveDraftingPoint(viewport.screenToWorld(raw.x, raw.y))
                                 stylusEffectiveWorld = eff
+                                onHoverCoordsChanged(eff)
                                 true
                             }
                             MotionEvent.ACTION_HOVER_EXIT -> {
                                 stylusScreenPos = null
                                 stylusEffectiveWorld = null
+                                onHoverCoordsChanged(null)
                                 onHoverExit()
                                 true
                             }
@@ -133,6 +138,7 @@ fun CadViewport(
                                 stylusScreenPos = raw
                                 val (eff, _) = onResolveDraftingPoint(viewport.screenToWorld(raw.x, raw.y))
                                 stylusEffectiveWorld = eff
+                                onHoverCoordsChanged(eff)
                                 true
                             }
                             MotionEvent.ACTION_MOVE -> {
@@ -140,6 +146,7 @@ fun CadViewport(
                                 stylusScreenPos = raw
                                 val (eff, _) = onResolveDraftingPoint(viewport.screenToWorld(raw.x, raw.y))
                                 stylusEffectiveWorld = eff
+                                onHoverCoordsChanged(eff)
                                 true
                             }
                             MotionEvent.ACTION_UP -> {
@@ -147,11 +154,13 @@ fun CadViewport(
                                 onStylusCommit(rawWorld)
                                 val (eff, _) = onResolveDraftingPoint(rawWorld)
                                 stylusEffectiveWorld = eff
+                                onHoverCoordsChanged(eff)
                                 true
                             }
                             MotionEvent.ACTION_CANCEL -> {
                                 stylusScreenPos = null
                                 stylusEffectiveWorld = null
+                                onHoverCoordsChanged(null)
                                 true
                             }
                             else -> false
@@ -217,8 +226,10 @@ fun CadViewport(
                 }
             },
     ) {
-        // 1. Adaptive CAD grid + axes
-        drawGrid(viewport)
+        // 1. Adaptive CAD grid + axes (controlled by Status Bar GRID toggle)
+        if (showGrid) {
+            drawGrid(viewport)
+        }
 
         // 2. Viewport-culled entity primitives from Rust R*-tree flat buffers
         if (renderBuffer != null) {
@@ -309,5 +320,7 @@ fun CadViewport(
                 basePoint = command.basePoint,
             )
         }
+        // 5. Classic AutoCAD 2007 bottom-left X/Y UCS axis icon
+        drawUcsIcon()
     }
 }
