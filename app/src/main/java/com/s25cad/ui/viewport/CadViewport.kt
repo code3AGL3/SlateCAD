@@ -39,6 +39,14 @@ import kotlin.math.hypot
 
 private const val TWO_TO_ONE_GRACE_MS = 80L
 private const val MIN_PINCH_SPAN_PX = 12f
+private const val CANONICAL_TEXT_PX = 64f
+private const val MAX_TEXT_WRAP_CACHE_ENTRIES = 4096
+
+private data class TextWrapKey(
+    val content: String,
+    val height: Float,
+    val wrapWidth: Float,
+)
 
 private data class FingerGestureState(
     val activeIds: Set<Int> = emptySet(),
@@ -151,6 +159,16 @@ fun CadViewport(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.MONOSPACE
             textAlign = Paint.Align.LEFT
+            textSize = CANONICAL_TEXT_PX
+            flags = flags or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG
+            hinting = Paint.HINTING_OFF
+        }
+    }
+    val canonicalFontMetrics = remember(entityTextPaint) { entityTextPaint.fontMetrics }
+    val textWrapCache = remember {
+        object : LinkedHashMap<TextWrapKey, List<String>>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TextWrapKey, List<String>>?): Boolean =
+                size > MAX_TEXT_WRAP_CACHE_ENTRIES
         }
     }
 
@@ -340,16 +358,32 @@ fun CadViewport(
                     )
                 }
 
-                // Text & dimension values (strictly world-space raw canvas pixels — never scaled by density/sp or clamped upward)
+                // Text & dimension values: zoom-invariant layout measured & cached at CANONICAL_TEXT_PX
+                // and rendered via Canvas.scale(pxH / CANONICAL_TEXT_PX) so wrapping/spacing stay rigid.
                 val nc = drawContext.canvas.nativeCanvas
+                val lineStepCanonical = CANONICAL_TEXT_PX * 1.2f
                 for (txt in renderBuffer.texts) {
                     val pxH = (txt.height.toDouble() * viewport.scale).toFloat()
                     if (!pxH.isFinite() || pxH < 1.5f) {
                         continue
                     }
+
+                    val wrapKey = TextWrapKey(txt.content, txt.height, txt.wrapWidth)
+                    val lines = textWrapCache.getOrPut(wrapKey) {
+                        val canonicalMaxWidth = if (
+                            txt.wrapWidth.isFinite() && txt.wrapWidth > 0f &&
+                            txt.height.isFinite() && txt.height > 0f
+                        ) {
+                            (txt.wrapWidth / txt.height) * CANONICAL_TEXT_PX
+                        } else {
+                            0f
+                        }
+                        wrapTextLines(txt.content, canonicalMaxWidth, entityTextPaint)
+                    }
+                    if (lines.isEmpty()) continue
+
                     val sx = viewport.worldToScreenX(txt.x.toDouble())
                     val sy = viewport.worldToScreenY(txt.y.toDouble())
-                    entityTextPaint.textSize = pxH
                     entityTextPaint.color = if (txt.selected) 0xFF00D4FF.toInt() else txt.colorArgb.toInt()
                     entityTextPaint.textAlign = when (txt.hAlign.toInt()) {
                         1 -> Paint.Align.CENTER
@@ -357,36 +391,29 @@ fun CadViewport(
                         else -> Paint.Align.LEFT
                     }
 
-                    val maxWidthPx = if (txt.wrapWidth > 0f) {
-                        (txt.wrapWidth.toDouble() * viewport.scale).toFloat()
-                    } else {
-                        0f
-                    }
-                    val lines = wrapTextLines(txt.content, maxWidthPx, entityTextPaint)
-                    if (lines.isEmpty()) continue
-
-                    val lineStepPx = pxH * 1.2f
-                    val fm = entityTextPaint.fontMetrics
                     val startY = when (txt.vAlign.toInt()) {
                         1 -> { // Middle
-                            val totalH = (lines.size - 1) * lineStepPx + (fm.descent - fm.ascent)
-                            -totalH * 0.5f - fm.ascent
+                            val totalH = (lines.size - 1) * lineStepCanonical +
+                                (canonicalFontMetrics.descent - canonicalFontMetrics.ascent)
+                            -totalH * 0.5f - canonicalFontMetrics.ascent
                         }
                         2 -> { // Top
-                            -fm.ascent
+                            -canonicalFontMetrics.ascent
                         }
                         else -> { // Baseline / Bottom
-                            -((lines.size - 1) * lineStepPx)
+                            -((lines.size - 1) * lineStepCanonical)
                         }
                     }
 
+                    val scaleFactor = pxH / CANONICAL_TEXT_PX
                     nc.save()
                     nc.translate(sx, sy)
                     if (txt.rotationRad != 0f) {
                         nc.rotate(-(txt.rotationRad * 180.0 / PI).toFloat())
                     }
+                    nc.scale(scaleFactor, scaleFactor)
                     for (li in lines.indices) {
-                        nc.drawText(lines[li], 0f, startY + li * lineStepPx, entityTextPaint)
+                        nc.drawText(lines[li], 0f, startY + li * lineStepCanonical, entityTextPaint)
                     }
                     nc.restore()
                 }

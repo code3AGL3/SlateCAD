@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use acadrust::entities::{
-    AttachmentPoint, Dimension as AcadDimension, DimensionAligned, DimensionLinear, EntityCommon,
-    LwVertex, TextHorizontalAlignment, TextVerticalAlignment,
+    AttachmentPoint, Dimension as AcadDimension, DimensionAligned, DimensionBase, DimensionLinear,
+    EntityCommon, LwVertex, TextHorizontalAlignment, TextVerticalAlignment,
 };
 use acadrust::{
     Arc as AcadArc, CadDocument, Circle as AcadCircle, Color, DwgReader, DwgWriter, DxfReader,
@@ -170,225 +170,139 @@ pub fn read_cad_file(path: &str) -> Result<(Vec<Layer>, Vec<Entity2D>, FileIoSum
         id
     };
 
+    // Iterate only *Model_Space entities so block definitions (including anonymous *D...
+    // dimension blocks) do not leak directly into model space alongside their owning entities.
+    let source_entities: Vec<&EntityType> = if doc.block_records.get("*Model_Space").is_some() {
+        doc.model_space_entities().collect()
+    } else {
+        doc.entities().collect()
+    };
+
     let mut entities = Vec::new();
     let mut next_eid = 1u64;
     let mut skipped = 0usize;
+    let identity_xf = Transform2D::identity();
 
-    for ent in doc.entities() {
-        let (layer_name, color_override, lw_override, geom_opt) = match ent {
-            EntityType::Line(l) => (
-                l.common.layer.as_str(),
-                color_override_opt(l.common.color),
-                lw_override_opt(l.common.line_weight),
-                Some(EntityGeometry::Line {
-                    start: Point2D::new(l.start.x, l.start.y),
-                    end: Point2D::new(l.end.x, l.end.y),
-                }),
-            ),
-            EntityType::Circle(c) => (
-                c.common.layer.as_str(),
-                color_override_opt(c.common.color),
-                lw_override_opt(c.common.line_weight),
-                if c.radius > geometry::EPS {
-                    Some(EntityGeometry::Circle {
-                        center: Point2D::new(c.center.x, c.center.y),
-                        radius: c.radius,
-                    })
-                } else {
-                    None
-                },
-            ),
-            EntityType::Arc(a) => (
-                a.common.layer.as_str(),
-                color_override_opt(a.common.color),
-                lw_override_opt(a.common.line_weight),
-                if a.radius > geometry::EPS {
-                    Some(EntityGeometry::Arc {
-                        center: Point2D::new(a.center.x, a.center.y),
-                        radius: a.radius,
-                        start_angle: geometry::normalize_angle(a.start_angle),
-                        end_angle: geometry::normalize_angle(a.end_angle),
-                    })
-                } else {
-                    None
-                },
-            ),
-            EntityType::LwPolyline(pl) => {
-                let pts: Vec<Point2D> = pl
-                    .vertices
-                    .iter()
-                    .map(|v| Point2D::new(v.location.x, v.location.y))
-                    .collect();
-                (
-                    pl.common.layer.as_str(),
-                    color_override_opt(pl.common.color),
-                    lw_override_opt(pl.common.line_weight),
-                    if pts.len() >= 2 {
-                        Some(EntityGeometry::Polyline {
-                            points: pts,
-                            closed: pl.is_closed,
-                        })
-                    } else {
-                        None
-                    },
-                )
-            }
-            EntityType::Polyline2D(pl) => {
-                let pts: Vec<Point2D> = pl
-                    .vertices
-                    .iter()
-                    .map(|v| Point2D::new(v.location.x, v.location.y))
-                    .collect();
-                (
-                    pl.common.layer.as_str(),
-                    color_override_opt(pl.common.color),
-                    lw_override_opt(pl.common.line_weight),
-                    if pts.len() >= 2 {
-                        Some(EntityGeometry::Polyline {
-                            points: pts,
-                            closed: pl.is_closed(),
-                        })
-                    } else {
-                        None
-                    },
-                )
-            }
-            EntityType::Text(t) => {
-                let style_h = doc
-                    .text_styles
-                    .get(&t.style)
-                    .map(|s| s.height)
-                    .filter(|h| h.is_finite() && *h > 0.0);
-                let header_h = Some(doc.header.text_height).filter(|h| h.is_finite() && *h > 0.0);
-                let base_h = if t.height.is_finite() && t.height > 0.0 {
-                    t.height
-                } else {
-                    style_h.or(header_h).unwrap_or(2.5)
-                };
-                let parsed = mtext::parse_mtext(&t.value, base_h);
-                let final_h = parsed.height_override.unwrap_or(base_h).max(0.001);
-                let (h_align, v_align) = map_text_alignment(t.horizontal_alignment, t.vertical_alignment);
-                let pos_vec = if (h_align != 0 || v_align != 0) && t.alignment_point.is_some() {
-                    t.alignment_point.unwrap()
-                } else {
-                    t.insertion_point
-                };
-                (
-                    t.common.layer.as_str(),
-                    color_override_opt(t.common.color),
-                    lw_override_opt(t.common.line_weight),
-                    if !parsed.text.trim().is_empty() && pos_vec.x.is_finite() && pos_vec.y.is_finite() {
-                        Some(EntityGeometry::Text {
-                            position: Point2D::new(pos_vec.x, pos_vec.y),
-                            content: parsed.text,
-                            height: final_h,
-                            rotation_rad: t.rotation,
-                            h_align,
-                            v_align,
-                            wrap_width: 0.0,
-                        })
-                    } else {
-                        None
-                    },
-                )
-            }
-            EntityType::MText(m) => {
-                let style_h = doc
-                    .text_styles
-                    .get(&m.style)
-                    .map(|s| s.height)
-                    .filter(|h| h.is_finite() && *h > 0.0);
-                let header_h = Some(doc.header.text_height).filter(|h| h.is_finite() && *h > 0.0);
-                let base_h = if m.height.is_finite() && m.height > 0.0 {
-                    m.height
-                } else {
-                    style_h.or(header_h).unwrap_or(2.5)
-                };
-                let parsed = mtext::parse_mtext(&m.value, base_h);
-                let final_h = parsed.height_override.unwrap_or(base_h).max(0.001);
-                let (h_align, v_align) = map_mtext_attachment(m.attachment_point);
-                let wrap_w = if m.rectangle_width.is_finite() && m.rectangle_width > 0.0 {
-                    m.rectangle_width
-                } else {
-                    0.0
-                };
-                (
-                    m.common.layer.as_str(),
-                    color_override_opt(m.common.color),
-                    lw_override_opt(m.common.line_weight),
-                    if !parsed.text.trim().is_empty()
-                        && m.insertion_point.x.is_finite()
-                        && m.insertion_point.y.is_finite()
+    for ent in source_entities {
+        if let EntityType::Dimension(dim) = ent {
+            let base = dim.base();
+            let parent_layer = base.common.layer.as_str();
+            let parent_color = color_override_opt(base.common.color);
+            let parent_lw = lw_override_opt(base.common.line_weight);
+
+            // Prefer the dimension's anonymous *D... block when present and non-empty
+            // so AutoCAD's pre-placed ticks/arrows/text are preserved with zero duplication.
+            if !base.block_name.is_empty() {
+                let xf = Transform2D::from_dim_base(base);
+                let mut imported_from_block = 0usize;
+                for child in doc.entities_in_block(&base.block_name) {
+                    if let Some((layer_name, color_override, lw_override, geom)) =
+                        convert_basic_entity(
+                            &doc,
+                            child,
+                            &xf,
+                            Some((parent_layer, parent_color, parent_lw)),
+                        )
                     {
-                        Some(EntityGeometry::Text {
-                            position: Point2D::new(m.insertion_point.x, m.insertion_point.y),
-                            content: parsed.text,
-                            height: final_h,
-                            rotation_rad: m.rotation,
-                            h_align,
-                            v_align,
-                            wrap_width: wrap_w,
-                        })
-                    } else {
-                        None
-                    },
-                )
+                        let layer_id = resolve_layer(
+                            layer_name,
+                            &mut layer_name_to_id,
+                            &mut layers,
+                            &mut next_lid,
+                        );
+                        let mut e = Entity2D::new(next_eid, layer_id, geom);
+                        e.color_override = color_override;
+                        e.lineweight_override = lw_override;
+                        next_eid += 1;
+                        entities.push(e);
+                        imported_from_block += 1;
+                    }
+                }
+                if imported_from_block > 0 {
+                    continue;
+                }
             }
-            EntityType::Dimension(dim) => match dim.as_ref() {
+
+            // Fallback: synthesize Linear/Aligned dimension only when no usable *D... block exists.
+            let geom_opt = match dim.as_ref() {
                 AcadDimension::Aligned(da) => {
-                    let dim_h = resolve_dim_text_height(&doc, &da.base.style_name, da.first_point, da.second_point);
-                    let raw_ov = da.base.user_text.as_deref().or(if da.base.text.is_empty() { None } else { Some(da.base.text.as_str()) });
+                    let dim_h = resolve_dim_text_height(
+                        &doc,
+                        &da.base.style_name,
+                        da.first_point,
+                        da.second_point,
+                    );
+                    let raw_ov = da.base.user_text.as_deref().or(if da.base.text.is_empty() {
+                        None
+                    } else {
+                        Some(da.base.text.as_str())
+                    });
                     let (ov, eff_h) = clean_dim_override(raw_ov, dim_h);
-                    (
-                        da.base.common.layer.as_str(),
-                        color_override_opt(da.base.common.color),
-                        lw_override_opt(da.base.common.line_weight),
-                        Some(EntityGeometry::Dimension {
-                            p1: Point2D::new(da.first_point.x, da.first_point.y),
-                            p2: Point2D::new(da.second_point.x, da.second_point.y),
-                            dim_line_point: Point2D::new(da.definition_point.x, da.definition_point.y),
-                            aligned: true,
-                            text_override: ov,
-                            text_height: eff_h,
-                        }),
-                    )
+                    Some(EntityGeometry::Dimension {
+                        p1: Point2D::new(da.first_point.x, da.first_point.y),
+                        p2: Point2D::new(da.second_point.x, da.second_point.y),
+                        dim_line_point: Point2D::new(da.definition_point.x, da.definition_point.y),
+                        aligned: true,
+                        text_override: ov,
+                        text_height: eff_h,
+                    })
                 }
                 AcadDimension::Linear(dl) => {
-                    let dim_h = resolve_dim_text_height(&doc, &dl.base.style_name, dl.first_point, dl.second_point);
-                    let raw_ov = dl.base.user_text.as_deref().or(if dl.base.text.is_empty() { None } else { Some(dl.base.text.as_str()) });
+                    let dim_h = resolve_dim_text_height(
+                        &doc,
+                        &dl.base.style_name,
+                        dl.first_point,
+                        dl.second_point,
+                    );
+                    let raw_ov = dl.base.user_text.as_deref().or(if dl.base.text.is_empty() {
+                        None
+                    } else {
+                        Some(dl.base.text.as_str())
+                    });
                     let (ov, eff_h) = clean_dim_override(raw_ov, dim_h);
-                    (
-                        dl.base.common.layer.as_str(),
-                        color_override_opt(dl.base.common.color),
-                        lw_override_opt(dl.base.common.line_weight),
-                        Some(EntityGeometry::Dimension {
-                            p1: Point2D::new(dl.first_point.x, dl.first_point.y),
-                            p2: Point2D::new(dl.second_point.x, dl.second_point.y),
-                            dim_line_point: Point2D::new(dl.definition_point.x, dl.definition_point.y),
-                            aligned: false,
-                            text_override: ov,
-                            text_height: eff_h,
-                        }),
-                    )
+                    Some(EntityGeometry::Dimension {
+                        p1: Point2D::new(dl.first_point.x, dl.first_point.y),
+                        p2: Point2D::new(dl.second_point.x, dl.second_point.y),
+                        dim_line_point: Point2D::new(dl.definition_point.x, dl.definition_point.y),
+                        aligned: false,
+                        text_override: ov,
+                        text_height: eff_h,
+                    })
                 }
                 _ => {
                     skipped += 1;
                     continue;
                 }
-            },
-            _ => {
-                skipped += 1;
-                continue;
-            }
-        };
+            };
 
-        if let Some(geom) = geom_opt {
-            let layer_id = resolve_layer(layer_name, &mut layer_name_to_id, &mut layers, &mut next_lid);
+            if let Some(geom) = geom_opt {
+                let layer_id = resolve_layer(
+                    parent_layer,
+                    &mut layer_name_to_id,
+                    &mut layers,
+                    &mut next_lid,
+                );
+                let mut e = Entity2D::new(next_eid, layer_id, geom);
+                e.color_override = parent_color;
+                e.lineweight_override = parent_lw;
+                next_eid += 1;
+                entities.push(e);
+            }
+            continue;
+        }
+
+        if let Some((layer_name, color_override, lw_override, geom)) =
+            convert_basic_entity(&doc, ent, &identity_xf, None)
+        {
+            let layer_id =
+                resolve_layer(layer_name, &mut layer_name_to_id, &mut layers, &mut next_lid);
             let mut e = Entity2D::new(next_eid, layer_id, geom);
             e.color_override = color_override;
             e.lineweight_override = lw_override;
             next_eid += 1;
             entities.push(e);
+        } else {
+            skipped += 1;
         }
     }
 
@@ -405,6 +319,333 @@ pub fn read_cad_file(path: &str) -> Result<(Vec<Layer>, Vec<Entity2D>, FileIoSum
     };
 
     Ok((layers, entities, summary))
+}
+
+#[derive(Clone, Copy)]
+struct Transform2D {
+    tx: f64,
+    ty: f64,
+    sx: f64,
+    sy: f64,
+    cos_r: f64,
+    sin_r: f64,
+    rot: f64,
+    identity: bool,
+}
+
+impl Transform2D {
+    fn identity() -> Self {
+        Self {
+            tx: 0.0,
+            ty: 0.0,
+            sx: 1.0,
+            sy: 1.0,
+            cos_r: 1.0,
+            sin_r: 0.0,
+            rot: 0.0,
+            identity: true,
+        }
+    }
+
+    fn from_dim_base(base: &DimensionBase) -> Self {
+        let tx = if base.insertion_point.x.is_finite() {
+            base.insertion_point.x
+        } else {
+            0.0
+        };
+        let ty = if base.insertion_point.y.is_finite() {
+            base.insertion_point.y
+        } else {
+            0.0
+        };
+        let sx = if base.insertion_scale.x.is_finite()
+            && base.insertion_scale.x.abs() > geometry::EPS
+        {
+            base.insertion_scale.x
+        } else {
+            1.0
+        };
+        let sy = if base.insertion_scale.y.is_finite()
+            && base.insertion_scale.y.abs() > geometry::EPS
+        {
+            base.insertion_scale.y
+        } else {
+            1.0
+        };
+        let rot = if base.insertion_rotation.is_finite() {
+            base.insertion_rotation
+        } else {
+            0.0
+        };
+        let identity = tx.abs() < 1e-12
+            && ty.abs() < 1e-12
+            && (sx - 1.0).abs() < 1e-12
+            && (sy - 1.0).abs() < 1e-12
+            && rot.abs() < 1e-12;
+        Self {
+            tx,
+            ty,
+            sx,
+            sy,
+            cos_r: rot.cos(),
+            sin_r: rot.sin(),
+            rot,
+            identity,
+        }
+    }
+
+    fn apply_pt(&self, x: f64, y: f64) -> Point2D {
+        if self.identity {
+            return Point2D::new(x, y);
+        }
+        let vx = x * self.sx;
+        let vy = y * self.sy;
+        Point2D::new(
+            vx * self.cos_r - vy * self.sin_r + self.tx,
+            vx * self.sin_r + vy * self.cos_r + self.ty,
+        )
+    }
+
+    fn apply_radius(&self, r: f64) -> f64 {
+        if self.identity {
+            r
+        } else {
+            r * self.sx.abs().max(self.sy.abs())
+        }
+    }
+
+    fn apply_text_height(&self, h: f64) -> f64 {
+        if self.identity {
+            h
+        } else {
+            (h * self.sy.abs()).max(0.001)
+        }
+    }
+
+    fn apply_angle(&self, a: f64) -> f64 {
+        if self.identity {
+            geometry::normalize_angle(a)
+        } else {
+            geometry::normalize_angle(a + self.rot)
+        }
+    }
+
+    fn apply_arc_angles(&self, start: f64, end: f64) -> (f64, f64) {
+        if self.identity {
+            return (geometry::normalize_angle(start), geometry::normalize_angle(end));
+        }
+        let dir = |ang: f64| -> f64 {
+            let x = ang.cos() * self.sx;
+            let y = ang.sin() * self.sy;
+            let rx = x * self.cos_r - y * self.sin_r;
+            let ry = x * self.sin_r + y * self.cos_r;
+            geometry::normalize_angle(ry.atan2(rx))
+        };
+        let s = dir(start);
+        let e = dir(end);
+        if self.sx * self.sy < 0.0 {
+            (e, s)
+        } else {
+            (s, e)
+        }
+    }
+}
+
+fn convert_basic_entity<'a>(
+    doc: &CadDocument,
+    ent: &'a EntityType,
+    xf: &Transform2D,
+    parent_ctx: Option<(&'a str, Option<u32>, Option<f32>)>,
+) -> Option<(&'a str, Option<u32>, Option<f32>, EntityGeometry)> {
+    let resolve_style = |layer: &'a str, color: Color, lw: LineWeight| {
+        let eff_layer = match parent_ctx {
+            Some((pl, _, _)) if layer.is_empty() || layer == "0" => pl,
+            _ => layer,
+        };
+        let eff_color = match (color, parent_ctx) {
+            (Color::ByBlock, Some((_, pc, _))) => pc,
+            (Color::ByLayer, Some((_, pc, _))) if layer.is_empty() || layer == "0" => pc,
+            (other, _) => color_override_opt(other),
+        };
+        let eff_lw = lw_override_opt(lw).or_else(|| parent_ctx.and_then(|(_, _, plw)| plw));
+        (eff_layer, eff_color, eff_lw)
+    };
+
+    match ent {
+        EntityType::Line(l) => {
+            let (layer, col, lw) = resolve_style(l.common.layer.as_str(), l.common.color, l.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::Line {
+                    start: xf.apply_pt(l.start.x, l.start.y),
+                    end: xf.apply_pt(l.end.x, l.end.y),
+                },
+            ))
+        }
+        EntityType::Circle(c) => {
+            let r = xf.apply_radius(c.radius);
+            if r <= geometry::EPS {
+                return None;
+            }
+            let (layer, col, lw) = resolve_style(c.common.layer.as_str(), c.common.color, c.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::Circle {
+                    center: xf.apply_pt(c.center.x, c.center.y),
+                    radius: r,
+                },
+            ))
+        }
+        EntityType::Arc(a) => {
+            let r = xf.apply_radius(a.radius);
+            if r <= geometry::EPS {
+                return None;
+            }
+            let (s_ang, e_ang) = xf.apply_arc_angles(a.start_angle, a.end_angle);
+            let (layer, col, lw) = resolve_style(a.common.layer.as_str(), a.common.color, a.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::Arc {
+                    center: xf.apply_pt(a.center.x, a.center.y),
+                    radius: r,
+                    start_angle: s_ang,
+                    end_angle: e_ang,
+                },
+            ))
+        }
+        EntityType::LwPolyline(pl) => {
+            let pts: Vec<Point2D> = pl
+                .vertices
+                .iter()
+                .map(|v| xf.apply_pt(v.location.x, v.location.y))
+                .collect();
+            if pts.len() < 2 {
+                return None;
+            }
+            let (layer, col, lw) = resolve_style(pl.common.layer.as_str(), pl.common.color, pl.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::Polyline {
+                    points: pts,
+                    closed: pl.is_closed,
+                },
+            ))
+        }
+        EntityType::Polyline2D(pl) => {
+            let pts: Vec<Point2D> = pl
+                .vertices
+                .iter()
+                .map(|v| xf.apply_pt(v.location.x, v.location.y))
+                .collect();
+            if pts.len() < 2 {
+                return None;
+            }
+            let (layer, col, lw) = resolve_style(pl.common.layer.as_str(), pl.common.color, pl.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::Polyline {
+                    points: pts,
+                    closed: pl.is_closed(),
+                },
+            ))
+        }
+        EntityType::Text(t) => {
+            let style_h = doc
+                .text_styles
+                .get(&t.style)
+                .map(|s| s.height)
+                .filter(|h| h.is_finite() && *h > 0.0);
+            let header_h = Some(doc.header.text_height).filter(|h| h.is_finite() && *h > 0.0);
+            let base_h = if t.height.is_finite() && t.height > 0.0 {
+                t.height
+            } else {
+                style_h.or(header_h).unwrap_or(2.5)
+            };
+            let parsed = mtext::parse_mtext(&t.value, base_h);
+            let final_h = xf.apply_text_height(parsed.height_override.unwrap_or(base_h).max(0.001));
+            let (h_align, v_align) = map_text_alignment(t.horizontal_alignment, t.vertical_alignment);
+            let pos_vec = if (h_align != 0 || v_align != 0) && t.alignment_point.is_some() {
+                t.alignment_point.unwrap()
+            } else {
+                t.insertion_point
+            };
+            if parsed.text.trim().is_empty() || !pos_vec.x.is_finite() || !pos_vec.y.is_finite() {
+                return None;
+            }
+            let (layer, col, lw) = resolve_style(t.common.layer.as_str(), t.common.color, t.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::Text {
+                    position: xf.apply_pt(pos_vec.x, pos_vec.y),
+                    content: parsed.text,
+                    height: final_h,
+                    rotation_rad: xf.apply_angle(t.rotation),
+                    h_align,
+                    v_align,
+                    wrap_width: 0.0,
+                },
+            ))
+        }
+        EntityType::MText(m) => {
+            let style_h = doc
+                .text_styles
+                .get(&m.style)
+                .map(|s| s.height)
+                .filter(|h| h.is_finite() && *h > 0.0);
+            let header_h = Some(doc.header.text_height).filter(|h| h.is_finite() && *h > 0.0);
+            let base_h = if m.height.is_finite() && m.height > 0.0 {
+                m.height
+            } else {
+                style_h.or(header_h).unwrap_or(2.5)
+            };
+            let parsed = mtext::parse_mtext(&m.value, base_h);
+            let final_h = xf.apply_text_height(parsed.height_override.unwrap_or(base_h).max(0.001));
+            let (h_align, v_align) = map_mtext_attachment(m.attachment_point);
+            let wrap_w = if m.rectangle_width.is_finite() && m.rectangle_width > 0.0 {
+                if xf.identity {
+                    m.rectangle_width
+                } else {
+                    m.rectangle_width * xf.sx.abs()
+                }
+            } else {
+                0.0
+            };
+            if parsed.text.trim().is_empty()
+                || !m.insertion_point.x.is_finite()
+                || !m.insertion_point.y.is_finite()
+            {
+                return None;
+            }
+            let (layer, col, lw) = resolve_style(m.common.layer.as_str(), m.common.color, m.common.line_weight);
+            Some((
+                layer,
+                col,
+                lw,
+                EntityGeometry::Text {
+                    position: xf.apply_pt(m.insertion_point.x, m.insertion_point.y),
+                    content: parsed.text,
+                    height: final_h,
+                    rotation_rad: xf.apply_angle(m.rotation),
+                    h_align,
+                    v_align,
+                    wrap_width: wrap_w,
+                },
+            ))
+        }
+        _ => None,
+    }
 }
 
 fn color_override_opt(c: Color) -> Option<u32> {

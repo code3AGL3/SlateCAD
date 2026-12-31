@@ -166,3 +166,88 @@ fn mtext_parsing_and_tight_bounds() {
     assert!((b.max_x - 1500.0).abs() < 1e-6);
     assert!((b.max_y - 2400.0).abs() < 1e-6);
 }
+
+#[test]
+fn imported_dimension_with_d_block_has_single_label() {
+    use acadrust::entities::{
+        Dimension as AcadDimension, DimensionLinear, Line as AcadLine, MText as AcadMText,
+    };
+    use acadrust::tables::BlockRecord;
+    use acadrust::{CadDocument, DwgWriter, DxfVersion, DxfWriter, EntityType, TableEntry, Vector3};
+
+    let mut acad_doc = CadDocument::with_version(DxfVersion::AC1032);
+
+    // Create anonymous *D1 block containing dimension line + pre-placed MText "1.85".
+    let mut record = BlockRecord::new("*D1");
+    let block_handle = acad_doc.allocate_handle();
+    record.set_handle(block_handle);
+    record.block_entity_handle = acad_doc.allocate_handle();
+    record.block_end_handle = acad_doc.allocate_handle();
+    record.flags.anonymous = true;
+    acad_doc.block_records.add(record).unwrap();
+
+    let mut dim_line = AcadLine::from_coords(0.0, 5.0, 0.0, 1.85, 5.0, 0.0);
+    dim_line.common.owner_handle = block_handle;
+    acad_doc.add_entity(EntityType::Line(dim_line)).unwrap();
+
+    let mut dim_text = AcadMText::with_value("\\A1;1.85", Vector3::new(0.925, 5.4, 0.0));
+    dim_text.height = 0.25;
+    dim_text.common.owner_handle = block_handle;
+    acad_doc
+        .add_entity(EntityType::MText(Box::new(dim_text)))
+        .unwrap();
+
+    // Dimension referencing *D1 — must render *D1 once, NOT duplicate with synthesized label.
+    let mut dim_with_block =
+        DimensionLinear::horizontal(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.85, 0.0, 0.0));
+    dim_with_block.definition_point = Vector3::new(0.0, 5.0, 0.0);
+    dim_with_block.base.block_name = "*D1".to_string();
+    acad_doc
+        .add_entity(EntityType::Dimension(Box::new(AcadDimension::Linear(
+            dim_with_block,
+        ))))
+        .unwrap();
+
+    // Dimension WITHOUT a *D block — must fall back to synthesized dimension rendering (1 label).
+    let mut dim_no_block =
+        DimensionLinear::horizontal(Vector3::new(10.0, 0.0, 0.0), Vector3::new(30.0, 0.0, 0.0));
+    dim_no_block.definition_point = Vector3::new(10.0, 5.0, 0.0);
+    acad_doc
+        .add_entity(EntityType::Dimension(Box::new(AcadDimension::Linear(
+            dim_no_block,
+        ))))
+        .unwrap();
+
+    let tmp_dxf = "/tmp/s25cad_dim_block_test.dxf";
+    let tmp_dwg = "/tmp/s25cad_dim_block_test.dwg";
+
+    DxfWriter::new(&acad_doc)
+        .with_version(DxfVersion::AC1032)
+        .write_to_file(tmp_dxf)
+        .unwrap();
+    DwgWriter::write_to_file(tmp_dwg, &acad_doc).unwrap();
+
+    for path in [tmp_dxf, tmp_dwg] {
+        let mut loaded = CadDocument2D::new();
+        loaded.load_file(path).unwrap();
+        let buf = loaded.build_render_buffer(Bounds2D::new(-10.0, -10.0, 50.0, 20.0), 0.1);
+        let labels: Vec<&str> = buf.texts.iter().map(|t| t.content.as_str()).collect();
+        let count_185 = labels.iter().filter(|&&l| l == "1.85").count();
+        let count_20 = labels.iter().filter(|&&l| l == "20").count();
+        assert_eq!(
+            count_185, 1,
+            "expected exactly one '1.85' label from *D1 in {path}, got labels={labels:?}"
+        );
+        assert_eq!(
+            count_20, 1,
+            "expected exactly one '20' fallback label in {path}, got labels={labels:?}"
+        );
+        assert_eq!(
+            buf.texts.len(),
+            2,
+            "expected 2 total labels in {path}, got labels={labels:?}"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+}
+
