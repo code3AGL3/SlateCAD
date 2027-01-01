@@ -26,7 +26,8 @@ pub use io_acad::FileIoSummary;
 pub use layer::{Layer, LineTypeKind};
 pub use styles::{CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical};
 pub use types::{
-    snap_flags, Bounds2D, CadError, CadFileVersion, Point2D, SnapKind, SnapResult, UnitSystem,
+    snap_flags, Bounds2D, CadError, CadFileVersion, DrawingUnit, MatchPropFlags, PageSetup,
+    PaperSize, PlotArea, PlotOrientation, PlotStyle, Point2D, SnapKind, SnapResult, UnitSystem,
 };
 
 uniffi::setup_scaffolding!();

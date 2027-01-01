@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -31,6 +33,8 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -50,11 +54,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.s25cad.core.Layer
 import com.s25cad.core.LineTypeKind
 import com.s25cad.ui.theme.CadColors
+import com.s25cad.ui.viewport.CadFontManager
 
 // Standard AutoCAD ACI swatch palette: White/Black, Red, Yellow, Green, Cyan, Blue, Magenta, Gray, Orange
 val AcadLayerSwatches: List<Pair<String, UInt>> = listOf(
@@ -98,15 +104,12 @@ fun LayersSheet(
     onSelectActive: (UInt) -> Unit,
     onToggleVisible: (Layer) -> Unit,
     onToggleLocked: (Layer) -> Unit,
-    onAddLayer: (String, UInt, Float, LineTypeKind) -> Unit,
-    onEditLayer: (oldName: String, newName: String, colorArgb: UInt, lwMm: Float, lt: LineTypeKind, visible: Boolean, locked: Boolean) -> Unit,
+    onAddLayer: (name: String, colorArgb: UInt, lwMm: Float, lt: LineTypeKind, textFont: String, textBold: Boolean, textItalic: Boolean, textHeight: Double) -> Unit,
+    onEditLayer: (oldName: String, newName: String, colorArgb: UInt, lwMm: Float, lt: LineTypeKind, visible: Boolean, locked: Boolean, textFont: String, textBold: Boolean, textItalic: Boolean, textHeight: Double) -> Unit,
     onDeleteLayer: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var newName by remember { mutableStateOf("") }
-    var selectedColor by remember { mutableStateOf(AcadLayerSwatches[4].second) }
-    var selectedLw by remember { mutableStateOf(0.25f) }
-    var selectedLt by remember { mutableStateOf(LineTypeKind.CONTINUOUS) }
+    var showAddDialog by remember { mutableStateOf(false) }
     var editingLayer by remember { mutableStateOf<Layer?>(null) }
 
     ModalBottomSheet(
@@ -119,57 +122,22 @@ fun LayersSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Layers", color = CadColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-
-            // Add new layer row
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    placeholder = { Text("New layer name") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                Button(
-                    enabled = newName.isNotBlank(),
-                    onClick = {
-                        onAddLayer(newName.trim(), selectedColor, selectedLw, selectedLt)
-                        newName = ""
-                    },
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Add layer")
-                }
-            }
-
-            // Quick color swatches for new layer
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                AcadLayerSwatches.forEach { (label, argb) ->
-                    val isSel = argb == selectedColor
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(Color(argb.toInt()))
-                            .border(
-                                if (isSel) 2.5.dp else 1.dp,
-                                if (isSel) CadColors.AccentCyan else CadColors.Hairline,
-                                CircleShape,
-                            )
-                            .clickable { selectedColor = argb },
-                    )
+                Text("Layers", color = CadColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Button(onClick = { showAddDialog = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Add layer", modifier = Modifier.size(16.dp))
+                    Text(" New Layer", fontSize = 12.sp)
                 }
             }
 
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(270.dp),
+                    .height(290.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(layers, key = { it.id.toInt() }) { layer ->
@@ -203,11 +171,13 @@ fun LayersSheet(
                                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 14.sp,
                             )
+                            val fontShort = layer.textFont.ifBlank { "OSIFont" }
                             Text(
-                                "${"%.2f".format(layer.lineweightMm)} mm · ${layer.linetype.displayName()}${if (isActive) " · ACTIVE" else ""}",
+                                "LW ${"%.2f".format(layer.lineweightMm)} • ${layer.linetype.displayName()} • $fontShort${if (isActive) " • ACTIVE" else ""}",
                                 color = CadColors.TextSecondary,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
                             )
                         }
                         IconButton(onClick = { onToggleVisible(layer) }, modifier = Modifier.size(34.dp)) {
@@ -238,13 +208,28 @@ fun LayersSheet(
         }
     }
 
+    if (showAddDialog) {
+        LayerEditorDialog(
+            title = "Add Layer",
+            initialLayer = null,
+            entityCount = 0u,
+            onSave = { nm, col, lw, lt, _, _, tFont, tBold, tItalic, tH ->
+                onAddLayer(nm, col, lw, lt, tFont, tBold, tItalic, tH)
+                showAddDialog = false
+            },
+            onDelete = {},
+            onDismiss = { showAddDialog = false },
+        )
+    }
+
     val target = editingLayer
     if (target != null) {
-        EditLayerDialog(
-            layer = target,
+        LayerEditorDialog(
+            title = "Edit Layer",
+            initialLayer = target,
             entityCount = entityCountOnLayer(target.id),
-            onSave = { newNm, col, lw, lt, vis, lock ->
-                onEditLayer(target.name, newNm, col, lw, lt, vis, lock)
+            onSave = { newNm, col, lw, lt, vis, lock, tFont, tBold, tItalic, tH ->
+                onEditLayer(target.name, newNm, col, lw, lt, vis, lock, tFont, tBold, tItalic, tH)
                 editingLayer = null
             },
             onDelete = {
@@ -258,33 +243,46 @@ fun LayersSheet(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EditLayerDialog(
-    layer: Layer,
+private fun LayerEditorDialog(
+    title: String,
+    initialLayer: Layer?,
     entityCount: UInt,
-    onSave: (String, UInt, Float, LineTypeKind, Boolean, Boolean) -> Unit,
+    onSave: (String, UInt, Float, LineTypeKind, Boolean, Boolean, String, Boolean, Boolean, Double) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val isLayerZero = layer.id == 0u || layer.name == "0"
-    var name by remember(layer.id) { mutableStateOf(layer.name) }
-    var colorArgb by remember(layer.id) { mutableStateOf(layer.colorArgb) }
-    var lineweightMm by remember(layer.id) { mutableStateOf(layer.lineweightMm) }
-    var linetype by remember(layer.id) { mutableStateOf(layer.linetype) }
-    var visible by remember(layer.id) { mutableStateOf(layer.visible) }
-    var locked by remember(layer.id) { mutableStateOf(layer.locked) }
-    var confirmDelete by remember(layer.id) { mutableStateOf(false) }
+    val isEdit = initialLayer != null
+    val isLayerZero = initialLayer != null && (initialLayer.id == 0u || initialLayer.name == "0")
+    var name by remember(initialLayer?.id) { mutableStateOf(initialLayer?.name ?: "") }
+    var colorArgb by remember(initialLayer?.id) { mutableStateOf(initialLayer?.colorArgb ?: AcadLayerSwatches[4].second) }
+    var lineweightMm by remember(initialLayer?.id) { mutableStateOf(initialLayer?.lineweightMm ?: 0.25f) }
+    var linetype by remember(initialLayer?.id) { mutableStateOf(initialLayer?.linetype ?: LineTypeKind.CONTINUOUS) }
+    var visible by remember(initialLayer?.id) { mutableStateOf(initialLayer?.visible ?: true) }
+    var locked by remember(initialLayer?.id) { mutableStateOf(initialLayer?.locked ?: false) }
+    var textFont by remember(initialLayer?.id) {
+        mutableStateOf(CadFontManager.mapFontFamily(initialLayer?.textFont ?: "OSIFont"))
+    }
+    var textBold by remember(initialLayer?.id) { mutableStateOf(initialLayer?.textBold ?: false) }
+    var textItalic by remember(initialLayer?.id) { mutableStateOf(initialLayer?.textItalic ?: false) }
+    var textHeightStr by remember(initialLayer?.id) {
+        mutableStateOf(
+            initialLayer?.textHeight?.let { if (it > 0.0) "%.3f".format(it).trimEnd('0').trimEnd('.') else "0" } ?: "0",
+        )
+    }
+    var showFontMenu by remember { mutableStateOf(false) }
+    var confirmDelete by remember(initialLayer?.id) { mutableStateOf(false) }
 
-    if (confirmDelete) {
+    if (confirmDelete && initialLayer != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             containerColor = CadColors.SurfaceElevated,
-            title = { Text("Delete Layer '${layer.name}'?", color = CadColors.TextPrimary) },
+            title = { Text("Delete Layer '${initialLayer.name}'?", color = CadColors.TextPrimary) },
             text = {
                 Text(
                     if (entityCount > 0u) {
-                        "$entityCount entity/entities on '${layer.name}' will be moved to layer '0'."
+                        "$entityCount entity/entities on '${initialLayer.name}' will be moved to layer '0'."
                     } else {
-                        "Delete empty layer '${layer.name}'?"
+                        "Delete empty layer '${initialLayer.name}'?"
                     },
                     color = CadColors.TextSecondary,
                 )
@@ -309,9 +307,12 @@ private fun EditLayerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CadColors.SurfaceElevated,
-        title = { Text("Edit Layer", color = CadColors.TextPrimary, fontWeight = FontWeight.Bold) },
+        title = { Text(title, color = CadColors.TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { if (!isLayerZero) name = it },
@@ -321,7 +322,6 @@ private fun EditLayerDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                // Color ACI swatch grid + hex preview
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -343,7 +343,7 @@ private fun EditLayerDialog(
                         val isSel = argb == colorArgb
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(24.dp)
                                 .clip(CircleShape)
                                 .background(Color(argb.toInt()))
                                 .border(
@@ -356,7 +356,6 @@ private fun EditLayerDialog(
                     }
                 }
 
-                // Lineweight chips
                 Text("Lineweight (mm)", color = CadColors.TextSecondary, fontSize = 12.sp)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -367,12 +366,11 @@ private fun EditLayerDialog(
                         FilterChip(
                             selected = isSel,
                             onClick = { lineweightMm = lw },
-                            label = { Text("%.2f".format(lw), fontSize = 11.sp, fontFamily = FontFamily.Monospace) },
+                            label = { Text("%.2f".format(lw), fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1) },
                         )
                     }
                 }
 
-                // Linetype chips
                 Text("Linetype", color = CadColors.TextSecondary, fontSize = 12.sp)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -382,54 +380,132 @@ private fun EditLayerDialog(
                         FilterChip(
                             selected = linetype == lt,
                             onClick = { linetype = lt },
-                            label = { Text(lt.displayName(), fontSize = 11.sp) },
+                            label = { Text(lt.displayName(), fontSize = 11.sp, maxLines = 1) },
                         )
                     }
                 }
 
-                // Visible / Locked toggles
+                // Layer Text Style section
+                Text("Layer Text Style (ByLayer)", color = CadColors.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Box {
+                    val curFamily = remember(textFont, textBold, textItalic) {
+                        FontFamily(CadFontManager.getTypeface(textFont, textBold, textItalic))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CadColors.SurfaceDark)
+                            .border(1.dp, CadColors.Hairline, RoundedCornerShape(6.dp))
+                            .clickable { showFontMenu = true }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(textFont, fontFamily = curFamily, color = CadColors.TextPrimary, fontSize = 13.sp)
+                        Text("▾", color = CadColors.AccentCyan, fontSize = 11.sp)
+                    }
+                    DropdownMenu(
+                        expanded = showFontMenu,
+                        onDismissRequest = { showFontMenu = false },
+                        modifier = Modifier.background(CadColors.SurfaceChrome),
+                    ) {
+                        CadFontManager.availableFonts.forEach { opt ->
+                            val fam = remember(opt.familyKey) {
+                                FontFamily(CadFontManager.getTypeface(opt.familyKey))
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            opt.displayName,
+                                            fontFamily = fam,
+                                            color = if (opt.familyKey == textFont) CadColors.AccentCyan else CadColors.TextPrimary,
+                                            fontSize = 13.sp,
+                                        )
+                                        Text(
+                                            "${opt.description} · Aa123 Ø25",
+                                            fontFamily = fam,
+                                            color = CadColors.TextSecondary,
+                                            fontSize = 10.sp,
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    textFont = opt.familyKey
+                                    showFontMenu = false
+                                },
+                            )
+                        }
+                    }
+                }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FilterChip(
-                        selected = visible,
-                        onClick = { visible = !visible },
-                        label = { Text(if (visible) "Visible" else "Hidden", fontSize = 11.sp) },
-                        leadingIcon = {
-                            Icon(
-                                if (visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
+                        selected = textBold,
+                        onClick = { textBold = !textBold },
+                        label = { Text("Bold", fontWeight = FontWeight.Bold, fontSize = 11.sp) },
                     )
                     FilterChip(
-                        selected = locked,
-                        onClick = { locked = !locked },
-                        label = { Text(if (locked) "Locked" else "Unlocked", fontSize = 11.sp) },
-                        leadingIcon = {
-                            Icon(
-                                if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
+                        selected = textItalic,
+                        onClick = { textItalic = !textItalic },
+                        label = { Text("Italic", fontSize = 11.sp) },
+                    )
+                    OutlinedTextField(
+                        value = textHeightStr,
+                        onValueChange = { textHeightStr = it },
+                        label = { Text("Def H", fontSize = 10.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
                     )
                 }
 
-                if (!isLayerZero) {
-                    TextButton(onClick = {
-                        if (entityCount > 0u) confirmDelete = true else onDelete()
-                    }) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = null,
-                            tint = CadColors.Danger,
-                            modifier = Modifier.size(16.dp),
+                if (isEdit) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = visible,
+                            onClick = { visible = !visible },
+                            label = { Text(if (visible) "Visible" else "Hidden", fontSize = 11.sp) },
+                            leadingIcon = {
+                                Icon(
+                                    if (visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Delete Layer", color = CadColors.Danger, fontSize = 12.sp)
+                        FilterChip(
+                            selected = locked,
+                            onClick = { locked = !locked },
+                            label = { Text(if (locked) "Locked" else "Unlocked", fontSize = 11.sp) },
+                            leadingIcon = {
+                                Icon(
+                                    if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                        )
+                    }
+                    if (!isLayerZero) {
+                        TextButton(onClick = {
+                            if (entityCount > 0u) confirmDelete = true else onDelete()
+                        }) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = null,
+                                tint = CadColors.Danger,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Delete Layer", color = CadColors.Danger, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -439,10 +515,11 @@ private fun EditLayerDialog(
                 enabled = isLayerZero || name.isNotBlank(),
                 onClick = {
                     val finalName = if (isLayerZero) "0" else name.trim()
-                    onSave(finalName, colorArgb, lineweightMm, linetype, visible, locked)
+                    val tH = (textHeightStr.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                    onSave(finalName, colorArgb, lineweightMm, linetype, visible, locked, textFont, textBold, textItalic, tH)
                 },
             ) {
-                Text("Save", color = CadColors.AccentCyan, fontWeight = FontWeight.Bold)
+                Text(if (isEdit) "Save" else "Create", color = CadColors.AccentCyan, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

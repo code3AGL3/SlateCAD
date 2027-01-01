@@ -29,14 +29,19 @@ impl CadTextStyle {
     }
 }
 
-/// Dimension arrowhead glyph type.
+/// Dimension arrowhead glyph type (10 standard AutoCAD styles).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
 pub enum DimArrowType {
     #[default]
     ClosedFilled,
-    ArchitecturalTick,
+    ClosedBlank,
     Open30,
+    Open90,
+    ArchitecturalTick,
+    Oblique,
     Dot,
+    DotBlank,
+    OriginIndicator,
     None,
 }
 
@@ -67,6 +72,10 @@ pub struct CadDimStyle {
     pub arrow_size: f64,
     // Text
     pub text_style: String,
+    /// Direct bundled font name (synced with linked TextStyle on DXF/DWG export).
+    pub font_name: String,
+    pub text_bold: bool,
+    pub text_italic: bool,
     pub text_color: Option<u32>,
     /// Dimension text height (`DIMTXT`).
     pub text_height: f64,
@@ -103,6 +112,9 @@ impl CadDimStyle {
             arrow_type: DimArrowType::ClosedFilled,
             arrow_size: 1.25,
             text_style: "Standard".to_string(),
+            font_name: "OSIFont".to_string(),
+            text_bold: false,
+            text_italic: false,
             text_color: None,
             text_height: 2.5,
             text_placement_v: DimTextVertical::Above,
@@ -130,6 +142,9 @@ impl CadDimStyle {
             arrow_type: DimArrowType::ClosedFilled,
             arrow_size: 2.5,
             text_style: "Standard".to_string(),
+            font_name: "OSIFont".to_string(),
+            text_bold: false,
+            text_italic: false,
             text_color: None,
             text_height: 2.5,
             text_placement_v: DimTextVertical::Above,

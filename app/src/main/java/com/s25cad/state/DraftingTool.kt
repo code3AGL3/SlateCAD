@@ -95,12 +95,22 @@ enum class DraftingTool(
     FILLET("Fillet", ToolGroup.MODIFY, "Tap first line"),
     EXPLODE("Explode", ToolGroup.MODIFY, "Tap composite entity to explode"),
     ERASE("Erase", ToolGroup.MODIFY, "Tap entity to erase"),
+    MATCH_PROPERTIES("Match Prop", ToolGroup.MODIFY, "Select source object"),
 
     // Annotate tools
     DIM_LINEAR("Dim Lin", ToolGroup.ANNOTATE, "Tap first extension origin"),
     DIM_ALIGNED("Dim Aln", ToolGroup.ANNOTATE, "Tap first extension origin"),
     DIM_ANGULAR("Dim Ang", ToolGroup.ANNOTATE, "Select arc or first line (Enter for 3-Point)"),
+    PLOT_WINDOW("Plot Window", ToolGroup.SELECT, "Tap first corner of plot window"),
 }
+
+data class MatchPropFilter(
+    val layer: Boolean = true,
+    val color: Boolean = true,
+    val lineweight: Boolean = true,
+    val linetype: Boolean = true,
+    val style: Boolean = true,
+)
 
 enum class NumericInputMode(val label: String, val unitSuffix: String) {
     LENGTH("Length", ""),
@@ -176,6 +186,9 @@ data class ActiveCommandState(
     val angularEntity1Id: ULong? = null,
     val angularEntity2Id: ULong? = null,
     val angularPreview: AngularDimPreview? = null,
+    val matchSourceId: ULong? = null,
+    val matchSourceSummary: String? = null,
+    val matchFilters: MatchPropFilter = MatchPropFilter(),
     val statusPrompt: String = DraftingTool.SELECT.shortHint,
 ) {
     val basePoint: Point2D? get() = points.lastOrNull()
@@ -183,6 +196,7 @@ data class ActiveCommandState(
     /** True in Select or object-selection stages where drag-box Blue Window / Green Crossing is active. */
     fun supportsSelectionBox(selectedCount: UInt): Boolean = when (tool) {
         DraftingTool.SELECT, DraftingTool.JOIN, DraftingTool.BLOCK_SELECT -> true
+        DraftingTool.MATCH_PROPERTIES -> matchSourceId != null
         DraftingTool.HATCH -> hatchPickMode == HatchPickMode.SELECT_OBJECT
         DraftingTool.MOVE,
         DraftingTool.COPY,

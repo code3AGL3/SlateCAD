@@ -70,6 +70,8 @@ fun ClassicTitleAndMenuBar(
     onOpen: () -> Unit,
     onSaveDxf: () -> Unit,
     onSaveDwg: () -> Unit,
+    onOpenPlot: () -> Unit = {},
+    onExportPdf: () -> Unit = {},
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onZoomExtents: () -> Unit,
@@ -178,6 +180,8 @@ fun ClassicTitleAndMenuBar(
                                 onOpen = onOpen,
                                 onSaveDxf = onSaveDxf,
                                 onSaveDwg = onSaveDwg,
+                                onOpenPlot = onOpenPlot,
+                                onExportPdf = onExportPdf,
                                 onUndo = onUndo,
                                 onRedo = onRedo,
                                 onZoomExtents = onZoomExtents,
@@ -257,6 +261,8 @@ private fun buildMenuActions(
     onOpen: () -> Unit,
     onSaveDxf: () -> Unit,
     onSaveDwg: () -> Unit,
+    onOpenPlot: () -> Unit,
+    onExportPdf: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onZoomExtents: () -> Unit,
@@ -276,7 +282,8 @@ private fun buildMenuActions(
         MenuAction("Open DXF / DWG...", onClick = onOpen),
         MenuAction("Save As DXF (Safe Fallback)", onClick = onSaveDxf),
         MenuAction("Export As DWG...", onClick = onSaveDwg),
-        MenuAction("Page Setup / Plot", onClick = { onComingSoon("Plot / Page Setup") }),
+        MenuAction("Page Setup / Plot... (PLOT)", onClick = onOpenPlot),
+        MenuAction("Export PDF...", onClick = onExportPdf),
     )
     "Edit" -> listOf(
         MenuAction("Undo", enabled = canUndo, onClick = onUndo),
@@ -294,7 +301,6 @@ private fun buildMenuActions(
     )
     "Format" -> listOf(
         MenuAction("Layers...", onClick = onOpenLayers),
-        MenuAction("Text Style... (ST)", onClick = onOpenTextStyles),
         MenuAction("Units & Drafting Settings...", onClick = onOpenSettings),
     )
     "Tools" -> listOf(
@@ -328,6 +334,7 @@ private fun buildMenuActions(
     )
     "Modify" -> listOf(
         MenuAction("Select / Escape", onClick = { onSelectTool(DraftingTool.SELECT) }),
+        MenuAction("Match Properties (MA)", onClick = { onSelectTool(DraftingTool.MATCH_PROPERTIES) }),
         MenuAction("Erase (E)", onClick = { onSelectTool(DraftingTool.ERASE) }),
         MenuAction("Copy (CO)", onClick = { onSelectTool(DraftingTool.COPY) }),
         MenuAction("Mirror (MI)", onClick = { onSelectTool(DraftingTool.MIRROR) }),

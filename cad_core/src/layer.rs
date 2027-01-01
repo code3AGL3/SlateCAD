@@ -59,6 +59,12 @@ pub struct Layer {
     pub linetype: LineTypeKind,
     pub visible: bool,
     pub locked: bool,
+    /// Default font name for `ByLayer` Text/MText entities on this layer.
+    pub text_font: String,
+    pub text_bold: bool,
+    pub text_italic: bool,
+    /// Default text height (`0.0` = variable/manual at placement).
+    pub text_height: f64,
 }
 
 impl Layer {
@@ -71,6 +77,10 @@ impl Layer {
             linetype: LineTypeKind::Continuous,
             visible: true,
             locked: false,
+            text_font: "OSIFont".to_string(),
+            text_bold: false,
+            text_italic: false,
+            text_height: 0.0,
         }
     }
 }

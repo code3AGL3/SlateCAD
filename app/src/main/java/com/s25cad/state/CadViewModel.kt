@@ -8,21 +8,30 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.s25cad.core.BlockCreateMode
 import com.s25cad.core.BlockSummary
+import com.s25cad.core.Bounds2D
 import com.s25cad.core.CadDimStyle
 import com.s25cad.core.CadEngine
 import com.s25cad.core.CadException
 import com.s25cad.core.CadFileVersion
 import com.s25cad.core.CadTextStyle
 import com.s25cad.core.DocumentStats
+import com.s25cad.core.DrawingUnit
 import com.s25cad.core.EntityProperties
 import com.s25cad.core.HatchBoundary
 import com.s25cad.core.HatchPattern
 import com.s25cad.core.Layer
 import com.s25cad.core.LineTypeKind
+import com.s25cad.core.MatchPropFlags
+import com.s25cad.core.PageSetup
+import com.s25cad.core.PaperSize
+import com.s25cad.core.PlotArea
+import com.s25cad.core.PlotOrientation
+import com.s25cad.core.PlotStyle
 import com.s25cad.core.Point2D
 import com.s25cad.core.RenderBuffer
 import com.s25cad.core.SnapResult
 import com.s25cad.core.UnitSystem
+import com.s25cad.plot.CadPlotMath
 import com.s25cad.ui.viewport.DraftingOverlays
 import com.s25cad.ui.viewport.ViewportTransform
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +89,24 @@ data class CadUiState(
     val showSettingsDialog: Boolean = false,
     val showTextStyleDialog: Boolean = false,
     val showDimStyleDialog: Boolean = false,
+    val showPlotDialog: Boolean = false,
+    val pageSetup: PageSetup = PageSetup(
+        paperSize = PaperSize.A4,
+        orientation = PlotOrientation.LANDSCAPE,
+        plotArea = PlotArea.EXTENTS,
+        windowMin = Point2D(0.0, 0.0),
+        windowMax = Point2D(0.0, 0.0),
+        fitToPaper = true,
+        drawingUnit = DrawingUnit.MILLIMETERS,
+        scaleNumeratorMm = 1.0,
+        scaleDenominatorUnits = 100.0,
+        centerPlot = true,
+        marginMm = 10.0,
+        plotStyle = PlotStyle.MONOCHROME,
+        plotLineweights = true,
+        plotSheetBorder = false,
+    ),
+    val lastExportedPdfUri: Uri? = null,
     val showHatchDialog: Boolean = false,
     val isHatchPreviewMode: Boolean = false,
     val showBlockDialog: Boolean = false,
@@ -93,6 +120,7 @@ data class CadUiState(
     val pendingInsertRotationDeg: Double = 0.0,
     val blockGhostSegments: List<Float> = emptyList(),
     val showTextPromptAt: Point2D? = null,
+    val lastUsedTextHeight: Double = 10.0,
     val numericDialogMode: NumericInputMode? = null,
     val radialMenuCenter: Pair<Float, Float>? = null,
     val radialPrimaryAction: RadialAction? = null, // null => open quick radial menu
@@ -132,14 +160,17 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             otrackEnabled = prefs.getBoolean("otrack_enabled", false),
             dynInputEnabled = prefs.getBoolean("dyn_input_enabled", true),
             showLineweights = prefs.getBoolean("show_lineweights", false),
+            pageSetup = loadDefaultPageSetup(),
         ),
     )
     val uiState: StateFlow<CadUiState> = _uiState.asStateFlow()
 
     private var viewportMeasured = false
     private var pendingZoomExtents = false
+    private var matchSourcePick: Pair<Point2D, Double>? = null
 
     init {
+        engine.setPageSetup(_uiState.value.pageSetup)
         refreshAll()
     }
 
@@ -226,6 +257,38 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         if (tool == DraftingTool.BLOCK_INSERT) {
             val defaultTab = if (_uiState.value.blocks.isNotEmpty()) BlockDialogTab.INSERT else BlockDialogTab.MAKE
             openBlockDialog(defaultTab)
+            return
+        }
+        if (tool == DraftingTool.MATCH_PROPERTIES) {
+            val s = _uiState.value
+            val preSel = if (s.stats.selectedCount == 1u) s.selectedProps else null
+            val layerName = preSel?.let { p -> s.layers.firstOrNull { it.id == p.layerId }?.name ?: "0" }
+            if (preSel == null) {
+                engine.clearSelection()
+            }
+            refreshAll()
+            _uiState.update {
+                it.copy(
+                    command = ActiveCommandState(
+                        tool = DraftingTool.MATCH_PROPERTIES,
+                        matchSourceId = preSel?.id,
+                        matchSourceSummary = preSel?.let { p -> "${p.kindName} ($layerName)" },
+                        statusPrompt = if (preSel != null) {
+                            "Select destination object(s) (tap or Blue/Green box)"
+                        } else {
+                            "Select source object"
+                        },
+                    ),
+                    activeSnap = null,
+                    radialMenuCenter = null,
+                    showPropertiesSheet = false,
+                    showHatchDialog = false,
+                    isHatchPreviewMode = false,
+                    showBlockDialog = false,
+                    blockGhostSegments = emptyList(),
+                    statusMessage = null,
+                )
+            }
             return
         }
         _uiState.update {
@@ -318,6 +381,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelCommand() {
+        val wasPlotWindow = _uiState.value.command.tool == DraftingTool.PLOT_WINDOW
         engine.clearSelection()
         _uiState.update {
             it.copy(
@@ -333,6 +397,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 showHatchDialog = false,
                 isHatchPreviewMode = false,
                 showBlockDialog = false,
+                showPlotDialog = wasPlotWindow,
                 blockGhostSegments = emptyList(),
                 radialMenuCenter = null,
                 showTextPromptAt = null,
@@ -933,6 +998,50 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            DraftingTool.PLOT_WINDOW -> {
+                if (cmd.points.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            command = cmd.copy(
+                                points = listOf(pt),
+                                statusPrompt = "Tap opposite corner of plot window",
+                            ),
+                        )
+                    }
+                } else {
+                    val p1 = cmd.points.first()
+                    val minX = minOf(p1.x, pt.x)
+                    val maxX = maxOf(p1.x, pt.x)
+                    val minY = minOf(p1.y, pt.y)
+                    val maxY = maxOf(p1.y, pt.y)
+                    if (maxX - minX > 1e-4 && maxY - minY > 1e-4) {
+                        val updated = _uiState.value.pageSetup.copy(
+                            plotArea = PlotArea.WINDOW,
+                            windowMin = Point2D(minX, minY),
+                            windowMax = Point2D(maxX, maxY),
+                        )
+                        engine.setPageSetup(updated)
+                        _uiState.update {
+                            it.copy(
+                                pageSetup = updated,
+                                showPlotDialog = true,
+                                command = ActiveCommandState(
+                                    tool = DraftingTool.SELECT,
+                                    statusPrompt = DraftingTool.SELECT.shortHint,
+                                ),
+                                statusMessage = "Plot window set",
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                statusMessage = "Plot window too small — pick opposite corner",
+                            )
+                        }
+                    }
+                }
+            }
+
             DraftingTool.CIRCLE -> {
                 if (cmd.points.isEmpty()) {
                     _uiState.update { it.copy(command = cmd.copy(points = listOf(pt), statusPrompt = "Tap circumference or type Radius")) }
@@ -1457,14 +1566,114 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     runEngineOp("Exploded") { engine.explodeEntities(listOf(hit)) }
                 }
             }
+
+            DraftingTool.MATCH_PROPERTIES -> {
+                val srcId = cmd.matchSourceId
+                if (srcId == null) {
+                    val hit = engine.selectAt(rawWorld, tolWorld, additive = false) ?: return
+                    val props = engine.getSelectedProperties()
+                    matchSourcePick = rawWorld to tolWorld
+                    refreshAll()
+                    val layerName = props?.let { p -> state.layers.firstOrNull { it.id == p.layerId }?.name ?: "0" } ?: "0"
+                    val summary = "${props?.kindName ?: "Entity"} ($layerName)"
+                    _uiState.update {
+                        it.copy(
+                            command = cmd.copy(
+                                matchSourceId = hit,
+                                matchSourceSummary = summary,
+                                statusPrompt = "Select destination object(s) (tap or Blue/Green box)",
+                            ),
+                            statusMessage = "Source: $summary",
+                        )
+                    }
+                } else {
+                    val hit = engine.hitTest(rawWorld, tolWorld) ?: return
+                    if (hit != srcId) {
+                        val flags = toRustMatchFlags(cmd.matchFilters)
+                        runEngineOp {
+                            val changed = engine.matchProperties(srcId, listOf(hit), flags)
+                            _uiState.update {
+                                it.copy(
+                                    statusMessage = if (changed > 0u) "Matched $changed object" else "No matching change (locked or identical)",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    fun submitTextEntity(content: String, height: Double) {
+    private fun toRustMatchFlags(f: MatchPropFilter): MatchPropFlags = MatchPropFlags(
+        layer = f.layer,
+        color = f.color,
+        linetype = f.linetype,
+        lineweight = f.lineweight,
+        textStyle = f.style,
+        dimStyle = f.style,
+        hatch = f.style,
+    )
+
+    fun toggleMatchFilter(key: String) {
+        _uiState.update { s ->
+            val cur = s.command.matchFilters
+            val next = when (key) {
+                "layer" -> cur.copy(layer = !cur.layer)
+                "color" -> cur.copy(color = !cur.color)
+                "lw" -> cur.copy(lineweight = !cur.lineweight)
+                "lt" -> cur.copy(linetype = !cur.linetype)
+                "style" -> cur.copy(style = !cur.style)
+                else -> cur
+            }
+            s.copy(command = s.command.copy(matchFilters = next))
+        }
+    }
+
+    fun matchNewSource() {
+        matchSourcePick = null
+        engine.clearSelection()
+        refreshAll()
+        _uiState.update {
+            it.copy(
+                command = it.command.copy(
+                    matchSourceId = null,
+                    matchSourceSummary = null,
+                    statusPrompt = "Select source object",
+                ),
+            )
+        }
+    }
+
+    fun matchDone() {
+        cancelCommand()
+    }
+
+    fun submitTextEntity(
+        content: String,
+        height: Double,
+        fontName: String? = null,
+        isBold: Boolean? = null,
+        isItalic: Boolean? = null,
+        widthFactor: Double = 1.0,
+        obliqueDeg: Double = 0.0,
+    ) {
         val pos = _uiState.value.showTextPromptAt ?: return
-        _uiState.update { it.copy(showTextPromptAt = null) }
+        val effH = height.coerceAtLeast(0.01)
+        _uiState.update { it.copy(showTextPromptAt = null, lastUsedTextHeight = effH) }
         if (content.isNotBlank()) {
-            runEngineOp("Text added") { engine.addText(pos, content.trim(), height.coerceAtLeast(1.0), 0.0) }
+            runEngineOp("Text added") {
+                engine.addText(
+                    pos,
+                    content.trim(),
+                    effH,
+                    0.0,
+                    fontName,
+                    isBold,
+                    isItalic,
+                    widthFactor,
+                    obliqueDeg,
+                )
+            }
         }
     }
 
@@ -2008,9 +2217,34 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     // ---- AutoCAD Blue Window / Green Crossing Selection ----
 
     fun selectInRect(corner1: Point2D, corner2: Point2D, crossing: Boolean) {
+        val cmd = _uiState.value.command
+        if (cmd.tool == DraftingTool.MATCH_PROPERTIES) {
+            val srcId = cmd.matchSourceId ?: return
+            val matched = engine.selectInRect(corner1, corner2, crossing, additive = false)
+            val targets = matched.filter { it != srcId }
+            val flags = toRustMatchFlags(cmd.matchFilters)
+            runEngineOp {
+                val changed = if (targets.isNotEmpty()) {
+                    engine.matchProperties(srcId, targets, flags)
+                } else {
+                    0u
+                }
+                val sp = matchSourcePick
+                if (sp != null) {
+                    engine.selectAt(sp.first, sp.second, additive = false)
+                } else {
+                    engine.clearSelection()
+                }
+                _uiState.update {
+                    it.copy(
+                        statusMessage = if (changed > 0u) "Matched $changed object${if (changed == 1u) "" else "s"}" else "No matching changes",
+                    )
+                }
+            }
+            return
+        }
         val matched = engine.selectInRect(corner1, corner2, crossing, additive = true)
         val modeLabel = if (crossing) "Crossing" else "Window"
-        val cmd = _uiState.value.command
         if (cmd.tool == DraftingTool.HATCH && cmd.hatchPickMode == HatchPickMode.SELECT_OBJECT) {
             val nextList = cmd.pickedHatchBoundaries.toMutableList()
             var added = 0
@@ -2483,6 +2717,8 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             "la", "layer", "layers" -> setLayersSheetOpen(true)
             "st", "style", "textstyles" -> setTextStyleDialogOpen(true)
             "d", "dimstyle", "ddim", "dimstyles" -> setDimStyleDialogOpen(true)
+            "ma", "matchprop", "match" -> selectTool(DraftingTool.MATCH_PROPERTIES)
+            "plot", "print", "pagesetup", "pdf" -> openPlotDialog()
             "esc", "cancel" -> cancelCommand()
             else -> _uiState.update {
                 it.copy(
@@ -2538,9 +2774,18 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
 
     fun countEntitiesOnLayer(layerId: UInt): UInt = engine.countEntitiesOnLayer(layerId)
 
-    fun addLayer(name: String, colorArgb: UInt, lineweightMm: Float, linetype: LineTypeKind) {
+    fun addLayer(
+        name: String,
+        colorArgb: UInt,
+        lineweightMm: Float,
+        linetype: LineTypeKind,
+        textFont: String = "OSIFont",
+        textBold: Boolean = false,
+        textItalic: Boolean = false,
+        textHeight: Double = 0.0,
+    ) {
         runEngineOp("Layer '$name' created") {
-            engine.addLayer(name, colorArgb, lineweightMm, linetype)
+            engine.addLayer(name, colorArgb, lineweightMm, linetype, textFont, textBold, textItalic, textHeight)
         }
     }
 
@@ -2556,9 +2801,26 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         linetype: LineTypeKind,
         visible: Boolean,
         locked: Boolean,
+        textFont: String = "OSIFont",
+        textBold: Boolean = false,
+        textItalic: Boolean = false,
+        textHeight: Double = 0.0,
     ) {
         runEngineOp("Layer '$newName' updated") {
-            engine.updateLayerByName(oldName, newName, colorArgb, lineweightMm, linetype, visible, locked)
+            engine.updateLayerByName(oldName, newName, colorArgb, lineweightMm, linetype, visible, locked, textFont, textBold, textItalic, textHeight)
+        }
+    }
+
+    fun setEntityTextProps(
+        entityId: ULong,
+        fontName: String?,
+        isBold: Boolean?,
+        isItalic: Boolean?,
+        widthFactor: Double,
+        obliqueAngleDeg: Double,
+    ) {
+        runEngineOp("Text style updated") {
+            engine.setEntityTextProps(entityId, fontName, isBold, isItalic, widthFactor, obliqueAngleDeg)
         }
     }
 
@@ -2849,6 +3111,119 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Page Setup & Plot (Vector PDF Export & Printing)
+    // -------------------------------------------------------------------------
+
+    fun openPlotDialog() {
+        _uiState.update { it.copy(showPlotDialog = true, pageSetup = engine.getPageSetup()) }
+    }
+
+    fun dismissPlotDialog() {
+        _uiState.update { it.copy(showPlotDialog = false) }
+    }
+
+    fun updatePageSetup(setup: PageSetup, persistAsDefault: Boolean = false) {
+        engine.setPageSetup(setup)
+        if (persistAsDefault) {
+            saveDefaultPageSetup(setup)
+        }
+        _uiState.update {
+            it.copy(
+                pageSetup = setup,
+                statusMessage = if (persistAsDefault) "Page setup saved as default" else null,
+            )
+        }
+    }
+
+    fun startPlotWindowPick(currentSetup: PageSetup) {
+        engine.setPageSetup(currentSetup)
+        _uiState.update {
+            it.copy(
+                pageSetup = currentSetup,
+                showPlotDialog = false,
+                command = ActiveCommandState(
+                    tool = DraftingTool.PLOT_WINDOW,
+                    statusPrompt = DraftingTool.PLOT_WINDOW.shortHint,
+                ),
+            )
+        }
+    }
+
+    fun getDocumentBounds(): Bounds2D? = engine.getDocumentBounds()
+
+    fun getDisplayBounds(): Bounds2D = _uiState.value.viewport.visibleWorldBounds(padPx = 0f)
+
+    fun buildPlotBufferForSetup(setup: PageSetup): RenderBuffer {
+        val extents = engine.getDocumentBounds()
+        val display = getDisplayBounds()
+        val transform = CadPlotMath.computePlotTransform(setup, extents, display)
+        val b = transform.plotBounds
+        return engine.buildPlotBuffer(b.minX, b.minY, b.maxX, b.maxY, transform.worldUnitsPerMm)
+    }
+
+    fun setLastExportedPdfUri(uri: Uri?, statusMessage: String?) {
+        _uiState.update {
+            it.copy(
+                lastExportedPdfUri = uri,
+                statusMessage = statusMessage,
+            )
+        }
+    }
+
+    private fun loadDefaultPageSetup(): PageSetup {
+        val paper = prefs.getString("plot_paper_size", null)
+            ?.let { runCatching { PaperSize.valueOf(it) }.getOrNull() } ?: PaperSize.A4
+        val orientation = prefs.getString("plot_orientation", null)
+            ?.let { runCatching { PlotOrientation.valueOf(it) }.getOrNull() } ?: PlotOrientation.LANDSCAPE
+        val area = prefs.getString("plot_area", null)
+            ?.let { runCatching { PlotArea.valueOf(it) }.getOrNull() } ?: PlotArea.EXTENTS
+        val fitToPaper = prefs.getBoolean("plot_fit_to_paper", true)
+        val unit = prefs.getString("plot_drawing_unit", null)
+            ?.let { runCatching { DrawingUnit.valueOf(it) }.getOrNull() } ?: DrawingUnit.MILLIMETERS
+        val scaleNum = prefs.getFloat("plot_scale_num", 1.0f).toDouble().takeIf { it > 0.0 } ?: 1.0
+        val scaleDen = prefs.getFloat("plot_scale_den", 100.0f).toDouble().takeIf { it > 0.0 } ?: 100.0
+        val centerPlot = prefs.getBoolean("plot_center", true)
+        val marginMm = prefs.getFloat("plot_margin_mm", 10.0f).toDouble().coerceIn(0.0, 100.0)
+        val style = prefs.getString("plot_style", null)
+            ?.let { runCatching { PlotStyle.valueOf(it) }.getOrNull() } ?: PlotStyle.MONOCHROME
+        val plotLineweights = prefs.getBoolean("plot_lineweights", true)
+        val plotSheetBorder = prefs.getBoolean("plot_sheet_border", false)
+        return PageSetup(
+            paperSize = paper,
+            orientation = orientation,
+            plotArea = if (area == PlotArea.WINDOW) PlotArea.EXTENTS else area,
+            windowMin = Point2D(0.0, 0.0),
+            windowMax = Point2D(0.0, 0.0),
+            fitToPaper = fitToPaper,
+            drawingUnit = unit,
+            scaleNumeratorMm = scaleNum,
+            scaleDenominatorUnits = scaleDen,
+            centerPlot = centerPlot,
+            marginMm = marginMm,
+            plotStyle = style,
+            plotLineweights = plotLineweights,
+            plotSheetBorder = plotSheetBorder,
+        )
+    }
+
+    private fun saveDefaultPageSetup(setup: PageSetup) {
+        prefs.edit()
+            .putString("plot_paper_size", setup.paperSize.name)
+            .putString("plot_orientation", setup.orientation.name)
+            .putString("plot_area", if (setup.plotArea == PlotArea.WINDOW) PlotArea.EXTENTS.name else setup.plotArea.name)
+            .putBoolean("plot_fit_to_paper", setup.fitToPaper)
+            .putString("plot_drawing_unit", setup.drawingUnit.name)
+            .putFloat("plot_scale_num", setup.scaleNumeratorMm.toFloat())
+            .putFloat("plot_scale_den", setup.scaleDenominatorUnits.toFloat())
+            .putBoolean("plot_center", setup.centerPlot)
+            .putFloat("plot_margin_mm", setup.marginMm.toFloat())
+            .putString("plot_style", setup.plotStyle.name)
+            .putBoolean("plot_lineweights", setup.plotLineweights)
+            .putBoolean("plot_sheet_border", setup.plotSheetBorder)
+            .apply()
+    }
+
     private fun refreshAll() {
         refreshStatsAndLayers()
         refreshRenderBuffer()
@@ -2863,6 +3238,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         val dimStyles = engine.listDimStyles()
         val activeDimStyle = engine.getActiveDimStyle()
         val props = engine.getSelectedProperties()
+        val setup = engine.getPageSetup()
         _uiState.update {
             it.copy(
                 stats = stats,
@@ -2873,6 +3249,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 dimStyles = dimStyles,
                 activeDimStyle = activeDimStyle,
                 selectedProps = props,
+                pageSetup = setup,
             )
         }
     }

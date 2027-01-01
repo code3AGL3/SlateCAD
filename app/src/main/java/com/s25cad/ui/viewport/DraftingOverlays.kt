@@ -464,7 +464,7 @@ object DraftingOverlays {
                     }
                 }
             }
-            DraftingTool.RECTANGLE -> {
+            DraftingTool.RECTANGLE, DraftingTool.PLOT_WINDOW -> {
                 val p0 = pts.first()
                 val sx0 = vp.worldToScreenX(p0.x)
                 val sy0 = vp.worldToScreenY(p0.y)
@@ -848,7 +848,7 @@ object DraftingOverlays {
                 primaryLine = "∠ ${command.angularPreview.label}"
                 secondaryLine = if (snap != null) snap.kind.name else "R:${formatCoord(command.angularPreview.radius, units)}"
             }
-            command.tool == DraftingTool.RECTANGLE && basePoint != null -> {
+            (command.tool == DraftingTool.RECTANGLE || command.tool == DraftingTool.PLOT_WINDOW) && basePoint != null -> {
                 val w = abs(effectiveWorld.x - basePoint.x)
                 val h = abs(effectiveWorld.y - basePoint.y)
                 primaryLine = "${formatCoord(w, units)} × ${formatCoord(h, units)}"

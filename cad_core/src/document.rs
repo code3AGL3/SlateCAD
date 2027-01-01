@@ -145,6 +145,7 @@ pub struct CadDocument2D {
     pub osnap_enabled: bool,
     pub osnap_mask: u32,
     pub dirty: bool,
+    pub page_setup: crate::types::PageSetup,
 }
 
 impl Default for CadDocument2D {
@@ -185,7 +186,27 @@ impl CadDocument2D {
             osnap_enabled: true,
             osnap_mask: snap_flags::ALL,
             dirty: false,
+            page_setup: crate::types::PageSetup::default(),
         }
+    }
+
+    // ---- Page Setup & Plot ----
+
+    pub fn get_page_setup(&self) -> crate::types::PageSetup {
+        self.page_setup.clone()
+    }
+
+    pub fn set_page_setup(&mut self, mut setup: crate::types::PageSetup) {
+        if !setup.scale_numerator_mm.is_finite() || setup.scale_numerator_mm <= 0.0 {
+            setup.scale_numerator_mm = 1.0;
+        }
+        if !setup.scale_denominator_units.is_finite() || setup.scale_denominator_units <= 0.0 {
+            setup.scale_denominator_units = 100.0;
+        }
+        if !setup.margin_mm.is_finite() || setup.margin_mm < 0.0 {
+            setup.margin_mm = 10.0;
+        }
+        self.page_setup = setup;
     }
 
     // ---- Text Styles (STYLE / ST) ----
@@ -338,6 +359,9 @@ impl CadDocument2D {
         }
         if !self.text_styles.contains_key(&style.text_style) {
             style.text_style = "Standard".to_string();
+        }
+        if style.font_name.trim().is_empty() {
+            style.font_name = "OSIFont".to_string();
         }
         if self.active_dim_style == name {
             self.dim_text_height = style.eff_text_height();
@@ -669,21 +693,57 @@ impl CadDocument2D {
         height: f64,
         rotation_rad: f64,
     ) -> Result<EntityId, CadError> {
+        self.add_text_styled(position, content, height, rotation_rad, None, None, None, 1.0, 0.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_text_styled(
+        &mut self,
+        position: Point2D,
+        content: String,
+        height: f64,
+        rotation_rad: f64,
+        font_name: Option<String>,
+        is_bold: Option<bool>,
+        is_italic: Option<bool>,
+        width_factor: f64,
+        oblique_angle_deg: f64,
+    ) -> Result<EntityId, CadError> {
         if content.trim().is_empty() {
             return Err(CadError::InvalidOperation {
                 reason: "Text content cannot be empty".into(),
             });
         }
+        let layer_default_h = self
+            .layers
+            .get(&self.active_layer_id)
+            .map(|l| l.text_height)
+            .unwrap_or(0.0);
         let ts = self.resolve_text_style(&self.active_text_style);
-        let base_h = if ts.fixed_height > 0.0 {
-            ts.fixed_height
-        } else if height.is_finite() && height > 0.0 {
+        let base_h = if height.is_finite() && height > 0.0 {
             height
+        } else if layer_default_h.is_finite() && layer_default_h > 0.0 {
+            layer_default_h
+        } else if ts.fixed_height > 0.0 {
+            ts.fixed_height
         } else {
             2.5
         };
         let parsed = mtext::parse_mtext(&content, base_h);
         let h = parsed.height_override.unwrap_or(base_h).max(0.01);
+        let clean_font = font_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let wf = if width_factor.is_finite() && width_factor > 0.05 {
+            width_factor.clamp(0.1, 10.0)
+        } else {
+            1.0
+        };
+        let obl = if oblique_angle_deg.is_finite() {
+            oblique_angle_deg.clamp(-85.0, 85.0)
+        } else {
+            0.0
+        };
         self.add_entity_geom(EntityGeometry::Text {
             position,
             content: parsed.text,
@@ -693,6 +753,11 @@ impl CadDocument2D {
             v_align: 0,
             wrap_width: 0.0,
             style_name: self.active_text_style.clone(),
+            font_name: clean_font,
+            is_bold,
+            is_italic,
+            width_factor: wf,
+            oblique_angle_deg: obl,
         })
     }
 
@@ -1557,6 +1622,21 @@ impl CadDocument2D {
         lineweight_mm: f32,
         linetype: LineTypeKind,
     ) -> Result<Layer, CadError> {
+        self.add_layer_with_text_style(name, color_argb, lineweight_mm, linetype, "OSIFont".into(), false, false, 0.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_layer_with_text_style(
+        &mut self,
+        name: String,
+        color_argb: u32,
+        lineweight_mm: f32,
+        linetype: LineTypeKind,
+        text_font: String,
+        text_bold: bool,
+        text_italic: bool,
+        text_height: f64,
+    ) -> Result<Layer, CadError> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err(CadError::InvalidOperation {
@@ -1570,6 +1650,11 @@ impl CadDocument2D {
         }
         let id = self.next_layer_id;
         self.next_layer_id += 1;
+        let clean_font = if text_font.trim().is_empty() {
+            "OSIFont".to_string()
+        } else {
+            text_font.trim().to_string()
+        };
         let layer = Layer {
             id,
             name: trimmed.to_string(),
@@ -1578,6 +1663,10 @@ impl CadDocument2D {
             linetype,
             visible: true,
             locked: false,
+            text_font: clean_font,
+            text_bold,
+            text_italic,
+            text_height: if text_height.is_finite() && text_height >= 0.0 { text_height } else { 0.0 },
         };
         self.layers.insert(id, layer.clone());
         self.layer_order.push(id);
@@ -1612,6 +1701,12 @@ impl CadDocument2D {
         }
         updated.name = trimmed;
         updated.lineweight_mm = updated.lineweight_mm.max(0.05);
+        if updated.text_font.trim().is_empty() {
+            updated.text_font = "OSIFont".to_string();
+        }
+        if !updated.text_height.is_finite() || updated.text_height < 0.0 {
+            updated.text_height = 0.0;
+        }
         if before == updated {
             return Ok(());
         }
@@ -1641,6 +1736,10 @@ impl CadDocument2D {
         linetype: LineTypeKind,
         visible: bool,
         locked: bool,
+        text_font: String,
+        text_bold: bool,
+        text_italic: bool,
+        text_height: f64,
     ) -> Result<Layer, CadError> {
         let id = self
             .find_layer_id_by_name(&old_name)
@@ -1655,6 +1754,10 @@ impl CadDocument2D {
             linetype,
             visible,
             locked,
+            text_font: if text_font.trim().is_empty() { "OSIFont".to_string() } else { text_font.trim().to_string() },
+            text_bold,
+            text_italic,
+            text_height: if text_height.is_finite() && text_height >= 0.0 { text_height } else { 0.0 },
         };
         self.update_layer(updated.clone())?;
         Ok(self.layers.get(&id).cloned().unwrap_or(updated))
@@ -2008,6 +2111,190 @@ impl CadDocument2D {
         });
         self.dirty = true;
         Ok(())
+    }
+
+    /// Update per-entity font/bold/italic/width_factor/oblique_angle_deg overrides on a Text entity.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_entity_text_props(
+        &mut self,
+        entity_id: EntityId,
+        font_name: Option<String>,
+        is_bold: Option<bool>,
+        is_italic: Option<bool>,
+        width_factor: f64,
+        oblique_angle_deg: f64,
+    ) -> Result<(), CadError> {
+        let before = self.ensure_entity_editable(entity_id)?.clone();
+        let mut after = before.clone();
+        if let EntityGeometry::Text {
+            font_name: fn_slot,
+            is_bold: b_slot,
+            is_italic: i_slot,
+            width_factor: wf_slot,
+            oblique_angle_deg: ob_slot,
+            ..
+        } = &mut after.geometry
+        {
+            *fn_slot = font_name
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            *b_slot = is_bold;
+            *i_slot = is_italic;
+            if width_factor.is_finite() && width_factor > 0.05 {
+                *wf_slot = width_factor.clamp(0.1, 10.0);
+            }
+            if oblique_angle_deg.is_finite() {
+                *ob_slot = oblique_angle_deg.clamp(-85.0, 85.0);
+            }
+        } else {
+            return Err(CadError::InvalidOperation {
+                reason: "Entity is not a Text object".into(),
+            });
+        }
+        self.insert_entity_raw(after.clone());
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![before],
+            after: vec![after],
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// AutoCAD-style Match Properties (`MATCHPROP` / `MA`): copies enabled general & same-type
+    /// properties from `source_id` onto each unlocked target entity in one undoable batch.
+    pub fn match_properties(
+        &mut self,
+        source_id: EntityId,
+        target_ids: &[EntityId],
+        flags: crate::types::MatchPropFlags,
+    ) -> Result<u32, CadError> {
+        let src = self
+            .entities
+            .get(&source_id)
+            .cloned()
+            .ok_or(CadError::EntityNotFound { id: source_id })?;
+
+        let mut before_list: Vec<Entity2D> = Vec::new();
+        let mut after_list: Vec<Entity2D> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        for &tid in target_ids {
+            if tid == source_id || !seen.insert(tid) {
+                continue;
+            }
+            let Some(orig) = self.entities.get(&tid).cloned() else {
+                continue;
+            };
+            // Skip entities on locked layers.
+            if self
+                .layers
+                .get(&orig.layer_id)
+                .is_some_and(|l| l.locked)
+            {
+                continue;
+            }
+            let mut next = orig.clone();
+            if flags.layer {
+                next.layer_id = src.layer_id;
+            }
+            if flags.color {
+                next.color_override = src.color_override;
+            }
+            if flags.linetype {
+                next.linetype_override = src.linetype_override;
+            }
+            if flags.lineweight {
+                next.lineweight_override = src.lineweight_override;
+            }
+
+            // Copy type-specific properties when source and destination share the same entity type.
+            match (&src.geometry, &mut next.geometry) {
+                (
+                    EntityGeometry::Text {
+                        height: sh,
+                        style_name: ss,
+                        font_name: sfn,
+                        is_bold: sb,
+                        is_italic: si,
+                        width_factor: swf,
+                        oblique_angle_deg: sob,
+                        ..
+                    },
+                    EntityGeometry::Text {
+                        height: th,
+                        style_name: ts,
+                        font_name: tfn,
+                        is_bold: tb,
+                        is_italic: ti,
+                        width_factor: twf,
+                        oblique_angle_deg: tob,
+                        ..
+                    },
+                ) if flags.text_style => {
+                    *th = *sh;
+                    *ts = ss.clone();
+                    *tfn = sfn.clone();
+                    *tb = *sb;
+                    *ti = *si;
+                    *twf = *swf;
+                    *tob = *sob;
+                }
+                (
+                    EntityGeometry::Dimension {
+                        dim_style_name: sds,
+                        text_height: sth,
+                        ..
+                    },
+                    EntityGeometry::Dimension {
+                        dim_style_name: tds,
+                        text_height: tth,
+                        block_cache: tbc,
+                        ..
+                    },
+                ) if flags.dim_style => {
+                    *tds = sds.clone();
+                    *tth = *sth;
+                    *tbc = None; // Clear block_cache so matched DimStyle renders cleanly.
+                }
+                (
+                    EntityGeometry::Hatch {
+                        pattern: sp,
+                        scale: ss,
+                        angle_deg: sa,
+                        ..
+                    },
+                    EntityGeometry::Hatch {
+                        pattern: tp,
+                        scale: ts,
+                        angle_deg: ta,
+                        ..
+                    },
+                ) if flags.hatch => {
+                    *tp = *sp;
+                    *ts = *ss;
+                    *ta = *sa;
+                }
+                _ => {}
+            }
+
+            if next != orig {
+                before_list.push(orig);
+                after_list.push(next);
+            }
+        }
+
+        let count = after_list.len() as u32;
+        if count > 0 {
+            for ent in &after_list {
+                self.insert_entity_raw(ent.clone());
+            }
+            self.undo_stack.push(UndoCommand::ReplaceEntities {
+                before: before_list,
+                after: after_list,
+            });
+            self.dirty = true;
+        }
+        Ok(count)
     }
 
     /// Update a subset of style properties on all currently selected entities in one undo step.
@@ -3110,11 +3397,30 @@ impl CadDocument2D {
     }
 
     pub fn build_render_buffer(&self, viewport: Bounds2D, world_per_px: f64) -> RenderBuffer {
+        self.build_render_buffer_impl(viewport, world_per_px, false)
+    }
+
+    /// Build a print-quality vector buffer for PDF export or system printing:
+    /// - Ignores `selected_ids` completely (no cyan highlight or grips)
+    /// - Skips hidden layers and infinite `XLine` construction lines
+    /// - Uses smooth print-grade curve tessellation (`<= 0.08 mm` chord error on paper)
+    pub fn build_plot_buffer(&self, plot_bounds: Bounds2D, world_units_per_mm: f64) -> RenderBuffer {
+        self.build_render_buffer_impl(plot_bounds, world_units_per_mm.max(1e-6), true)
+    }
+
+    fn build_render_buffer_impl(
+        &self,
+        viewport: Bounds2D,
+        world_per_px: f64,
+        is_plot: bool,
+    ) -> RenderBuffer {
         let mut ids = self.spatial.query_bounds(viewport);
-        // Append all XLines since they are infinite and excluded from the R-tree.
-        for e in self.entities.values() {
-            if matches!(e.geometry, EntityGeometry::XLine { .. }) {
-                ids.push(e.id);
+        if !is_plot {
+            // Append all XLines since they are infinite and excluded from the R-tree.
+            for e in self.entities.values() {
+                if matches!(e.geometry, EntityGeometry::XLine { .. }) {
+                    ids.push(e.id);
+                }
             }
         }
 
@@ -3176,7 +3482,7 @@ impl CadDocument2D {
             let width = e.lineweight_override.unwrap_or(layer.lineweight_mm);
             let eff_lt = e.linetype_override.unwrap_or(layer.linetype);
             let lt_code = eff_lt.code();
-            let is_sel = self.selected_ids.contains(&e.id);
+            let is_sel = !is_plot && self.selected_ids.contains(&e.id);
             let sel_flag = if is_sel { 1u8 } else { 0u8 };
 
             if is_sel && !matches!(e.geometry, EntityGeometry::XLine { .. }) {
@@ -3268,7 +3574,11 @@ impl CadDocument2D {
                 }
                 EntityGeometry::Circle { center, radius } => {
                     visible_entities += 1;
-                    let n = geometry::adaptive_arc_segments(*radius, std::f64::consts::TAU, world_per_px);
+                    let n = if is_plot {
+                        geometry::plot_arc_segments(*radius, std::f64::consts::TAU, world_per_px)
+                    } else {
+                        geometry::adaptive_arc_segments(*radius, std::f64::consts::TAU, world_per_px)
+                    };
                     let start_len = segments.len();
                     geometry::tessellate_arc(*center, *radius, 0.0, std::f64::consts::TAU, n, &mut segments);
                     let added = (segments.len() - start_len) / 4;
@@ -3286,7 +3596,11 @@ impl CadDocument2D {
                 } => {
                     visible_entities += 1;
                     let sweep = geometry::ccw_sweep(*start_angle, *end_angle);
-                    let n = geometry::adaptive_arc_segments(*radius, sweep, world_per_px);
+                    let n = if is_plot {
+                        geometry::plot_arc_segments(*radius, sweep, world_per_px)
+                    } else {
+                        geometry::adaptive_arc_segments(*radius, sweep, world_per_px)
+                    };
                     let start_len = segments.len();
                     geometry::tessellate_arc(*center, *radius, *start_angle, *end_angle, n, &mut segments);
                     let added = (segments.len() - start_len) / 4;
@@ -3305,9 +3619,47 @@ impl CadDocument2D {
                     v_align,
                     wrap_width,
                     style_name,
+                    font_name,
+                    is_bold,
+                    is_italic,
+                    width_factor,
+                    oblique_angle_deg,
                 } => {
                     visible_entities += 1;
                     let ts = self.resolve_text_style(style_name);
+                    let is_custom_style = !style_name.eq_ignore_ascii_case("Standard");
+                    let use_style_font = is_custom_style
+                        && layer.text_font.eq_ignore_ascii_case("OSIFont")
+                        && !layer.text_bold
+                        && !layer.text_italic;
+                    let base_font = if use_style_font {
+                        ts.font_name.clone()
+                    } else {
+                        layer.text_font.clone()
+                    };
+                    let base_bold = if use_style_font { ts.is_bold } else { layer.text_bold };
+                    let base_italic = if use_style_font { ts.is_italic } else { layer.text_italic };
+                    let res_font = font_name
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.to_string())
+                        .unwrap_or(base_font);
+                    let res_bold = is_bold.unwrap_or(base_bold);
+                    let res_italic = is_italic.unwrap_or(base_italic);
+                    let res_wf = if width_factor.is_finite() && *width_factor > 0.05 && (*width_factor - 1.0).abs() > 1e-4 {
+                        *width_factor
+                    } else if is_custom_style {
+                        ts.width_factor
+                    } else {
+                        *width_factor
+                    };
+                    let res_obl = if oblique_angle_deg.is_finite() && oblique_angle_deg.abs() > 1e-4 {
+                        *oblique_angle_deg
+                    } else if is_custom_style {
+                        ts.oblique_angle_deg
+                    } else {
+                        *oblique_angle_deg
+                    };
                     texts.push(TextPrimitive {
                         entity_id: e.id,
                         x: position.x as f32,
@@ -3320,11 +3672,11 @@ impl CadDocument2D {
                         h_align: *h_align,
                         v_align: *v_align,
                         wrap_width: *wrap_width as f32,
-                        font_name: ts.font_name,
-                        is_bold: ts.is_bold,
-                        is_italic: ts.is_italic,
-                        width_factor: ts.width_factor as f32,
-                        oblique_angle_deg: ts.oblique_angle_deg as f32,
+                        font_name: res_font,
+                        is_bold: res_bold,
+                        is_italic: res_italic,
+                        width_factor: res_wf as f32,
+                        oblique_angle_deg: res_obl as f32,
                     });
                 }
                 EntityGeometry::Dimension {
@@ -3341,6 +3693,13 @@ impl CadDocument2D {
                     visible_entities += 1;
                     let ds = self.resolve_dim_style(dim_style_name);
                     let dts = self.resolve_text_style(&ds.text_style);
+                    let dim_font_name = if !ds.font_name.trim().is_empty() {
+                        ds.font_name.clone()
+                    } else {
+                        dts.font_name.clone()
+                    };
+                    let dim_font_bold = ds.text_bold;
+                    let dim_font_italic = ds.text_italic;
                     let dim_line_col = ds.dim_line_color.unwrap_or(color);
                     let ext_line_col = ds.ext_line_color.unwrap_or(color);
                     let dim_text_col = ds.text_color.unwrap_or(color);
@@ -3366,6 +3725,7 @@ impl CadDocument2D {
                         let uy = dir_into.y / len;
                         let nx = -uy;
                         let ny = ux;
+                        let stroke_w = (width * 0.85).max(0.16);
                         match ds.arrow_type {
                             DimArrowType::ClosedFilled => {
                                 let hw = arrow_sz * 0.22;
@@ -3383,6 +3743,30 @@ impl CadDocument2D {
                                     holes: Vec::new(),
                                 });
                             }
+                            DimArrowType::ClosedBlank => {
+                                let hw = arrow_sz * 0.22;
+                                let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
+                                let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
+                                for (a, b) in [(tip, b1), (b1, b2), (b2, tip)] {
+                                    push_seg(a, b, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), e.id, sel_flag, segs, cols, widths, lts, eids, sels);
+                                }
+                            }
+                            DimArrowType::Open30 => {
+                                let hw = arrow_sz * 0.268; // tan(15°)
+                                let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
+                                let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
+                                for bpt in [b1, b2] {
+                                    push_seg(tip, bpt, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), e.id, sel_flag, segs, cols, widths, lts, eids, sels);
+                                }
+                            }
+                            DimArrowType::Open90 => {
+                                let d = arrow_sz * 0.55;
+                                let b1 = tip.add(ux * d + nx * d, uy * d + ny * d);
+                                let b2 = tip.add(ux * d - nx * d, uy * d - ny * d);
+                                for bpt in [b1, b2] {
+                                    push_seg(tip, bpt, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), e.id, sel_flag, segs, cols, widths, lts, eids, sels);
+                                }
+                            }
                             DimArrowType::ArchitecturalTick => {
                                 let half = arrow_sz * 0.55;
                                 let tx = (ux - uy) * 0.7071 * half;
@@ -3391,7 +3775,7 @@ impl CadDocument2D {
                                     tip.add(-tx, -ty),
                                     tip.add(tx, ty),
                                     dim_line_col,
-                                    (width * 0.95).max(0.18),
+                                    (width * 1.15).max(0.22),
                                     LineTypeKind::Continuous.code(),
                                     e.id,
                                     sel_flag,
@@ -3403,27 +3787,25 @@ impl CadDocument2D {
                                     sels,
                                 );
                             }
-                            DimArrowType::Open30 => {
-                                let hw = arrow_sz * 0.268; // tan(15°)
-                                let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
-                                let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
-                                for bpt in [b1, b2] {
-                                    push_seg(
-                                        tip,
-                                        bpt,
-                                        dim_line_col,
-                                        (width * 0.85).max(0.16),
-                                        LineTypeKind::Continuous.code(),
-                                        e.id,
-                                        sel_flag,
-                                        segs,
-                                        cols,
-                                        widths,
-                                        lts,
-                                        eids,
-                                        sels,
-                                    );
-                                }
+                            DimArrowType::Oblique => {
+                                let half = arrow_sz * 0.65;
+                                let tx = (ux - uy) * 0.7071 * half;
+                                let ty = (ux + uy) * 0.7071 * half;
+                                push_seg(
+                                    tip.add(-tx, -ty),
+                                    tip.add(tx, ty),
+                                    dim_line_col,
+                                    (width * 0.75).max(0.14),
+                                    LineTypeKind::Continuous.code(),
+                                    e.id,
+                                    sel_flag,
+                                    segs,
+                                    cols,
+                                    widths,
+                                    lts,
+                                    eids,
+                                    sels,
+                                );
                             }
                             DimArrowType::Dot => {
                                 let r = arrow_sz * 0.25;
@@ -3440,6 +3822,32 @@ impl CadDocument2D {
                                     outer,
                                     holes: Vec::new(),
                                 });
+                            }
+                            DimArrowType::DotBlank => {
+                                let r = arrow_sz * 0.25;
+                                let segs_n = 16usize;
+                                let mut prev = Point2D::new(tip.x + r, tip.y);
+                                for k in 1..=segs_n {
+                                    let a = std::f64::consts::TAU * (k as f64) / (segs_n as f64);
+                                    let next = Point2D::new(tip.x + r * a.cos(), tip.y + r * a.sin());
+                                    push_seg(prev, next, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), e.id, sel_flag, segs, cols, widths, lts, eids, sels);
+                                    prev = next;
+                                }
+                            }
+                            DimArrowType::OriginIndicator => {
+                                let r = arrow_sz * 0.28;
+                                let segs_n = 16usize;
+                                let mut prev = Point2D::new(tip.x + r, tip.y);
+                                for k in 1..=segs_n {
+                                    let a = std::f64::consts::TAU * (k as f64) / (segs_n as f64);
+                                    let next = Point2D::new(tip.x + r * a.cos(), tip.y + r * a.sin());
+                                    push_seg(prev, next, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), e.id, sel_flag, segs, cols, widths, lts, eids, sels);
+                                    prev = next;
+                                }
+                                let half = arrow_sz * 0.48;
+                                let tx = (ux - uy) * 0.7071 * half;
+                                let ty = (ux + uy) * 0.7071 * half;
+                                push_seg(tip.add(-tx, -ty), tip.add(tx, ty), dim_line_col, stroke_w, LineTypeKind::Continuous.code(), e.id, sel_flag, segs, cols, widths, lts, eids, sels);
                             }
                             DimArrowType::None => {}
                         }
@@ -3483,9 +3891,9 @@ impl CadDocument2D {
                                 h_align: lbl.h_align,
                                 v_align: lbl.v_align,
                                 wrap_width: lbl.wrap_width as f32,
-                                font_name: dts.font_name.clone(),
-                                is_bold: dts.is_bold,
-                                is_italic: dts.is_italic,
+                                font_name: dim_font_name.clone(),
+                                is_bold: dim_font_bold,
+                                is_italic: dim_font_italic,
                                 width_factor: dts.width_factor as f32,
                                 oblique_angle_deg: dts.oblique_angle_deg as f32,
                             });
@@ -3493,17 +3901,49 @@ impl CadDocument2D {
                     } else if let Some(ang) = angular {
                         let eff_h = ds.eff_text_height().max(0.001);
                         let ext_off = ds.eff_ext_offset();
+                        let ext_exe = ds.eff_ext_extend();
                         let arrow_sz = ds.eff_arrow_size();
-                        if let Some(comp) = geometry::compute_angular_dim(
+                        let gap = ds.eff_text_gap();
+                        // Compute angle once for exact formatted label width (honoring angular_precision)
+                        let prelim = geometry::compute_angular_dim_styled(
                             ang.vertex,
                             ang.arm1,
                             ang.arm2,
                             ang.arc_point,
                             ang.two_line,
                             ext_off,
+                            ext_exe,
                             arrow_sz,
                             eff_h,
+                            gap,
+                            ds.text_placement_v == DimTextVertical::Above,
+                            ds.text_aligned,
                             None,
+                        );
+                        let formatted_override = prelim.as_ref().map(|p| {
+                            let formatted_ang = styles::format_dim_angular(p.angle_deg, &ds);
+                            match text_override {
+                                Some(ov) if !ov.trim().is_empty() => {
+                                    let replaced = ov.replace("<>", &formatted_ang);
+                                    mtext::parse_mtext(&replaced, eff_h).text
+                                }
+                                _ => formatted_ang,
+                            }
+                        });
+                        if let Some(comp) = geometry::compute_angular_dim_styled(
+                            ang.vertex,
+                            ang.arm1,
+                            ang.arm2,
+                            ang.arc_point,
+                            ang.two_line,
+                            ext_off,
+                            ext_exe,
+                            arrow_sz,
+                            eff_h,
+                            gap,
+                            ds.text_placement_v == DimTextVertical::Above,
+                            ds.text_aligned,
+                            formatted_override.as_deref(),
                         ) {
                             let dim_w = (width * 0.7).max(0.13);
                             if !ds.suppress_ext_1 {
@@ -3540,109 +3980,92 @@ impl CadDocument2D {
                                     &mut segment_selected,
                                 );
                             }
-                            let steps = geometry::adaptive_arc_segments(
-                                comp.radius,
-                                comp.sweep_angle,
-                                world_per_px,
-                            );
-                            let mut arc_flat = Vec::with_capacity(steps * 4);
-                            geometry::tessellate_arc(
-                                comp.vertex,
-                                comp.radius,
-                                comp.start_angle,
-                                comp.start_angle + comp.sweep_angle,
-                                steps,
-                                &mut arc_flat,
-                            );
-                            for chunk in arc_flat.chunks_exact(4) {
-                                push_seg(
-                                    Point2D::new(chunk[0] as f64, chunk[1] as f64),
-                                    Point2D::new(chunk[2] as f64, chunk[3] as f64),
-                                    dim_line_col,
-                                    dim_w,
-                                    LineTypeKind::Continuous.code(),
-                                    e.id,
-                                    sel_flag,
-                                    &mut segments,
-                                    &mut segment_colors,
-                                    &mut segment_widths,
-                                    &mut segment_linetypes,
-                                    &mut segment_entity_ids,
-                                    &mut segment_selected,
-                                );
-                            }
-                            let eff_arrow = arrow_sz.min((comp.radius * comp.sweep_angle * 0.35).max(0.0));
-                            let end_a = comp.start_angle + comp.sweep_angle;
-                            let ps = Point2D::new(
-                                comp.vertex.x + comp.radius * comp.start_angle.cos(),
-                                comp.vertex.y + comp.radius * comp.start_angle.sin(),
-                            );
-                            let pe = Point2D::new(
-                                comp.vertex.x + comp.radius * end_a.cos(),
-                                comp.vertex.y + comp.radius * end_a.sin(),
-                            );
-                            emit_arrow(
-                                ps,
-                                Point2D::new(-comp.start_angle.sin(), comp.start_angle.cos()),
-                                eff_arrow,
-                                &mut segments,
-                                &mut segment_colors,
-                                &mut segment_widths,
-                                &mut segment_linetypes,
-                                &mut segment_entity_ids,
-                                &mut segment_selected,
-                                &mut filled_polygons,
-                            );
-                            emit_arrow(
-                                pe,
-                                Point2D::new(end_a.sin(), -end_a.cos()),
-                                eff_arrow,
-                                &mut segments,
-                                &mut segment_colors,
-                                &mut segment_widths,
-                                &mut segment_linetypes,
-                                &mut segment_entity_ids,
-                                &mut segment_selected,
-                                &mut filled_polygons,
-                            );
-                            let formatted_ang = styles::format_dim_angular(comp.angle_deg, &ds);
-                            let label = match text_override {
-                                Some(ov) if !ov.trim().is_empty() => {
-                                    let replaced = ov.replace("<>", &formatted_ang);
-                                    mtext::parse_mtext(&replaced, eff_h).text
+                            // Emit all arc sub-spans (split cleanly for Centered, or interior + exterior tails for narrow).
+                            for &(sa, ea) in &comp.arc_spans {
+                                let sw = ea - sa;
+                                if sw <= 1e-5 {
+                                    continue;
                                 }
-                                _ => formatted_ang,
-                            };
-                            let mid_a = comp.start_angle + 0.5 * comp.sweep_angle;
-                            let gap = ds.eff_text_gap();
-                            let lbl_r = match ds.text_placement_v {
-                                DimTextVertical::Above => comp.radius + gap + eff_h * 0.35,
-                                DimTextVertical::Centered => comp.radius,
-                            };
-                            let lbl_pos = Point2D::new(
-                                comp.vertex.x + lbl_r * mid_a.cos(),
-                                comp.vertex.y + lbl_r * mid_a.sin(),
-                            );
-                            let lbl_rot = if ds.text_aligned {
-                                comp.label_rot_rad as f32
+                                let steps = if is_plot {
+                                    geometry::plot_arc_segments(comp.radius, sw, world_per_px)
+                                } else {
+                                    geometry::adaptive_arc_segments(
+                                        comp.radius,
+                                        sw,
+                                        world_per_px,
+                                    )
+                                };
+                                let mut arc_flat = Vec::with_capacity(steps * 4);
+                                geometry::tessellate_arc(
+                                    comp.vertex,
+                                    comp.radius,
+                                    sa,
+                                    ea,
+                                    steps,
+                                    &mut arc_flat,
+                                );
+                                for chunk in arc_flat.chunks_exact(4) {
+                                    push_seg(
+                                        Point2D::new(chunk[0] as f64, chunk[1] as f64),
+                                        Point2D::new(chunk[2] as f64, chunk[3] as f64),
+                                        dim_line_col,
+                                        dim_w,
+                                        LineTypeKind::Continuous.code(),
+                                        e.id,
+                                        sel_flag,
+                                        &mut segments,
+                                        &mut segment_colors,
+                                        &mut segment_widths,
+                                        &mut segment_linetypes,
+                                        &mut segment_entity_ids,
+                                        &mut segment_selected,
+                                    );
+                                }
+                            }
+                            let eff_arrow = if comp.is_narrow {
+                                arrow_sz
                             } else {
-                                0.0f32
+                                arrow_sz.min((comp.radius * comp.sweep_angle * 0.35).max(0.0))
                             };
+                            emit_arrow(
+                                comp.arrow_start.0,
+                                comp.arrow_start.1,
+                                eff_arrow,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                                &mut filled_polygons,
+                            );
+                            emit_arrow(
+                                comp.arrow_end.0,
+                                comp.arrow_end.1,
+                                eff_arrow,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                                &mut filled_polygons,
+                            );
                             texts.push(TextPrimitive {
                                 entity_id: e.id,
-                                x: lbl_pos.x as f32,
-                                y: lbl_pos.y as f32,
+                                x: comp.label_pos.x as f32,
+                                y: comp.label_pos.y as f32,
                                 height: eff_h as f32,
-                                rotation_rad: lbl_rot,
+                                rotation_rad: comp.label_rot_rad as f32,
                                 color_argb: dim_text_col,
-                                content: label,
+                                content: comp.label,
                                 selected: is_sel,
                                 h_align: 1,
-                                v_align: if ds.text_placement_v == DimTextVertical::Centered { 1 } else { 0 },
+                                v_align: 1,
                                 wrap_width: 0.0,
-                                font_name: dts.font_name.clone(),
-                                is_bold: dts.is_bold,
-                                is_italic: dts.is_italic,
+                                font_name: dim_font_name.clone(),
+                                is_bold: dim_font_bold,
+                                is_italic: dim_font_italic,
                                 width_factor: dts.width_factor as f32,
                                 oblique_angle_deg: dts.oblique_angle_deg as f32,
                             });
@@ -3790,9 +4213,9 @@ impl CadDocument2D {
                                 h_align: 1,
                                 v_align: if ds.text_placement_v == DimTextVertical::Centered { 1 } else { 0 },
                                 wrap_width: 0.0,
-                                font_name: dts.font_name.clone(),
-                                is_bold: dts.is_bold,
-                                is_italic: dts.is_italic,
+                                font_name: dim_font_name.clone(),
+                                is_bold: dim_font_bold,
+                                is_italic: dim_font_italic,
                                 width_factor: dts.width_factor as f32,
                                 oblique_angle_deg: dts.oblique_angle_deg as f32,
                             });
@@ -3800,9 +4223,10 @@ impl CadDocument2D {
                     }
                 }
                 EntityGeometry::XLine { origin, direction } => {
-                    if let Some((a, b)) =
-                        geometry::clip_infinite_line_to_bounds(*origin, *direction, viewport)
-                    {
+                    if !is_plot {
+                        if let Some((a, b)) =
+                            geometry::clip_infinite_line_to_bounds(*origin, *direction, viewport)
+                        {
                         visible_entities += 1;
                         if is_sel {
                             for g in e.grips() {
@@ -3831,6 +4255,7 @@ impl CadDocument2D {
                             &mut segment_entity_ids,
                             &mut segment_selected,
                         );
+                        }
                     }
                 }
                 EntityGeometry::Point { position } => {
@@ -3850,15 +4275,27 @@ impl CadDocument2D {
                 } => {
                     visible_entities += 1;
                     let start_len = segments.len();
-                    geometry::tessellate_ellipse(
-                        *center,
-                        *major_axis_vec,
-                        *minor_ratio,
-                        *start_angle,
-                        *end_angle,
-                        world_per_px,
-                        &mut segments,
-                    );
+                    if is_plot {
+                        geometry::tessellate_ellipse_plot(
+                            *center,
+                            *major_axis_vec,
+                            *minor_ratio,
+                            *start_angle,
+                            *end_angle,
+                            world_per_px,
+                            &mut segments,
+                        );
+                    } else {
+                        geometry::tessellate_ellipse(
+                            *center,
+                            *major_axis_vec,
+                            *minor_ratio,
+                            *start_angle,
+                            *end_angle,
+                            world_per_px,
+                            &mut segments,
+                        );
+                    }
                     let added = (segments.len() - start_len) / 4;
                     segment_colors.resize(segment_colors.len() + added, color);
                     segment_widths.resize(segment_widths.len() + added, width);
@@ -3868,7 +4305,7 @@ impl CadDocument2D {
                 }
                 EntityGeometry::Spline { fit_points, closed } => {
                     visible_entities += 1;
-                    let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 12);
+                    let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, if is_plot { 24 } else { 12 });
                     for w in sampled.windows(2) {
                         push_seg(
                             w[0],
@@ -4026,7 +4463,11 @@ impl CadDocument2D {
                                 }
                             }
                             EntityGeometry::Circle { center, radius } => {
-                                let n = geometry::adaptive_arc_segments(*radius, std::f64::consts::TAU, world_per_px);
+                                let n = if is_plot {
+                        geometry::plot_arc_segments(*radius, std::f64::consts::TAU, world_per_px)
+                    } else {
+                        geometry::adaptive_arc_segments(*radius, std::f64::consts::TAU, world_per_px)
+                    };
                                 let start_len = segments.len();
                                 geometry::tessellate_arc(*center, *radius, 0.0, std::f64::consts::TAU, n, &mut segments);
                                 let added = (segments.len() - start_len) / 4;
@@ -4043,7 +4484,11 @@ impl CadDocument2D {
                                 end_angle,
                             } => {
                                 let sweep = geometry::ccw_sweep(*start_angle, *end_angle);
-                                let n = geometry::adaptive_arc_segments(*radius, sweep, world_per_px);
+                                let n = if is_plot {
+                        geometry::plot_arc_segments(*radius, sweep, world_per_px)
+                    } else {
+                        geometry::adaptive_arc_segments(*radius, sweep, world_per_px)
+                    };
                                 let start_len = segments.len();
                                 geometry::tessellate_arc(*center, *radius, *start_angle, *end_angle, n, &mut segments);
                                 let added = (segments.len() - start_len) / 4;
@@ -4062,8 +4507,30 @@ impl CadDocument2D {
                                 v_align,
                                 wrap_width,
                                 style_name,
+                                font_name,
+                                is_bold,
+                                is_italic,
+                                width_factor,
+                                oblique_angle_deg,
                             } => {
                                 let ts = self.resolve_text_style(style_name);
+                                let is_custom_style = !style_name.eq_ignore_ascii_case("Standard");
+                                let use_style_font = is_custom_style
+                                    && layer.text_font.eq_ignore_ascii_case("OSIFont")
+                                    && !layer.text_bold
+                                    && !layer.text_italic;
+                                let base_font = if use_style_font {
+                                    ts.font_name.clone()
+                                } else {
+                                    layer.text_font.clone()
+                                };
+                                let base_bold = if use_style_font { ts.is_bold } else { layer.text_bold };
+                                let base_italic = if use_style_font { ts.is_italic } else { layer.text_italic };
+                                let res_font = font_name
+                                    .as_deref()
+                                    .filter(|s| !s.trim().is_empty())
+                                    .map(|s| s.to_string())
+                                    .unwrap_or(base_font);
                                 texts.push(TextPrimitive {
                                     entity_id: e.id,
                                     x: position.x as f32,
@@ -4076,11 +4543,11 @@ impl CadDocument2D {
                                     h_align: *h_align,
                                     v_align: *v_align,
                                     wrap_width: *wrap_width as f32,
-                                    font_name: ts.font_name,
-                                    is_bold: ts.is_bold,
-                                    is_italic: ts.is_italic,
-                                    width_factor: ts.width_factor as f32,
-                                    oblique_angle_deg: ts.oblique_angle_deg as f32,
+                                    font_name: res_font,
+                                    is_bold: is_bold.unwrap_or(base_bold),
+                                    is_italic: is_italic.unwrap_or(base_italic),
+                                    width_factor: if width_factor.is_finite() && *width_factor > 0.05 { *width_factor as f32 } else { ts.width_factor as f32 },
+                                    oblique_angle_deg: if oblique_angle_deg.is_finite() && oblique_angle_deg.abs() > 1e-4 { *oblique_angle_deg as f32 } else { ts.oblique_angle_deg as f32 },
                                 });
                             }
                             EntityGeometry::Point { position } => {
@@ -4098,15 +4565,27 @@ impl CadDocument2D {
                                 end_angle,
                             } => {
                                 let start_len = segments.len();
-                                geometry::tessellate_ellipse(
-                                    *center,
-                                    *major_axis_vec,
-                                    *minor_ratio,
-                                    *start_angle,
-                                    *end_angle,
-                                    world_per_px,
-                                    &mut segments,
-                                );
+                                if is_plot {
+                                    geometry::tessellate_ellipse_plot(
+                                        *center,
+                                        *major_axis_vec,
+                                        *minor_ratio,
+                                        *start_angle,
+                                        *end_angle,
+                                        world_per_px,
+                                        &mut segments,
+                                    );
+                                } else {
+                                    geometry::tessellate_ellipse(
+                                        *center,
+                                        *major_axis_vec,
+                                        *minor_ratio,
+                                        *start_angle,
+                                        *end_angle,
+                                        world_per_px,
+                                        &mut segments,
+                                    );
+                                }
                                 let added = (segments.len() - start_len) / 4;
                                 segment_colors.resize(segment_colors.len() + added, c_col);
                                 segment_widths.resize(segment_widths.len() + added, c_w);
@@ -4115,7 +4594,7 @@ impl CadDocument2D {
                                 segment_selected.resize(segment_selected.len() + added, sel_flag);
                             }
                             EntityGeometry::Spline { fit_points, closed } => {
-                                let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 12);
+                                let sampled = geometry::tessellate_catmull_rom_spline(fit_points, *closed, if is_plot { 24 } else { 12 });
                                 for w in sampled.windows(2) {
                                     push_seg(
                                         w[0],
@@ -4230,7 +4709,11 @@ impl CadDocument2D {
                                         for (a, b) in [comp.ext1, comp.ext2] {
                                             push_seg(a, b, c_col, dim_w, LineTypeKind::Continuous.code(), e.id, sel_flag, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected);
                                         }
-                                        let steps = geometry::adaptive_arc_segments(comp.radius, comp.sweep_angle, world_per_px);
+                                        let steps = if is_plot {
+                                            geometry::plot_arc_segments(comp.radius, comp.sweep_angle, world_per_px)
+                                        } else {
+                                            geometry::adaptive_arc_segments(comp.radius, comp.sweep_angle, world_per_px)
+                                        };
                                         let mut arc_flat = Vec::with_capacity(steps * 4);
                                         geometry::tessellate_arc(comp.vertex, comp.radius, comp.start_angle, comp.start_angle + comp.sweep_angle, steps, &mut arc_flat);
                                         for chunk in arc_flat.chunks_exact(4) {
@@ -4302,22 +4785,24 @@ impl CadDocument2D {
                                 }
                             }
                             EntityGeometry::XLine { origin, direction } => {
-                                if let Some((a, b)) = geometry::clip_infinite_line_to_bounds(*origin, *direction, viewport) {
-                                    push_seg(
-                                        a,
-                                        b,
-                                        c_col,
-                                        (c_w * 0.7).max(0.13),
-                                        LineTypeKind::Dashed.code(),
-                                        e.id,
-                                        sel_flag,
-                                        &mut segments,
-                                        &mut segment_colors,
-                                        &mut segment_widths,
-                                        &mut segment_linetypes,
-                                        &mut segment_entity_ids,
-                                        &mut segment_selected,
-                                    );
+                                if !is_plot {
+                                    if let Some((a, b)) = geometry::clip_infinite_line_to_bounds(*origin, *direction, viewport) {
+                                        push_seg(
+                                            a,
+                                            b,
+                                            c_col,
+                                            (c_w * 0.7).max(0.13),
+                                            LineTypeKind::Dashed.code(),
+                                            e.id,
+                                            sel_flag,
+                                            &mut segments,
+                                            &mut segment_colors,
+                                            &mut segment_widths,
+                                            &mut segment_linetypes,
+                                            &mut segment_entity_ids,
+                                            &mut segment_selected,
+                                        );
+                                    }
                                 }
                             }
                             EntityGeometry::BlockReference { .. } => {}

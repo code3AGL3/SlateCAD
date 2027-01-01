@@ -42,6 +42,11 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             v_align,
             wrap_width,
             style_name,
+            font_name,
+            is_bold,
+            is_italic,
+            width_factor,
+            oblique_angle_deg,
         } => EntityGeometry::Text {
             position: position.add(dx, dy),
             content: content.clone(),
@@ -51,6 +56,11 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             v_align: *v_align,
             wrap_width: *wrap_width,
             style_name: style_name.clone(),
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
+            width_factor: *width_factor,
+            oblique_angle_deg: *oblique_angle_deg,
         },
         EntityGeometry::Dimension {
             p1,
@@ -189,6 +199,11 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             v_align,
             wrap_width,
             style_name,
+            font_name,
+            is_bold,
+            is_italic,
+            width_factor,
+            oblique_angle_deg,
         } => EntityGeometry::Text {
             position: geometry::rotate_point(*position, center, angle_rad),
             content: content.clone(),
@@ -198,6 +213,11 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             v_align: *v_align,
             wrap_width: *wrap_width,
             style_name: style_name.clone(),
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
+            width_factor: *width_factor,
+            oblique_angle_deg: *oblique_angle_deg,
         },
         EntityGeometry::Dimension {
             p1,
@@ -348,6 +368,11 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             v_align,
             wrap_width,
             style_name,
+            font_name,
+            is_bold,
+            is_italic,
+            width_factor,
+            oblique_angle_deg,
         } => EntityGeometry::Text {
             position: geometry::mirror_point(*position, a, b),
             content: content.clone(),
@@ -357,6 +382,11 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             v_align: *v_align,
             wrap_width: *wrap_width,
             style_name: style_name.clone(),
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
+            width_factor: *width_factor,
+            oblique_angle_deg: *oblique_angle_deg,
         },
         EntityGeometry::Dimension {
             p1,
@@ -1124,6 +1154,11 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             v_align,
             wrap_width,
             style_name,
+            font_name,
+            is_bold,
+            is_italic,
+            width_factor,
+            oblique_angle_deg,
         } => EntityGeometry::Text {
             position: scale_point(*position, base, f),
             content: content.clone(),
@@ -1133,6 +1168,11 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             v_align: *v_align,
             wrap_width: *wrap_width * f,
             style_name: style_name.clone(),
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
+            width_factor: *width_factor,
+            oblique_angle_deg: *oblique_angle_deg,
         },
         EntityGeometry::Dimension {
             p1,
@@ -1339,6 +1379,11 @@ pub fn stretch_entity(
             v_align,
             wrap_width,
             style_name,
+            font_name,
+            is_bold,
+            is_italic,
+            width_factor,
+            oblique_angle_deg,
         } => {
             let (np, m) = stretch_pt(*position, crossing, dx, dy);
             moved_any = m;
@@ -1351,6 +1396,11 @@ pub fn stretch_entity(
                 v_align: *v_align,
                 wrap_width: *wrap_width,
                 style_name: style_name.clone(),
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
+            width_factor: *width_factor,
+            oblique_angle_deg: *oblique_angle_deg,
             }
         }
         EntityGeometry::Dimension {
@@ -2005,6 +2055,11 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                         v_align: lbl.v_align,
                         wrap_width: lbl.wrap_width,
                         style_name: "Standard".to_string(),
+                        font_name: None,
+                        is_bold: None,
+                        is_italic: None,
+                        width_factor: 1.0,
+                        oblique_angle_deg: 0.0,
                     });
                 }
             } else if let Some(ang) = angular {
@@ -2045,6 +2100,11 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                         v_align: 0,
                         wrap_width: 0.0,
                         style_name: "Standard".to_string(),
+                        font_name: None,
+                        is_bold: None,
+                        is_italic: None,
+                        width_factor: 1.0,
+                        oblique_angle_deg: 0.0,
                     });
                 }
             } else {
@@ -2083,6 +2143,11 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                         v_align: 0,
                         wrap_width: 0.0,
                         style_name: "Standard".to_string(),
+                        font_name: None,
+                        is_bold: None,
+                        is_italic: None,
+                        width_factor: 1.0,
+                        oblique_angle_deg: 0.0,
                     });
                 }
             }

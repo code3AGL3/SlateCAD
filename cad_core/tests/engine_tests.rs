@@ -332,7 +332,11 @@ fn layer_crud_linetypes_and_zero_protection() {
             0.25,
             LineTypeKind::Continuous,
             true,
-            false
+            false,
+            "OSIFont".into(),
+            false,
+            false,
+            0.0,
         )
         .is_err());
     assert!(doc.delete_layer_by_name("0".into()).is_err());
@@ -345,6 +349,10 @@ fn layer_crud_linetypes_and_zero_protection() {
             LineTypeKind::Hidden,
             true,
             false,
+            "OSIFont".into(),
+            false,
+            false,
+            0.0,
         )
         .unwrap();
     assert_eq!(l0.linetype, LineTypeKind::Hidden);
@@ -359,6 +367,10 @@ fn layer_crud_linetypes_and_zero_protection() {
             LineTypeKind::Center,
             true,
             true,
+            "OSIFont".into(),
+            false,
+            false,
+            0.0,
         )
         .unwrap();
     assert_eq!(renamed.name, "Structure");
@@ -1294,6 +1306,9 @@ fn dim_style_crud_scale_arrows_units_and_round_trip() {
         arrow_type: DimArrowType::ClosedFilled,
         arrow_size: 1.5,
         text_style: "DIMFONT".into(),
+        font_name: "Liberation Mono".into(),
+        text_bold: false,
+        text_italic: false,
         text_color: Some(0xFFFFFF00),
         text_height: 2.0,
         text_placement_v: DimTextVertical::Above,
@@ -1353,6 +1368,466 @@ fn dim_style_crud_scale_arrows_units_and_round_trip() {
         Some("Standard")
     );
 }
+
+#[test]
+fn ten_dim_arrows_and_angular_text_non_clipping() {
+    use cad_core::geometry::{compute_angular_dim_styled, oriented_box_intersects_segment, tessellate_arc};
+    use cad_core::{CadDimStyle, DimArrowType};
+
+    let all_arrows = [
+        DimArrowType::ClosedFilled,
+        DimArrowType::ClosedBlank,
+        DimArrowType::Open30,
+        DimArrowType::Open90,
+        DimArrowType::ArchitecturalTick,
+        DimArrowType::Oblique,
+        DimArrowType::Dot,
+        DimArrowType::DotBlank,
+        DimArrowType::OriginIndicator,
+        DimArrowType::None,
+    ];
+
+    for arrow in all_arrows {
+        let mut doc = CadDocument2D::new();
+        let mut ds = CadDimStyle::standard();
+        ds.arrow_type = arrow;
+        doc.upsert_dim_style(ds).unwrap();
+        doc.add_dimension(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(100.0, 0.0),
+            Point2D::new(50.0, 20.0),
+            false,
+            0.0,
+        )
+        .unwrap();
+        doc.add_angular_dimension(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(40.0, 0.0),
+            Point2D::new(28.0, 28.0),
+            Point2D::new(30.0, 12.0),
+            false,
+            String::new(),
+            0.0,
+        )
+        .unwrap();
+        let buf = doc.build_render_buffer(Bounds2D::new(-100.0, -100.0, 150.0, 100.0), 0.25);
+        assert_eq!(buf.texts.len(), 2, "arrow={arrow:?}");
+        if matches!(arrow, DimArrowType::ClosedFilled | DimArrowType::Dot) {
+            assert_eq!(buf.filled_polygons.len(), 4, "expected 4 filled arrow glyphs for {arrow:?}");
+        } else {
+            assert_eq!(buf.filled_polygons.len(), 0, "expected 0 filled polygons for {arrow:?}");
+        }
+    }
+
+    // Helper: assert zero intersection between text box and emitted arc/arm segments.
+    let assert_no_clip = |comp: &cad_core::geometry::AngularDimComputed, tag: &str| {
+        let (tw, th) = comp.label_box_size;
+        assert!(
+            !oriented_box_intersects_segment(comp.label_pos, tw, th, comp.label_rot_rad, comp.ext1.0, comp.ext1.1),
+            "{tag}: text box intersects ext1"
+        );
+        assert!(
+            !oriented_box_intersects_segment(comp.label_pos, tw, th, comp.label_rot_rad, comp.ext2.0, comp.ext2.1),
+            "{tag}: text box intersects ext2"
+        );
+        for &(sa, ea) in &comp.arc_spans {
+            if ea <= sa + 1e-6 { continue; }
+            let mut flat = Vec::new();
+            tessellate_arc(comp.vertex, comp.radius, sa, ea, 48, &mut flat);
+            for c in flat.chunks_exact(4) {
+                let a = Point2D::new(c[0] as f64, c[1] as f64);
+                let b = Point2D::new(c[2] as f64, c[3] as f64);
+                assert!(
+                    !oriented_box_intersects_segment(comp.label_pos, tw, th, comp.label_rot_rad, a, b),
+                    "{tag}: text box intersects arc segment ({a:?} -> {b:?}), pos={:?}, box=({tw:.2},{th:.2})",
+                    comp.label_pos
+                );
+            }
+        }
+    };
+
+    // 45° downward-opening angle (centered around 270°) in both Above and Centered modes.
+    let a1 = 247.5_f64.to_radians();
+    let a2 = 292.5_f64.to_radians();
+    let r = 30.0;
+    let down_above = compute_angular_dim_styled(
+        Point2D::ZERO,
+        Point2D::new(r * a1.cos(), r * a1.sin()),
+        Point2D::new(r * a2.cos(), r * a2.sin()),
+        Point2D::new(0.0, -r),
+        false,
+        0.625,
+        0.625,
+        1.25,
+        2.5,
+        0.625,
+        true,
+        true,
+        Some("45.00°"),
+    )
+    .unwrap();
+    assert!(!down_above.is_narrow);
+    assert_no_clip(&down_above, "45° downward Above");
+
+    let down_centered = compute_angular_dim_styled(
+        Point2D::ZERO,
+        Point2D::new(r * a1.cos(), r * a1.sin()),
+        Point2D::new(r * a2.cos(), r * a2.sin()),
+        Point2D::new(0.0, -r),
+        false,
+        0.625,
+        0.625,
+        1.25,
+        2.5,
+        0.625,
+        false,
+        true,
+        Some("45.00°"),
+    )
+    .unwrap();
+    assert_eq!(down_centered.arc_spans.len(), 2, "Centered mode must split arc into 2 sub-arcs");
+    assert_no_clip(&down_centered, "45° downward Centered");
+
+    // 12° acute narrow angle — flips arrows outside and places text cleanly without clipping.
+    let n1 = 0.0_f64;
+    let n2 = 12.0_f64.to_radians();
+    let nr = 25.0;
+    let acute = compute_angular_dim_styled(
+        Point2D::ZERO,
+        Point2D::new(nr * n1.cos(), nr * n1.sin()),
+        Point2D::new(nr * n2.cos(), nr * n2.sin()),
+        Point2D::new(nr * (0.5 * n2).cos(), nr * (0.5 * n2).sin()),
+        false,
+        0.625,
+        0.625,
+        1.25,
+        2.5,
+        0.625,
+        true,
+        true,
+        Some("12.00°"),
+    )
+    .unwrap();
+    assert!(acute.is_narrow, "12° angle with r=25 and text_h=2.5 must trigger narrow layout");
+    assert_eq!(acute.arc_spans.len(), 3, "narrow layout emits interior arc + 2 exterior tails");
+    assert_no_clip(&acute, "12° acute");
+}
+
+#[test]
+fn layer_text_style_propagation_and_entity_override() {
+    use cad_core::LineTypeKind;
+
+    let mut doc = CadDocument2D::new();
+    let layer = doc
+        .add_layer_with_text_style(
+            "ANNOT".into(),
+            0xFFFFFFFF,
+            0.25,
+            LineTypeKind::Continuous,
+            "Liberation Serif".into(),
+            true,
+            false,
+            3.5,
+        )
+        .unwrap();
+    doc.set_active_layer(layer.id).unwrap();
+
+    // ByLayer text inherits layer font, bold, and default height (height=0.0 -> 3.5).
+    let t_bylayer = doc
+        .add_text_styled(Point2D::new(0.0, 0.0), "ByLayer".into(), 0.0, 0.0, None, None, None, 1.0, 0.0)
+        .unwrap();
+    // Explicit override takes priority over layer default.
+    let _t_override = doc
+        .add_text_styled(
+            Point2D::new(20.0, 0.0),
+            "Override".into(),
+            5.0,
+            0.0,
+            Some("Liberation Mono".into()),
+            Some(false),
+            Some(true),
+            1.2,
+            10.0,
+        )
+        .unwrap();
+
+    let buf = doc.build_render_buffer(Bounds2D::new(-10.0, -10.0, 50.0, 20.0), 0.1);
+    let p_bl = buf.texts.iter().find(|t| t.content == "ByLayer").unwrap();
+    assert_eq!(p_bl.font_name, "Liberation Serif");
+    assert!(p_bl.is_bold);
+    assert!(!p_bl.is_italic);
+    assert!((p_bl.height - 3.5).abs() < 1e-3);
+
+    let p_ov = buf.texts.iter().find(|t| t.content == "Override").unwrap();
+    assert_eq!(p_ov.font_name, "Liberation Mono");
+    assert!(!p_ov.is_bold);
+    assert!(p_ov.is_italic);
+    assert!((p_ov.width_factor - 1.2).abs() < 1e-3);
+    assert!((p_ov.oblique_angle_deg - 10.0).abs() < 1e-3);
+
+    // Editing the layer font propagates immediately to ByLayer text without touching Override text.
+    doc.update_layer_by_name(
+        "ANNOT".into(),
+        "ANNOT".into(),
+        0xFFFFFFFF,
+        0.25,
+        LineTypeKind::Continuous,
+        true,
+        false,
+        "Roboto".into(),
+        false,
+        true,
+        3.5,
+    )
+    .unwrap();
+    let buf2 = doc.build_render_buffer(Bounds2D::new(-10.0, -10.0, 50.0, 20.0), 0.1);
+    let p_bl2 = buf2.texts.iter().find(|t| t.entity_id == t_bylayer).unwrap();
+    assert_eq!(p_bl2.font_name, "Roboto");
+    assert!(!p_bl2.is_bold);
+    assert!(p_bl2.is_italic);
+    let p_ov2 = buf2.texts.iter().find(|t| t.content == "Override").unwrap();
+    assert_eq!(p_ov2.font_name, "Liberation Mono");
+}
+
+#[test]
+fn match_properties_general_type_specific_locked_and_undo() {
+    use cad_core::{CadDimStyle, HatchPattern, LineTypeKind, MatchPropFlags};
+
+    let mut doc = CadDocument2D::new();
+    let l_src = doc
+        .add_layer_with_text_style("SRC".into(), 0xFFFF0000, 0.5, LineTypeKind::Dashed, "OSIFont".into(), false, false, 0.0)
+        .unwrap();
+    let l_lock = doc
+        .add_layer_with_text_style("LOCKED".into(), 0xFF888888, 0.25, LineTypeKind::Continuous, "OSIFont".into(), false, false, 0.0)
+        .unwrap();
+
+    // Source Text & target Text + locked Line
+    doc.set_active_layer(l_src.id).unwrap();
+    let src_txt = doc
+        .add_text_styled(
+            Point2D::new(0.0, 0.0),
+            "Src".into(),
+            6.0,
+            0.0,
+            Some("Roboto".into()),
+            Some(true),
+            Some(false),
+            1.3,
+            8.0,
+        )
+        .unwrap();
+    doc.update_entity_style(src_txt, l_src.id, Some(0xFF00FF00), Some(0.7), Some(LineTypeKind::Center))
+        .unwrap();
+
+    doc.set_active_layer(0).unwrap();
+    let dst_txt = doc
+        .add_text_styled(Point2D::new(10.0, 0.0), "Dst".into(), 2.5, 0.0, None, None, None, 1.0, 0.0)
+        .unwrap();
+    let dst_line = doc.add_line(Point2D::new(0.0, 5.0), Point2D::new(10.0, 5.0)).unwrap();
+
+    doc.set_active_layer(l_lock.id).unwrap();
+    let locked_line = doc.add_line(Point2D::new(0.0, 10.0), Point2D::new(10.0, 10.0)).unwrap();
+    doc.update_layer_by_name(
+        "LOCKED".into(),
+        "LOCKED".into(),
+        0xFF888888,
+        0.25,
+        LineTypeKind::Continuous,
+        true,
+        true,
+        "OSIFont".into(),
+        false,
+        false,
+        0.0,
+    )
+    .unwrap();
+
+    let count = doc
+        .match_properties(src_txt, &[dst_txt, dst_line, locked_line], MatchPropFlags::default())
+        .unwrap();
+    assert_eq!(count, 2, "locked_line must be skipped");
+    assert_eq!(doc.entities.get(&locked_line).unwrap().layer_id, l_lock.id);
+
+    let dt = doc.entities.get(&dst_txt).unwrap().to_properties();
+    assert_eq!(dt.layer_id, l_src.id);
+    assert_eq!(dt.color_override, Some(0xFF00FF00));
+    assert_eq!(dt.linetype_override, Some(LineTypeKind::Center));
+    assert_eq!(dt.text_font_name.as_deref(), Some("Roboto"));
+    assert_eq!(dt.text_is_bold, Some(true));
+    assert!((dt.text_height.unwrap() - 6.0).abs() < 1e-3);
+    assert!((dt.text_width_factor.unwrap() - 1.3).abs() < 1e-3);
+    assert!((dt.text_oblique_angle_deg.unwrap() - 8.0).abs() < 1e-3);
+
+    let dl = doc.entities.get(&dst_line).unwrap();
+    assert_eq!(dl.layer_id, l_src.id);
+    assert_eq!(dl.color_override, Some(0xFF00FF00));
+
+    // Undo restores both dst_txt and dst_line atomically.
+    assert!(doc.undo());
+    assert_eq!(doc.entities.get(&dst_txt).unwrap().layer_id, 0);
+    assert_eq!(doc.entities.get(&dst_txt).unwrap().to_properties().text_font_name, None);
+    assert_eq!(doc.entities.get(&dst_line).unwrap().layer_id, 0);
+
+    // Filter flag test: layer-only copy must NOT copy color or text_style.
+    let only_layer = MatchPropFlags {
+        layer: true,
+        color: false,
+        linetype: false,
+        lineweight: false,
+        text_style: false,
+        dim_style: false,
+        hatch: false,
+    };
+    doc.match_properties(src_txt, &[dst_txt], only_layer).unwrap();
+    let dt2 = doc.entities.get(&dst_txt).unwrap().to_properties();
+    assert_eq!(dt2.layer_id, l_src.id);
+    assert_eq!(dt2.color_override, None);
+    assert_eq!(dt2.text_font_name, None);
+
+    // Dimension -> Dimension and Hatch -> Hatch type-specific matching
+    doc.set_active_layer(0).unwrap();
+    let mut ds = CadDimStyle::standard();
+    ds.name = "CUSTOM_DIM".into();
+    ds.text_height = 4.0;
+    doc.upsert_dim_style(ds).unwrap();
+    let d1 = doc.add_dimension(Point2D::ZERO, Point2D::new(20.0, 0.0), Point2D::new(10.0, 5.0), false, 4.0).unwrap();
+    doc.set_entity_dim_style(d1, "CUSTOM_DIM".into()).unwrap();
+    let d2 = doc.add_dimension(Point2D::ZERO, Point2D::new(30.0, 0.0), Point2D::new(15.0, 10.0), false, 2.5).unwrap();
+    doc.match_properties(d1, &[d2], MatchPropFlags::default()).unwrap();
+    assert_eq!(doc.entities.get(&d2).unwrap().to_properties().dim_style_name.as_deref(), Some("CUSTOM_DIM"));
+
+    let sq = vec![Point2D::new(0.0, 0.0), Point2D::new(10.0, 0.0), Point2D::new(10.0, 10.0), Point2D::new(0.0, 10.0)];
+    let h1 = doc.add_hatch(sq.clone(), vec![], HatchPattern::Brick, 2.0, 30.0).unwrap();
+    let h2 = doc.add_hatch(sq, vec![], HatchPattern::Solid, 1.0, 0.0).unwrap();
+    doc.match_properties(h1, &[h2], MatchPropFlags::default()).unwrap();
+    let hp = doc.entities.get(&h2).unwrap().to_properties();
+    assert_eq!(hp.hatch_pattern, Some(HatchPattern::Brick));
+    assert!((hp.hatch_scale.unwrap() - 2.0).abs() < 1e-3);
+    assert!((hp.hatch_angle_deg.unwrap() - 30.0).abs() < 1e-3);
+}
+
+#[test]
+fn page_setup_get_and_set_round_trip() {
+    use cad_core::{DrawingUnit, PageSetup, PaperSize, PlotArea, PlotOrientation, PlotStyle};
+
+    let mut doc = CadDocument2D::new();
+    let initial = doc.get_page_setup();
+    assert_eq!(initial.paper_size, PaperSize::A4);
+    assert_eq!(initial.orientation, PlotOrientation::Landscape);
+    assert_eq!(initial.plot_area, PlotArea::Extents);
+    assert_eq!(initial.plot_style, PlotStyle::Monochrome);
+    assert!(initial.fit_to_paper);
+
+    let custom = PageSetup {
+        paper_size: PaperSize::A3,
+        orientation: PlotOrientation::Portrait,
+        plot_area: PlotArea::Window,
+        window_min: Point2D::new(-10.0, -5.0),
+        window_max: Point2D::new(40.0, 25.0),
+        fit_to_paper: false,
+        drawing_unit: DrawingUnit::Meters,
+        scale_numerator_mm: 1.0,
+        scale_denominator_units: 50.0,
+        center_plot: false,
+        margin_mm: 15.0,
+        plot_style: PlotStyle::Color,
+        plot_lineweights: false,
+        plot_sheet_border: true,
+    };
+    doc.set_page_setup(custom.clone());
+    let round_trip = doc.get_page_setup();
+    assert_eq!(round_trip, custom);
+}
+
+#[test]
+fn plot_buffer_excludes_xlines_hidden_selection_and_tessellates_smoothly() {
+    use cad_core::{Bounds2D, HatchPattern, LineTypeKind};
+
+    let mut doc = CadDocument2D::new();
+
+    // Hidden layer line must be skipped in plot buffer.
+    let mut hidden_layer = doc
+        .add_layer("HIDDEN_NOTES".into(), 0xFFFF0000, 0.25, LineTypeKind::Continuous)
+        .unwrap();
+    doc.set_active_layer(hidden_layer.id).unwrap();
+    let hidden_line = doc.add_line(Point2D::new(0.0, 0.0), Point2D::new(100.0, 100.0)).unwrap();
+    hidden_layer.visible = false;
+    doc.update_layer(hidden_layer).unwrap();
+
+    // Back to layer "0": add visible line (selected!), circle, XLine, Solid hatch, dimension, text.
+    doc.set_active_layer(0).unwrap();
+    let vis_line = doc.add_line(Point2D::new(0.0, 0.0), Point2D::new(10.0, 0.0)).unwrap();
+    let xline_id = doc.add_xline(Point2D::new(5.0, 5.0), Point2D::new(1.0, 0.0)).unwrap();
+    let circle_id = doc.add_circle(Point2D::new(5.0, 5.0), 3.0).unwrap();
+    let sq = vec![
+        Point2D::new(12.0, 0.0),
+        Point2D::new(18.0, 0.0),
+        Point2D::new(18.0, 6.0),
+        Point2D::new(12.0, 6.0),
+    ];
+    let hatch_id = doc.add_hatch(sq, vec![], HatchPattern::Solid, 1.0, 0.0).unwrap();
+    let dim_id = doc
+        .add_dimension(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(10.0, 0.0),
+            Point2D::new(5.0, -3.0),
+            false,
+            1.2,
+        )
+        .unwrap();
+    let text_id = doc
+        .add_text(Point2D::new(2.0, 8.0), "PLAN A".into(), 1.0, 0.0)
+        .unwrap();
+
+    // Select visible line — plot buffer MUST NOT mark it selected or emit grips.
+    doc.selected_ids.insert(vis_line);
+
+    // 1:10 mm/unit => 0.1 world units per mm, circle radius 3 => 30 mm on paper.
+    let buf = doc.build_plot_buffer(Bounds2D::new(-10.0, -10.0, 30.0, 20.0), 0.1);
+
+    assert!(buf.selected_grips.is_empty(), "plot buffer must have no selection grips");
+    assert!(
+        buf.segment_selected.iter().all(|&f| f == 0),
+        "plot buffer must ignore selected_ids"
+    );
+    assert!(
+        !buf.segment_entity_ids.contains(&hidden_line),
+        "hidden layer entity must not appear in plot buffer"
+    );
+    assert!(
+        !buf.segment_entity_ids.contains(&xline_id),
+        "XLine construction line must not appear in plot buffer"
+    );
+    assert!(buf.segment_entity_ids.contains(&vis_line));
+    let circle_segs = buf
+        .segment_entity_ids
+        .iter()
+        .filter(|&&id| id == circle_id)
+        .count();
+    let paper_r_mm = 3.0 / 0.1; // 30.0 mm
+    let chord_err_mm = paper_r_mm * (1.0 - (std::f64::consts::PI / circle_segs as f64).cos());
+    assert!(
+        circle_segs >= 40 && chord_err_mm <= 0.08,
+        "expected smooth print-grade circle tessellation (chord_err <= 0.08mm), got {circle_segs} segments ({chord_err_mm:.4}mm)"
+    );
+    assert!(
+        buf.filled_polygons.iter().any(|p| p.entity_id == hatch_id),
+        "solid hatch should emit filled polygon"
+    );
+    assert!(
+        buf.segment_entity_ids.contains(&dim_id),
+        "dimension segments should be emitted in plot buffer"
+    );
+    assert!(
+        buf.texts.iter().any(|t| t.entity_id == text_id && t.content == "PLAN A"),
+        "text entity should be emitted in plot buffer"
+    );
+    assert!(
+        buf.texts.iter().any(|t| t.entity_id == dim_id),
+        "dimension label should be emitted in plot buffer"
+    );
+}
+
 
 
 

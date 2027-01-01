@@ -773,6 +773,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_break_entity_at(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_build_plot_buffer(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_chamfer_lines(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_clear_selection(
@@ -819,6 +821,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_get_document_bounds(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_get_page_setup(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_get_render_buffer(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_get_selected_ids(
@@ -842,6 +846,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cad_core_checksum_method_cadengine_list_text_styles(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_load_file(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_match_properties(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_mirror_entities(
     ): Int
@@ -887,6 +893,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_entity_dim_style(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_set_entity_text_props(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_entity_text_style(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_ortho(
@@ -894,6 +902,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cad_core_checksum_method_cadengine_set_osnap_enabled(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_osnap_mask(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_set_page_setup(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_units(
     ): Int
@@ -968,7 +978,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_hatches_batch(`ptr`: Long,`boundaries`: RustBuffer.ByValue,`pattern`: RustBuffer.ByValue,`scale`: Double,`angleDeg`: Double,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_cad_core_fn_method_cadengine_add_layer(`ptr`: Long,`name`: RustBuffer.ByValue,`colorArgb`: Int,`lineweightMm`: Float,`linetype`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_cad_core_fn_method_cadengine_add_layer(`ptr`: Long,`name`: RustBuffer.ByValue,`colorArgb`: Int,`lineweightMm`: Float,`linetype`: RustBuffer.ByValue,`textFont`: RustBuffer.ByValue,`textBold`: Byte,`textItalic`: Byte,`textHeight`: Double,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_add_line(`ptr`: Long,`start`: RustBuffer.ByValue,`end`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
@@ -980,7 +990,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_spline(`ptr`: Long,`fitPoints`: RustBuffer.ByValue,`closed`: Byte,uniffi_out_err: Pointer, 
     ): Long
-    external fun uniffi_cad_core_fn_method_cadengine_add_text(`ptr`: Long,`position`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`height`: Double,`rotationRad`: Double,uniffi_out_err: Pointer, 
+    external fun uniffi_cad_core_fn_method_cadengine_add_text(`ptr`: Long,`position`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`height`: Double,`rotationRad`: Double,`fontName`: RustBuffer.ByValue,`isBold`: RustBuffer.ByValue,`isItalic`: RustBuffer.ByValue,`widthFactor`: Double,`obliqueAngleDeg`: Double,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_xline(`ptr`: Long,`origin`: RustBuffer.ByValue,`direction`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
@@ -991,6 +1001,8 @@ internal object UniffiLib {
     external fun uniffi_cad_core_fn_method_cadengine_array_rectangular(`ptr`: Long,`ids`: RustBuffer.ByValue,`rows`: Int,`cols`: Int,`rowSpacing`: Double,`colSpacing`: Double,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_break_entity_at(`ptr`: Long,`entityId`: Long,`p1`: RustBuffer.ByValue,`p2`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_build_plot_buffer(`ptr`: Long,`minX`: Double,`minY`: Double,`maxX`: Double,`maxY`: Double,`worldUnitsPerMm`: Double,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_chamfer_lines(`ptr`: Long,`id1`: Long,`pick1`: RustBuffer.ByValue,`id2`: Long,`pick2`: RustBuffer.ByValue,`dist1`: Double,`dist2`: Double,uniffi_out_err: Pointer, 
     ): Byte
@@ -1038,6 +1050,8 @@ internal object UniffiLib {
     ): Double
     external fun uniffi_cad_core_fn_method_cadengine_get_document_bounds(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_get_page_setup(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_get_render_buffer(`ptr`: Long,`minX`: Double,`minY`: Double,`maxX`: Double,`maxY`: Double,`worldPerPx`: Double,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_get_selected_ids(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1062,6 +1076,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_load_file(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_match_properties(`ptr`: Long,`sourceId`: Long,`targetIds`: RustBuffer.ByValue,`flags`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Int
     external fun uniffi_cad_core_fn_method_cadengine_mirror_entities(`ptr`: Long,`ids`: RustBuffer.ByValue,`axisA`: RustBuffer.ByValue,`axisB`: RustBuffer.ByValue,`eraseSource`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_move_entities(`ptr`: Long,`ids`: RustBuffer.ByValue,`dx`: Double,`dy`: Double,uniffi_out_err: Pointer, 
@@ -1106,6 +1122,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_entity_dim_style(`ptr`: Long,`entityId`: Long,`styleName`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_set_entity_text_props(`ptr`: Long,`entityId`: Long,`fontName`: RustBuffer.ByValue,`isBold`: RustBuffer.ByValue,`isItalic`: RustBuffer.ByValue,`widthFactor`: Double,`obliqueAngleDeg`: Double,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_entity_text_style(`ptr`: Long,`entityId`: Long,`styleName`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_ortho(`ptr`: Long,`enabled`: Byte,uniffi_out_err: Pointer, 
@@ -1113,6 +1131,8 @@ internal object UniffiLib {
     external fun uniffi_cad_core_fn_method_cadengine_set_osnap_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_osnap_mask(`ptr`: Long,`mask`: Int,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_set_page_setup(`ptr`: Long,`setup`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_units(`ptr`: Long,`units`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
@@ -1132,7 +1152,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_update_layer(`ptr`: Long,`layer`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_cad_core_fn_method_cadengine_update_layer_by_name(`ptr`: Long,`oldName`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,`colorArgb`: Int,`lineweightMm`: Float,`linetype`: RustBuffer.ByValue,`visible`: Byte,`locked`: Byte,uniffi_out_err: Pointer, 
+    external fun uniffi_cad_core_fn_method_cadengine_update_layer_by_name(`ptr`: Long,`oldName`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,`colorArgb`: Int,`lineweightMm`: Float,`linetype`: RustBuffer.ByValue,`visible`: Byte,`locked`: Byte,`textFont`: RustBuffer.ByValue,`textBold`: Byte,`textItalic`: Byte,`textHeight`: Double,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_update_selected_style(`ptr`: Long,`layerId`: RustBuffer.ByValue,`setColor`: Byte,`colorOverride`: RustBuffer.ByValue,`setLineweight`: Byte,`lineweightOverride`: RustBuffer.ByValue,`setLinetype`: Byte,`linetypeOverride`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Int
@@ -1285,7 +1305,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_hatches_batch() and 0xFFFF) != 19721) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_layer() and 0xFFFF) != 659) {
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_layer() and 0xFFFF) != 40497) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_line() and 0xFFFF) != 3342) {
@@ -1303,7 +1323,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_spline() and 0xFFFF) != 36537) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_text() and 0xFFFF) != 39110) {
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_text() and 0xFFFF) != 31347) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_xline() and 0xFFFF) != 39268) {
@@ -1319,6 +1339,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_break_entity_at() and 0xFFFF) != 26737) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_build_plot_buffer() and 0xFFFF) != 3592) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_chamfer_lines() and 0xFFFF) != 11702) {
@@ -1390,6 +1413,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_get_document_bounds() and 0xFFFF) != 65165) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_get_page_setup() and 0xFFFF) != 53605) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_get_render_buffer() and 0xFFFF) != 33546) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1424,6 +1450,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_load_file() and 0xFFFF) != 12280) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_match_properties() and 0xFFFF) != 18228) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_mirror_entities() and 0xFFFF) != 7041) {
@@ -1492,6 +1521,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_set_entity_dim_style() and 0xFFFF) != 63841) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_set_entity_text_props() and 0xFFFF) != 8816) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_set_entity_text_style() and 0xFFFF) != 18422) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1502,6 +1534,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_set_osnap_mask() and 0xFFFF) != 53911) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_set_page_setup() and 0xFFFF) != 16019) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_set_units() and 0xFFFF) != 11254) {
@@ -1531,7 +1566,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_update_layer() and 0xFFFF) != 45792) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_layer_by_name() and 0xFFFF) != 2982) {
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_layer_by_name() and 0xFFFF) != 41956) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_update_selected_style() and 0xFFFF) != 57613) {
@@ -2041,7 +2076,7 @@ public interface CadEngineInterface {
     
     fun `addHatchesBatch`(`boundaries`: List<HatchBoundary>, `pattern`: HatchPattern, `scale`: kotlin.Double, `angleDeg`: kotlin.Double): List<kotlin.ULong>
     
-    fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind): Layer
+    fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `textFont`: kotlin.String, `textBold`: kotlin.Boolean, `textItalic`: kotlin.Boolean, `textHeight`: kotlin.Double): Layer
     
     fun `addLine`(`start`: Point2D, `end`: Point2D): kotlin.ULong
     
@@ -2053,7 +2088,7 @@ public interface CadEngineInterface {
     
     fun `addSpline`(`fitPoints`: List<Point2D>, `closed`: kotlin.Boolean): kotlin.ULong
     
-    fun `addText`(`position`: Point2D, `content`: kotlin.String, `height`: kotlin.Double, `rotationRad`: kotlin.Double): kotlin.ULong
+    fun `addText`(`position`: Point2D, `content`: kotlin.String, `height`: kotlin.Double, `rotationRad`: kotlin.Double, `fontName`: kotlin.String?, `isBold`: kotlin.Boolean?, `isItalic`: kotlin.Boolean?, `widthFactor`: kotlin.Double, `obliqueAngleDeg`: kotlin.Double): kotlin.ULong
     
     fun `addXline`(`origin`: Point2D, `direction`: Point2D): kotlin.ULong
     
@@ -2064,6 +2099,8 @@ public interface CadEngineInterface {
     fun `arrayRectangular`(`ids`: List<kotlin.ULong>, `rows`: kotlin.UInt, `cols`: kotlin.UInt, `rowSpacing`: kotlin.Double, `colSpacing`: kotlin.Double): List<kotlin.ULong>
     
     fun `breakEntityAt`(`entityId`: kotlin.ULong, `p1`: Point2D, `p2`: Point2D?): List<kotlin.ULong>
+    
+    fun `buildPlotBuffer`(`minX`: kotlin.Double, `minY`: kotlin.Double, `maxX`: kotlin.Double, `maxY`: kotlin.Double, `worldUnitsPerMm`: kotlin.Double): RenderBuffer
     
     fun `chamferLines`(`id1`: kotlin.ULong, `pick1`: Point2D, `id2`: kotlin.ULong, `pick2`: Point2D, `dist1`: kotlin.Double, `dist2`: kotlin.Double): kotlin.Boolean
     
@@ -2111,6 +2148,8 @@ public interface CadEngineInterface {
     
     fun `getDocumentBounds`(): Bounds2D?
     
+    fun `getPageSetup`(): PageSetup
+    
     fun `getRenderBuffer`(`minX`: kotlin.Double, `minY`: kotlin.Double, `maxX`: kotlin.Double, `maxY`: kotlin.Double, `worldPerPx`: kotlin.Double): RenderBuffer
     
     fun `getSelectedIds`(): List<kotlin.ULong>
@@ -2134,6 +2173,8 @@ public interface CadEngineInterface {
     fun `listTextStyles`(): List<CadTextStyle>
     
     fun `loadFile`(`path`: kotlin.String): FileIoSummary
+    
+    fun `matchProperties`(`sourceId`: kotlin.ULong, `targetIds`: List<kotlin.ULong>, `flags`: MatchPropFlags): kotlin.UInt
     
     fun `mirrorEntities`(`ids`: List<kotlin.ULong>, `axisA`: Point2D, `axisB`: Point2D, `eraseSource`: kotlin.Boolean): List<kotlin.ULong>
     
@@ -2179,6 +2220,8 @@ public interface CadEngineInterface {
     
     fun `setEntityDimStyle`(`entityId`: kotlin.ULong, `styleName`: kotlin.String)
     
+    fun `setEntityTextProps`(`entityId`: kotlin.ULong, `fontName`: kotlin.String?, `isBold`: kotlin.Boolean?, `isItalic`: kotlin.Boolean?, `widthFactor`: kotlin.Double, `obliqueAngleDeg`: kotlin.Double)
+    
     fun `setEntityTextStyle`(`entityId`: kotlin.ULong, `styleName`: kotlin.String)
     
     fun `setOrtho`(`enabled`: kotlin.Boolean)
@@ -2186,6 +2229,8 @@ public interface CadEngineInterface {
     fun `setOsnapEnabled`(`enabled`: kotlin.Boolean)
     
     fun `setOsnapMask`(`mask`: kotlin.UInt)
+    
+    fun `setPageSetup`(`setup`: PageSetup)
     
     fun `setUnits`(`units`: UnitSystem)
     
@@ -2205,7 +2250,7 @@ public interface CadEngineInterface {
     
     fun `updateLayer`(`layer`: Layer)
     
-    fun `updateLayerByName`(`oldName`: kotlin.String, `newName`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `visible`: kotlin.Boolean, `locked`: kotlin.Boolean): Layer
+    fun `updateLayerByName`(`oldName`: kotlin.String, `newName`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `visible`: kotlin.Boolean, `locked`: kotlin.Boolean, `textFont`: kotlin.String, `textBold`: kotlin.Boolean, `textItalic`: kotlin.Boolean, `textHeight`: kotlin.Double): Layer
     
     fun `updateSelectedStyle`(`layerId`: kotlin.UInt?, `setColor`: kotlin.Boolean, `colorOverride`: kotlin.UInt?, `setLineweight`: kotlin.Boolean, `lineweightOverride`: kotlin.Float?, `setLinetype`: kotlin.Boolean, `linetypeOverride`: LineTypeKind?): kotlin.UInt
     
@@ -2483,7 +2528,7 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
-    @Throws(CadException::class)override fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind): Layer {
+    @Throws(CadException::class)override fun `addLayer`(`name`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `textFont`: kotlin.String, `textBold`: kotlin.Boolean, `textItalic`: kotlin.Boolean, `textHeight`: kotlin.Double): Layer {
             return FfiConverterTypeLayer.lift(
     callWithHandle {
     uniffiRustCallWithError(CadException) { _status ->
@@ -2493,7 +2538,11 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterString.lower(`name`),
         FfiConverterUInt.lower(`colorArgb`),
         FfiConverterFloat.lower(`lineweightMm`),
-        FfiConverterTypeLineTypeKind.lower(`linetype`),_status)
+        FfiConverterTypeLineTypeKind.lower(`linetype`),
+        FfiConverterString.lower(`textFont`),
+        FfiConverterBoolean.lower(`textBold`),
+        FfiConverterBoolean.lower(`textItalic`),
+        FfiConverterDouble.lower(`textHeight`),_status)
 }
     }
     )
@@ -2580,7 +2629,7 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
-    @Throws(CadException::class)override fun `addText`(`position`: Point2D, `content`: kotlin.String, `height`: kotlin.Double, `rotationRad`: kotlin.Double): kotlin.ULong {
+    @Throws(CadException::class)override fun `addText`(`position`: Point2D, `content`: kotlin.String, `height`: kotlin.Double, `rotationRad`: kotlin.Double, `fontName`: kotlin.String?, `isBold`: kotlin.Boolean?, `isItalic`: kotlin.Boolean?, `widthFactor`: kotlin.Double, `obliqueAngleDeg`: kotlin.Double): kotlin.ULong {
             return FfiConverterULong.lift(
     callWithHandle {
     uniffiRustCallWithError(CadException) { _status ->
@@ -2590,7 +2639,12 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterTypePoint2D.lower(`position`),
         FfiConverterString.lower(`content`),
         FfiConverterDouble.lower(`height`),
-        FfiConverterDouble.lower(`rotationRad`),_status)
+        FfiConverterDouble.lower(`rotationRad`),
+        FfiConverterOptionalString.lower(`fontName`),
+        FfiConverterOptionalBoolean.lower(`isBold`),
+        FfiConverterOptionalBoolean.lower(`isItalic`),
+        FfiConverterDouble.lower(`widthFactor`),
+        FfiConverterDouble.lower(`obliqueAngleDeg`),_status)
 }
     }
     )
@@ -2677,6 +2731,24 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterULong.lower(`entityId`),
         FfiConverterTypePoint2D.lower(`p1`),
         FfiConverterOptionalTypePoint2D.lower(`p2`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `buildPlotBuffer`(`minX`: kotlin.Double, `minY`: kotlin.Double, `maxX`: kotlin.Double, `maxY`: kotlin.Double, `worldUnitsPerMm`: kotlin.Double): RenderBuffer {
+            return FfiConverterTypeRenderBuffer.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_build_plot_buffer(
+        it,
+        
+        FfiConverterDouble.lower(`minX`),
+        FfiConverterDouble.lower(`minY`),
+        FfiConverterDouble.lower(`maxX`),
+        FfiConverterDouble.lower(`maxY`),
+        FfiConverterDouble.lower(`worldUnitsPerMm`),_status)
 }
     }
     )
@@ -3021,6 +3093,19 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     }
     
 
+    override fun `getPageSetup`(): PageSetup {
+            return FfiConverterTypePageSetup.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_get_page_setup(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     override fun `getRenderBuffer`(`minX`: kotlin.Double, `minY`: kotlin.Double, `maxX`: kotlin.Double, `maxY`: kotlin.Double, `worldPerPx`: kotlin.Double): RenderBuffer {
             return FfiConverterTypeRenderBuffer.lift(
     callWithHandle {
@@ -3189,6 +3274,23 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         it,
         
         FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `matchProperties`(`sourceId`: kotlin.ULong, `targetIds`: List<kotlin.ULong>, `flags`: MatchPropFlags): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_match_properties(
+        it,
+        
+        FfiConverterULong.lower(`sourceId`),
+        FfiConverterSequenceULong.lower(`targetIds`),
+        FfiConverterTypeMatchPropFlags.lower(`flags`),_status)
 }
     }
     )
@@ -3541,6 +3643,25 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
+    @Throws(CadException::class)override fun `setEntityTextProps`(`entityId`: kotlin.ULong, `fontName`: kotlin.String?, `isBold`: kotlin.Boolean?, `isItalic`: kotlin.Boolean?, `widthFactor`: kotlin.Double, `obliqueAngleDeg`: kotlin.Double)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_set_entity_text_props(
+        it,
+        
+        FfiConverterULong.lower(`entityId`),
+        FfiConverterOptionalString.lower(`fontName`),
+        FfiConverterOptionalBoolean.lower(`isBold`),
+        FfiConverterOptionalBoolean.lower(`isItalic`),
+        FfiConverterDouble.lower(`widthFactor`),
+        FfiConverterDouble.lower(`obliqueAngleDeg`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(CadException::class)override fun `setEntityTextStyle`(`entityId`: kotlin.ULong, `styleName`: kotlin.String)
         = 
     callWithHandle {
@@ -3589,6 +3710,19 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         it,
         
         FfiConverterUInt.lower(`mask`),_status)
+}
+    }
+    
+    
+
+    override fun `setPageSetup`(`setup`: PageSetup)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_set_page_setup(
+        it,
+        
+        FfiConverterTypePageSetup.lower(`setup`),_status)
 }
     }
     
@@ -3743,7 +3877,7 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
-    @Throws(CadException::class)override fun `updateLayerByName`(`oldName`: kotlin.String, `newName`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `visible`: kotlin.Boolean, `locked`: kotlin.Boolean): Layer {
+    @Throws(CadException::class)override fun `updateLayerByName`(`oldName`: kotlin.String, `newName`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `visible`: kotlin.Boolean, `locked`: kotlin.Boolean, `textFont`: kotlin.String, `textBold`: kotlin.Boolean, `textItalic`: kotlin.Boolean, `textHeight`: kotlin.Double): Layer {
             return FfiConverterTypeLayer.lift(
     callWithHandle {
     uniffiRustCallWithError(CadException) { _status ->
@@ -3756,7 +3890,11 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterFloat.lower(`lineweightMm`),
         FfiConverterTypeLineTypeKind.lower(`linetype`),
         FfiConverterBoolean.lower(`visible`),
-        FfiConverterBoolean.lower(`locked`),_status)
+        FfiConverterBoolean.lower(`locked`),
+        FfiConverterString.lower(`textFont`),
+        FfiConverterBoolean.lower(`textBold`),
+        FfiConverterBoolean.lower(`textItalic`),
+        FfiConverterDouble.lower(`textHeight`),_status)
 }
     }
     )
@@ -4089,6 +4227,15 @@ data class CadDimStyle (
     , 
     val `textStyle`: kotlin.String
     , 
+    /**
+     * Direct bundled font name (synced with linked TextStyle on DXF/DWG export).
+     */
+    val `fontName`: kotlin.String
+    , 
+    val `textBold`: kotlin.Boolean
+    , 
+    val `textItalic`: kotlin.Boolean
+    , 
     val `textColor`: kotlin.UInt?
     , 
     /**
@@ -4159,6 +4306,9 @@ public object FfiConverterTypeCadDimStyle: FfiConverterRustBuffer<CadDimStyle> {
             FfiConverterTypeDimArrowType.read(buf),
             FfiConverterDouble.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterDouble.read(buf),
             FfiConverterTypeDimTextVertical.read(buf),
@@ -4185,6 +4335,9 @@ public object FfiConverterTypeCadDimStyle: FfiConverterRustBuffer<CadDimStyle> {
             FfiConverterTypeDimArrowType.allocationSize(value.`arrowType`) +
             FfiConverterDouble.allocationSize(value.`arrowSize`) +
             FfiConverterString.allocationSize(value.`textStyle`) +
+            FfiConverterString.allocationSize(value.`fontName`) +
+            FfiConverterBoolean.allocationSize(value.`textBold`) +
+            FfiConverterBoolean.allocationSize(value.`textItalic`) +
             FfiConverterOptionalUInt.allocationSize(value.`textColor`) +
             FfiConverterDouble.allocationSize(value.`textHeight`) +
             FfiConverterTypeDimTextVertical.allocationSize(value.`textPlacementV`) +
@@ -4210,6 +4363,9 @@ public object FfiConverterTypeCadDimStyle: FfiConverterRustBuffer<CadDimStyle> {
             FfiConverterTypeDimArrowType.write(value.`arrowType`, buf)
             FfiConverterDouble.write(value.`arrowSize`, buf)
             FfiConverterString.write(value.`textStyle`, buf)
+            FfiConverterString.write(value.`fontName`, buf)
+            FfiConverterBoolean.write(value.`textBold`, buf)
+            FfiConverterBoolean.write(value.`textItalic`, buf)
             FfiConverterOptionalUInt.write(value.`textColor`, buf)
             FfiConverterDouble.write(value.`textHeight`, buf)
             FfiConverterTypeDimTextVertical.write(value.`textPlacementV`, buf)
@@ -4471,6 +4627,16 @@ data class EntityProperties (
     , 
     val `dimStyleName`: kotlin.String?
     , 
+    val `textFontName`: kotlin.String?
+    , 
+    val `textIsBold`: kotlin.Boolean?
+    , 
+    val `textIsItalic`: kotlin.Boolean?
+    , 
+    val `textWidthFactor`: kotlin.Double?
+    , 
+    val `textObliqueAngleDeg`: kotlin.Double?
+    , 
     val `grips`: List<Point2D>
     
 ){
@@ -4511,6 +4677,11 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterOptionalDouble.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
             FfiConverterSequenceTypePoint2D.read(buf),
         )
     }
@@ -4539,6 +4710,11 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterOptionalDouble.allocationSize(value.`scaleY`) +
             FfiConverterOptionalString.allocationSize(value.`textStyleName`) +
             FfiConverterOptionalString.allocationSize(value.`dimStyleName`) +
+            FfiConverterOptionalString.allocationSize(value.`textFontName`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`textIsBold`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`textIsItalic`) +
+            FfiConverterOptionalDouble.allocationSize(value.`textWidthFactor`) +
+            FfiConverterOptionalDouble.allocationSize(value.`textObliqueAngleDeg`) +
             FfiConverterSequenceTypePoint2D.allocationSize(value.`grips`)
     )
 
@@ -4566,6 +4742,11 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterOptionalDouble.write(value.`scaleY`, buf)
             FfiConverterOptionalString.write(value.`textStyleName`, buf)
             FfiConverterOptionalString.write(value.`dimStyleName`, buf)
+            FfiConverterOptionalString.write(value.`textFontName`, buf)
+            FfiConverterOptionalBoolean.write(value.`textIsBold`, buf)
+            FfiConverterOptionalBoolean.write(value.`textIsItalic`, buf)
+            FfiConverterOptionalDouble.write(value.`textWidthFactor`, buf)
+            FfiConverterOptionalDouble.write(value.`textObliqueAngleDeg`, buf)
             FfiConverterSequenceTypePoint2D.write(value.`grips`, buf)
     }
 }
@@ -4812,6 +4993,20 @@ data class Layer (
     val `visible`: kotlin.Boolean
     , 
     val `locked`: kotlin.Boolean
+    , 
+    /**
+     * Default font name for `ByLayer` Text/MText entities on this layer.
+     */
+    val `textFont`: kotlin.String
+    , 
+    val `textBold`: kotlin.Boolean
+    , 
+    val `textItalic`: kotlin.Boolean
+    , 
+    /**
+     * Default text height (`0.0` = variable/manual at placement).
+     */
+    val `textHeight`: kotlin.Double
     
 ){
     
@@ -4835,6 +5030,10 @@ public object FfiConverterTypeLayer: FfiConverterRustBuffer<Layer> {
             FfiConverterTypeLineTypeKind.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterDouble.read(buf),
         )
     }
 
@@ -4845,7 +5044,11 @@ public object FfiConverterTypeLayer: FfiConverterRustBuffer<Layer> {
             FfiConverterFloat.allocationSize(value.`lineweightMm`) +
             FfiConverterTypeLineTypeKind.allocationSize(value.`linetype`) +
             FfiConverterBoolean.allocationSize(value.`visible`) +
-            FfiConverterBoolean.allocationSize(value.`locked`)
+            FfiConverterBoolean.allocationSize(value.`locked`) +
+            FfiConverterString.allocationSize(value.`textFont`) +
+            FfiConverterBoolean.allocationSize(value.`textBold`) +
+            FfiConverterBoolean.allocationSize(value.`textItalic`) +
+            FfiConverterDouble.allocationSize(value.`textHeight`)
     )
 
     override fun write(value: Layer, buf: ByteBuffer) {
@@ -4856,6 +5059,177 @@ public object FfiConverterTypeLayer: FfiConverterRustBuffer<Layer> {
             FfiConverterTypeLineTypeKind.write(value.`linetype`, buf)
             FfiConverterBoolean.write(value.`visible`, buf)
             FfiConverterBoolean.write(value.`locked`, buf)
+            FfiConverterString.write(value.`textFont`, buf)
+            FfiConverterBoolean.write(value.`textBold`, buf)
+            FfiConverterBoolean.write(value.`textItalic`, buf)
+            FfiConverterDouble.write(value.`textHeight`, buf)
+    }
+}
+
+
+
+/**
+ * Property filter flags for AutoCAD-style Match Properties (`MATCHPROP` / `MA`).
+ */
+data class MatchPropFlags (
+    val `layer`: kotlin.Boolean
+    , 
+    val `color`: kotlin.Boolean
+    , 
+    val `linetype`: kotlin.Boolean
+    , 
+    val `lineweight`: kotlin.Boolean
+    , 
+    val `textStyle`: kotlin.Boolean
+    , 
+    val `dimStyle`: kotlin.Boolean
+    , 
+    val `hatch`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMatchPropFlags: FfiConverterRustBuffer<MatchPropFlags> {
+    override fun read(buf: ByteBuffer): MatchPropFlags {
+        return MatchPropFlags(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MatchPropFlags) = (
+            FfiConverterBoolean.allocationSize(value.`layer`) +
+            FfiConverterBoolean.allocationSize(value.`color`) +
+            FfiConverterBoolean.allocationSize(value.`linetype`) +
+            FfiConverterBoolean.allocationSize(value.`lineweight`) +
+            FfiConverterBoolean.allocationSize(value.`textStyle`) +
+            FfiConverterBoolean.allocationSize(value.`dimStyle`) +
+            FfiConverterBoolean.allocationSize(value.`hatch`)
+    )
+
+    override fun write(value: MatchPropFlags, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`layer`, buf)
+            FfiConverterBoolean.write(value.`color`, buf)
+            FfiConverterBoolean.write(value.`linetype`, buf)
+            FfiConverterBoolean.write(value.`lineweight`, buf)
+            FfiConverterBoolean.write(value.`textStyle`, buf)
+            FfiConverterBoolean.write(value.`dimStyle`, buf)
+            FfiConverterBoolean.write(value.`hatch`, buf)
+    }
+}
+
+
+
+/**
+ * AutoCAD-style Page Setup & Plot configuration stored per document.
+ */
+data class PageSetup (
+    val `paperSize`: PaperSize
+    , 
+    val `orientation`: PlotOrientation
+    , 
+    val `plotArea`: PlotArea
+    , 
+    val `windowMin`: Point2D
+    , 
+    val `windowMax`: Point2D
+    , 
+    val `fitToPaper`: kotlin.Boolean
+    , 
+    val `drawingUnit`: DrawingUnit
+    , 
+    val `scaleNumeratorMm`: kotlin.Double
+    , 
+    val `scaleDenominatorUnits`: kotlin.Double
+    , 
+    val `centerPlot`: kotlin.Boolean
+    , 
+    val `marginMm`: kotlin.Double
+    , 
+    val `plotStyle`: PlotStyle
+    , 
+    val `plotLineweights`: kotlin.Boolean
+    , 
+    val `plotSheetBorder`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePageSetup: FfiConverterRustBuffer<PageSetup> {
+    override fun read(buf: ByteBuffer): PageSetup {
+        return PageSetup(
+            FfiConverterTypePaperSize.read(buf),
+            FfiConverterTypePlotOrientation.read(buf),
+            FfiConverterTypePlotArea.read(buf),
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeDrawingUnit.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterTypePlotStyle.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PageSetup) = (
+            FfiConverterTypePaperSize.allocationSize(value.`paperSize`) +
+            FfiConverterTypePlotOrientation.allocationSize(value.`orientation`) +
+            FfiConverterTypePlotArea.allocationSize(value.`plotArea`) +
+            FfiConverterTypePoint2D.allocationSize(value.`windowMin`) +
+            FfiConverterTypePoint2D.allocationSize(value.`windowMax`) +
+            FfiConverterBoolean.allocationSize(value.`fitToPaper`) +
+            FfiConverterTypeDrawingUnit.allocationSize(value.`drawingUnit`) +
+            FfiConverterDouble.allocationSize(value.`scaleNumeratorMm`) +
+            FfiConverterDouble.allocationSize(value.`scaleDenominatorUnits`) +
+            FfiConverterBoolean.allocationSize(value.`centerPlot`) +
+            FfiConverterDouble.allocationSize(value.`marginMm`) +
+            FfiConverterTypePlotStyle.allocationSize(value.`plotStyle`) +
+            FfiConverterBoolean.allocationSize(value.`plotLineweights`) +
+            FfiConverterBoolean.allocationSize(value.`plotSheetBorder`)
+    )
+
+    override fun write(value: PageSetup, buf: ByteBuffer) {
+            FfiConverterTypePaperSize.write(value.`paperSize`, buf)
+            FfiConverterTypePlotOrientation.write(value.`orientation`, buf)
+            FfiConverterTypePlotArea.write(value.`plotArea`, buf)
+            FfiConverterTypePoint2D.write(value.`windowMin`, buf)
+            FfiConverterTypePoint2D.write(value.`windowMax`, buf)
+            FfiConverterBoolean.write(value.`fitToPaper`, buf)
+            FfiConverterTypeDrawingUnit.write(value.`drawingUnit`, buf)
+            FfiConverterDouble.write(value.`scaleNumeratorMm`, buf)
+            FfiConverterDouble.write(value.`scaleDenominatorUnits`, buf)
+            FfiConverterBoolean.write(value.`centerPlot`, buf)
+            FfiConverterDouble.write(value.`marginMm`, buf)
+            FfiConverterTypePlotStyle.write(value.`plotStyle`, buf)
+            FfiConverterBoolean.write(value.`plotLineweights`, buf)
+            FfiConverterBoolean.write(value.`plotSheetBorder`, buf)
     }
 }
 
@@ -5481,15 +5855,20 @@ public object FfiConverterTypeCadFileVersion: FfiConverterRustBuffer<CadFileVers
 
 
 /**
- * Dimension arrowhead glyph type.
+ * Dimension arrowhead glyph type (10 standard AutoCAD styles).
  */
 
 enum class DimArrowType {
     
     CLOSED_FILLED,
-    ARCHITECTURAL_TICK,
+    CLOSED_BLANK,
     OPEN30,
+    OPEN90,
+    ARCHITECTURAL_TICK,
+    OBLIQUE,
     DOT,
+    DOT_BLANK,
+    ORIGIN_INDICATOR,
     NONE;
 
     
@@ -5549,6 +5928,45 @@ public object FfiConverterTypeDimTextVertical: FfiConverterRustBuffer<DimTextVer
     override fun allocationSize(value: DimTextVertical) = 4UL
 
     override fun write(value: DimTextVertical, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Physical unit represented by 1.0 world unit in the drawing during scaled plotting.
+ */
+
+enum class DrawingUnit {
+    
+    MILLIMETERS,
+    CENTIMETERS,
+    METERS,
+    INCHES;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDrawingUnit: FfiConverterRustBuffer<DrawingUnit> {
+    override fun read(buf: ByteBuffer) = try {
+        DrawingUnit.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: DrawingUnit) = 4UL
+
+    override fun write(value: DrawingUnit, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -5632,6 +6050,160 @@ public object FfiConverterTypeLineTypeKind: FfiConverterRustBuffer<LineTypeKind>
     override fun allocationSize(value: LineTypeKind) = 4UL
 
     override fun write(value: LineTypeKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Standard ISO and ANSI paper sizes for Page Setup & Plot.
+ */
+
+enum class PaperSize {
+    
+    A4,
+    A3,
+    A2,
+    A1,
+    A0,
+    LETTER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePaperSize: FfiConverterRustBuffer<PaperSize> {
+    override fun read(buf: ByteBuffer) = try {
+        PaperSize.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PaperSize) = 4UL
+
+    override fun write(value: PaperSize, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Region of the drawing to plot.
+ */
+
+enum class PlotArea {
+    
+    EXTENTS,
+    DISPLAY,
+    WINDOW;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePlotArea: FfiConverterRustBuffer<PlotArea> {
+    override fun read(buf: ByteBuffer) = try {
+        PlotArea.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PlotArea) = 4UL
+
+    override fun write(value: PlotArea, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Sheet orientation for Page Setup & Plot.
+ */
+
+enum class PlotOrientation {
+    
+    LANDSCAPE,
+    PORTRAIT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePlotOrientation: FfiConverterRustBuffer<PlotOrientation> {
+    override fun read(buf: ByteBuffer) = try {
+        PlotOrientation.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PlotOrientation) = 4UL
+
+    override fun write(value: PlotOrientation, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Plot Style (CTB-equivalent) color rendering mode.
+ */
+
+enum class PlotStyle {
+    
+    MONOCHROME,
+    GRAYSCALE,
+    COLOR;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePlotStyle: FfiConverterRustBuffer<PlotStyle> {
+    override fun read(buf: ByteBuffer) = try {
+        PlotStyle.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PlotStyle) = 4UL
+
+    override fun write(value: PlotStyle, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -5844,6 +6416,38 @@ public object FfiConverterOptionalDouble: FfiConverterRustBuffer<kotlin.Double?>
         } else {
             buf.put(1)
             FfiConverterDouble.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalBoolean: FfiConverterRustBuffer<kotlin.Boolean?> {
+    override fun read(buf: ByteBuffer): kotlin.Boolean? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterBoolean.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Boolean?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterBoolean.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Boolean?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterBoolean.write(value, buf)
         }
     }
 }

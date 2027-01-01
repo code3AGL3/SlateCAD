@@ -88,6 +88,16 @@ pub enum EntityGeometry {
         wrap_width: f64,
         /// Named text style referencing `CadDocument2D.text_styles`.
         style_name: String,
+        /// Optional direct font override (`None` = ByLayer layer default font).
+        font_name: Option<String>,
+        /// Optional direct bold override (`None` = ByLayer).
+        is_bold: Option<bool>,
+        /// Optional direct italic override (`None` = ByLayer).
+        is_italic: Option<bool>,
+        /// Horizontal character width factor (default `1.0`).
+        width_factor: f64,
+        /// Oblique slant angle in degrees (default `0.0`).
+        oblique_angle_deg: f64,
     },
     Dimension {
         p1: Point2D,
@@ -665,6 +675,11 @@ pub struct EntityProperties {
     pub scale_y: Option<f64>,
     pub text_style_name: Option<String>,
     pub dim_style_name: Option<String>,
+    pub text_font_name: Option<String>,
+    pub text_is_bold: Option<bool>,
+    pub text_is_italic: Option<bool>,
+    pub text_width_factor: Option<f64>,
+    pub text_oblique_angle_deg: Option<f64>,
     pub grips: Vec<Point2D>,
 }
 
@@ -695,6 +710,11 @@ impl Entity2D {
                 scale_y: None,
                 text_style_name: None,
                 dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Polyline { points, closed } => {
@@ -729,6 +749,11 @@ impl Entity2D {
                     scale_y: None,
                     text_style_name: None,
                     dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                     grips: self.grips(),
                 }
             }
@@ -756,6 +781,11 @@ impl Entity2D {
                 scale_y: None,
                 text_style_name: None,
                 dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Circle { center, radius } => EntityProperties {
@@ -782,6 +812,11 @@ impl Entity2D {
                 scale_y: None,
                 text_style_name: None,
                 dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Arc {
@@ -815,6 +850,11 @@ impl Entity2D {
                     scale_y: None,
                     text_style_name: None,
                     dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                     grips: self.grips(),
                 }
             }
@@ -824,6 +864,11 @@ impl Entity2D {
                 height,
                 rotation_rad,
                 style_name,
+                font_name,
+                is_bold,
+                is_italic,
+                width_factor,
+                oblique_angle_deg,
                 ..
             } => EntityProperties {
                 id: self.id,
@@ -849,6 +894,11 @@ impl Entity2D {
                 scale_y: None,
                 text_style_name: Some(style_name.clone()),
                 dim_style_name: None,
+                text_font_name: font_name.clone(),
+                text_is_bold: *is_bold,
+                text_is_italic: *is_italic,
+                text_width_factor: Some(*width_factor),
+                text_oblique_angle_deg: Some(*oblique_angle_deg),
                 grips: self.grips(),
             },
             EntityGeometry::Dimension {
@@ -910,6 +960,11 @@ impl Entity2D {
                         scale_y: None,
                         text_style_name: None,
                         dim_style_name: Some(dim_style_name.clone()),
+                        text_font_name: None,
+                        text_is_bold: None,
+                        text_is_italic: None,
+                        text_width_factor: None,
+                        text_oblique_angle_deg: None,
                         grips: self.grips(),
                     }
                 } else {
@@ -949,6 +1004,11 @@ impl Entity2D {
                         scale_y: None,
                         text_style_name: None,
                         dim_style_name: Some(dim_style_name.clone()),
+                        text_font_name: None,
+                        text_is_bold: None,
+                        text_is_italic: None,
+                        text_width_factor: None,
+                        text_oblique_angle_deg: None,
                         grips: self.grips(),
                     }
                 }
@@ -977,6 +1037,11 @@ impl Entity2D {
                 scale_y: None,
                 text_style_name: None,
                 dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Point { position } => EntityProperties {
@@ -1003,6 +1068,11 @@ impl Entity2D {
                 scale_y: None,
                 text_style_name: None,
                 dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                 grips: self.grips(),
             },
             EntityGeometry::Ellipse {
@@ -1038,6 +1108,11 @@ impl Entity2D {
                     scale_y: None,
                     text_style_name: None,
                     dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                     grips: self.grips(),
                 }
             }
@@ -1071,6 +1146,11 @@ impl Entity2D {
                     scale_y: None,
                     text_style_name: None,
                     dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                     grips: self.grips(),
                 }
             }
@@ -1110,6 +1190,11 @@ impl Entity2D {
                     scale_y: None,
                     text_style_name: None,
                     dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                     grips: self.grips(),
                 }
             }
@@ -1143,6 +1228,11 @@ impl Entity2D {
                 scale_y: Some(*scale_y),
                 text_style_name: None,
                 dim_style_name: None,
+                text_font_name: None,
+                text_is_bold: None,
+                text_is_italic: None,
+                text_width_factor: None,
+                text_oblique_angle_deg: None,
                 grips: self.grips(),
             },
         };

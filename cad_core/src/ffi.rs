@@ -160,6 +160,29 @@ impl CadEngine {
         self.doc.lock().unwrap().document_bounds()
     }
 
+    pub fn get_page_setup(&self) -> crate::types::PageSetup {
+        self.doc.lock().unwrap().get_page_setup()
+    }
+
+    pub fn set_page_setup(&self, setup: crate::types::PageSetup) {
+        self.doc.lock().unwrap().set_page_setup(setup);
+    }
+
+    pub fn build_plot_buffer(
+        &self,
+        min_x: f64,
+        min_y: f64,
+        max_x: f64,
+        max_y: f64,
+        world_units_per_mm: f64,
+    ) -> RenderBuffer {
+        let bounds = Bounds2D::new(min_x, min_y, max_x, max_y);
+        self.doc
+            .lock()
+            .unwrap()
+            .build_plot_buffer(bounds, world_units_per_mm)
+    }
+
     // ---- OSNAP & Selection ----
 
     pub fn query_snap(
@@ -282,6 +305,38 @@ impl CadEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_entity_text_props(
+        &self,
+        entity_id: u64,
+        font_name: Option<String>,
+        is_bold: Option<bool>,
+        is_italic: Option<bool>,
+        width_factor: f64,
+        oblique_angle_deg: f64,
+    ) -> Result<(), CadError> {
+        self.doc.lock().unwrap().set_entity_text_props(
+            entity_id,
+            font_name,
+            is_bold,
+            is_italic,
+            width_factor,
+            oblique_angle_deg,
+        )
+    }
+
+    pub fn match_properties(
+        &self,
+        source_id: u64,
+        target_ids: Vec<u64>,
+        flags: crate::types::MatchPropFlags,
+    ) -> Result<u32, CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .match_properties(source_id, &target_ids, flags)
+    }
+
     // ---- Drawing ----
 
     pub fn add_line(&self, start: Point2D, end: Point2D) -> Result<u64, CadError> {
@@ -322,17 +377,30 @@ impl CadEngine {
         self.doc.lock().unwrap().add_arc_three_point(p1, p2, p3)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn add_text(
         &self,
         position: Point2D,
         content: String,
         height: f64,
         rotation_rad: f64,
+        font_name: Option<String>,
+        is_bold: Option<bool>,
+        is_italic: Option<bool>,
+        width_factor: f64,
+        oblique_angle_deg: f64,
     ) -> Result<u64, CadError> {
-        self.doc
-            .lock()
-            .unwrap()
-            .add_text(position, content, height, rotation_rad)
+        self.doc.lock().unwrap().add_text_styled(
+            position,
+            content,
+            height,
+            rotation_rad,
+            font_name,
+            is_bold,
+            is_italic,
+            width_factor,
+            oblique_angle_deg,
+        )
     }
 
     pub fn add_dimension(
@@ -733,17 +801,28 @@ impl CadEngine {
         self.doc.lock().unwrap().count_entities_on_layer(layer_id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn add_layer(
         &self,
         name: String,
         color_argb: u32,
         lineweight_mm: f32,
         linetype: crate::layer::LineTypeKind,
+        text_font: String,
+        text_bold: bool,
+        text_italic: bool,
+        text_height: f64,
     ) -> Result<Layer, CadError> {
-        self.doc
-            .lock()
-            .unwrap()
-            .add_layer(name, color_argb, lineweight_mm, linetype)
+        self.doc.lock().unwrap().add_layer_with_text_style(
+            name,
+            color_argb,
+            lineweight_mm,
+            linetype,
+            text_font,
+            text_bold,
+            text_italic,
+            text_height,
+        )
     }
 
     pub fn update_layer(&self, layer: Layer) -> Result<(), CadError> {
@@ -760,6 +839,10 @@ impl CadEngine {
         linetype: crate::layer::LineTypeKind,
         visible: bool,
         locked: bool,
+        text_font: String,
+        text_bold: bool,
+        text_italic: bool,
+        text_height: f64,
     ) -> Result<Layer, CadError> {
         self.doc.lock().unwrap().update_layer_by_name(
             old_name,
@@ -769,6 +852,10 @@ impl CadEngine {
             linetype,
             visible,
             locked,
+            text_font,
+            text_bold,
+            text_italic,
+            text_height,
         )
     }
 

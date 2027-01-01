@@ -62,6 +62,7 @@ fun PropertiesSheet(
     onUpdateStyle: (ULong, UInt, UInt?, Float?, LineTypeKind?) -> Unit,
     onUpdateGeometry: (ULong, Point2D, Point2D?, Double?, String?, Double?) -> Unit,
     onSetTextStyle: (ULong, String) -> Unit = { _, _ -> },
+    onSetTextProps: (ULong, String?, Boolean?, Boolean?, Double, Double) -> Unit = { _, _, _, _, _, _ -> },
     onSetDimStyle: (ULong, String) -> Unit = { _, _ -> },
     onUpdateHatch: (ULong, HatchPattern, Double, Double) -> Unit = { _, _, _, _ -> },
     onUpdateBlock: (ULong, Point2D, Double, Double, Double) -> Unit = { _, _, _, _, _ -> },
@@ -286,20 +287,144 @@ fun PropertiesSheet(
                 }
             }
 
-            if (isText && textStyles.isNotEmpty()) {
-                val curStyle = props.textStyleName ?: "Standard"
-                Text("Text Style", color = CadColors.TextSecondary, fontSize = 12.sp)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (isText) {
+                val activeLayer = layers.firstOrNull { it.id == props.layerId }
+                val layerFont = activeLayer?.textFont?.ifBlank { "OSIFont" } ?: "OSIFont"
+                var selFont by remember(props.id, props.textFontName) { mutableStateOf(props.textFontName) }
+                var selBold by remember(props.id, props.textIsBold) { mutableStateOf(props.textIsBold) }
+                var selItalic by remember(props.id, props.textIsItalic) { mutableStateOf(props.textIsItalic) }
+                var wfVal by remember(props.id, props.textWidthFactor) {
+                    mutableStateOf("%.2f".format(props.textWidthFactor ?: 1.0).trimEnd('0').trimEnd('.'))
+                }
+                var oblVal by remember(props.id, props.textObliqueAngleDeg) {
+                    mutableStateOf("%.1f".format(props.textObliqueAngleDeg ?: 0.0).trimEnd('0').trimEnd('.'))
+                }
+                var showFontDrop by remember { mutableStateOf(false) }
+
+                fun pushTextProps(
+                    f: String? = selFont,
+                    b: Boolean? = selBold,
+                    i: Boolean? = selItalic,
+                    wf: Double = wfVal.toDoubleOrNull() ?: (props.textWidthFactor ?: 1.0),
+                    ob: Double = oblVal.toDoubleOrNull() ?: (props.textObliqueAngleDeg ?: 0.0),
                 ) {
-                    textStyles.forEach { st ->
-                        FilterChip(
-                            selected = st.name == curStyle,
-                            onClick = { onSetTextStyle(props.id, st.name) },
-                            label = { Text(st.name, fontSize = 11.sp) },
+                    onSetTextProps(props.id, f, b, i, wf, ob)
+                }
+
+                Text("Font & Text Style", color = CadColors.TextSecondary, fontSize = 12.sp)
+                Box {
+                    val dispFont = selFont ?: "ByLayer ($layerFont)"
+                    val dispFamily = remember(selFont, layerFont, selBold, selItalic) {
+                        androidx.compose.ui.text.font.FontFamily(
+                            com.s25cad.ui.viewport.CadFontManager.getTypeface(
+                                selFont ?: layerFont,
+                                selBold ?: (activeLayer?.textBold ?: false),
+                                selItalic ?: (activeLayer?.textItalic ?: false),
+                            ),
                         )
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .background(CadColors.SurfaceElevated)
+                            .border(1.dp, CadColors.Hairline, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .clickable { showFontDrop = true }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(dispFont, fontFamily = dispFamily, color = CadColors.TextPrimary, fontSize = 13.sp)
+                        Text("▾", color = CadColors.AccentCyan, fontSize = 11.sp)
+                    }
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showFontDrop,
+                        onDismissRequest = { showFontDrop = false },
+                        modifier = Modifier.background(CadColors.SurfaceElevated),
+                    ) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "ByLayer ($layerFont)",
+                                    color = if (selFont == null) CadColors.AccentCyan else CadColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                )
+                            },
+                            onClick = {
+                                selFont = null
+                                selBold = null
+                                selItalic = null
+                                showFontDrop = false
+                                pushTextProps(f = null, b = null, i = null)
+                            },
+                        )
+                        com.s25cad.ui.viewport.CadFontManager.availableFonts.forEach { opt ->
+                            val fam = remember(opt.familyKey) {
+                                androidx.compose.ui.text.font.FontFamily(
+                                    com.s25cad.ui.viewport.CadFontManager.getTypeface(opt.familyKey),
+                                )
+                            }
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        opt.displayName,
+                                        fontFamily = fam,
+                                        color = if (selFont == opt.familyKey) CadColors.AccentCyan else CadColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                    )
+                                },
+                                onClick = {
+                                    selFont = opt.familyKey
+                                    showFontDrop = false
+                                    pushTextProps(f = opt.familyKey)
+                                },
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = selBold == true,
+                        onClick = {
+                            val next = !(selBold ?: (activeLayer?.textBold ?: false))
+                            selBold = next
+                            pushTextProps(b = next)
+                        },
+                        label = { Text("Bold", fontWeight = FontWeight.Bold, fontSize = 11.sp) },
+                    )
+                    FilterChip(
+                        selected = selItalic == true,
+                        onClick = {
+                            val next = !(selItalic ?: (activeLayer?.textItalic ?: false))
+                            selItalic = next
+                            pushTextProps(i = next)
+                        },
+                        label = { Text("Italic", fontSize = 11.sp) },
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = wfVal,
+                        onValueChange = {
+                            wfVal = it
+                            it.toDoubleOrNull()?.takeIf { v -> v > 0.05 }?.let { v -> pushTextProps(wf = v) }
+                        },
+                        label = { Text("Width F.", fontSize = 10.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = oblVal,
+                        onValueChange = {
+                            oblVal = it
+                            it.toDoubleOrNull()?.let { v -> pushTextProps(ob = v) }
+                        },
+                        label = { Text("Oblique°", fontSize = 10.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
 

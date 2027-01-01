@@ -9,6 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,10 +30,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,11 +47,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.s25cad.core.CadDimStyle
@@ -67,13 +70,19 @@ import kotlin.math.tan
 private val DimStyleTabs = listOf("Lines", "Arrows", "Text", "Fit", "Units")
 
 private fun DimArrowType.label(): String = when (this) {
-    DimArrowType.CLOSED_FILLED -> "Closed"
-    DimArrowType.ARCHITECTURAL_TICK -> "Tick"
+    DimArrowType.CLOSED_FILLED -> "Closed Filled"
+    DimArrowType.CLOSED_BLANK -> "Closed Blank"
     DimArrowType.OPEN30 -> "Open 30°"
+    DimArrowType.OPEN90 -> "Open 90°"
+    DimArrowType.ARCHITECTURAL_TICK -> "Arch Tick"
+    DimArrowType.OBLIQUE -> "Oblique"
     DimArrowType.DOT -> "Dot"
+    DimArrowType.DOT_BLANK -> "Dot Blank"
+    DimArrowType.ORIGIN_INDICATOR -> "Origin"
     DimArrowType.NONE -> "None"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DimStyleDialog(
     dimStyles: List<CadDimStyle>,
@@ -101,6 +110,9 @@ fun DimStyleDialog(
         arrowType = DimArrowType.CLOSED_FILLED,
         arrowSize = 1.25,
         textStyle = "Standard",
+        fontName = "OSIFont",
+        textBold = false,
+        textItalic = false,
         textColor = null,
         textHeight = 2.5,
         textPlacementV = DimTextVertical.ABOVE,
@@ -118,13 +130,12 @@ fun DimStyleDialog(
     var draft by remember(current) { mutableStateOf(current) }
     var activeTab by remember { mutableStateOf(0) }
     var showStyleDropdown by remember { mutableStateOf(false) }
+    var showFontDropdown by remember { mutableStateOf(false) }
     var showNewDialog by remember { mutableStateOf(false) }
     var newStyleName by remember { mutableStateOf("") }
 
     val isStandard = draft.name.equals("Standard", ignoreCase = true)
     val linkedTextStyle = textStyles.find { it.name == draft.textStyle }
-        ?: textStyles.firstOrNull()
-        ?: CadTextStyle("Standard", "OSIFont", false, false, 0.0, 1.0, 0.0)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -134,7 +145,7 @@ fun DimStyleDialog(
                 Text("Dimension Style Manager (D)", color = CadColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -145,16 +156,21 @@ fun DimStyleDialog(
                                 .background(CadColors.SurfaceElevated)
                                 .border(1.dp, CadColors.Hairline, RoundedCornerShape(5.dp))
                                 .clickable { showStyleDropdown = true }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                if (draft.name == activeDimStyleName) "★ ${draft.name}" else draft.name,
+                                text = if (draft.name == activeDimStyleName) "★ ${draft.name}" else draft.name,
                                 color = CadColors.TextPrimary,
                                 fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
+                            Spacer(Modifier.width(4.dp))
                             Text("▾", color = CadColors.AccentCyan, fontSize = 11.sp)
                         }
                         DropdownMenu(
@@ -169,6 +185,7 @@ fun DimStyleDialog(
                                             if (ds.name == activeDimStyleName) "★ ${ds.name}" else ds.name,
                                             color = if (ds.name == draft.name) CadColors.AccentCyan else CadColors.TextPrimary,
                                             fontSize = 12.sp,
+                                            maxLines = 1,
                                         )
                                     },
                                     onClick = {
@@ -179,21 +196,23 @@ fun DimStyleDialog(
                             }
                         }
                     }
-                    TextButton(onClick = { newStyleName = ""; showNewDialog = true }) { Text("New", fontSize = 11.sp) }
+                    TextButton(onClick = { newStyleName = ""; showNewDialog = true }) {
+                        Text("New", fontSize = 11.sp, maxLines = 1)
+                    }
                     TextButton(
                         enabled = draft.name != activeDimStyleName,
                         onClick = {
                             onUpsertDimStyle(draft)
                             onSetActiveDimStyle(draft.name)
                         },
-                    ) { Text("Current", fontSize = 11.sp) }
+                    ) { Text("Set", fontSize = 11.sp, maxLines = 1) }
                     TextButton(
                         enabled = !isStandard,
                         onClick = {
                             onDeleteDimStyle(draft.name)
                             selectedName = "Standard"
                         },
-                    ) { Text("Del", fontSize = 11.sp, color = if (isStandard) CadColors.TextSecondary else CadColors.Danger) }
+                    ) { Text("Del", fontSize = 11.sp, maxLines = 1, color = if (isStandard) CadColors.TextSecondary else CadColors.Danger) }
                 }
             }
         },
@@ -205,11 +224,12 @@ fun DimStyleDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // Live Mini Dimension Preview Canvas (Linear + Angular sample)
-                DimStylePreviewCanvas(style = draft, textStyle = linkedTextStyle)
+                DimStylePreviewCanvas(style = draft, linkedTextStyle = linkedTextStyle)
 
-                // 5 Compact Tabs
-                TabRow(
+                // Scrollable 5-Tab Bar so none of the labels ever truncate or wrap
+                ScrollableTabRow(
                     selectedTabIndex = activeTab,
+                    edgePadding = 0.dp,
                     containerColor = CadColors.SurfaceBar,
                     contentColor = CadColors.AccentCyan,
                 ) {
@@ -217,7 +237,15 @@ fun DimStyleDialog(
                         Tab(
                             selected = activeTab == idx,
                             onClick = { activeTab = idx },
-                            text = { Text(title, fontSize = 10.sp, maxLines = 1) },
+                            text = {
+                                Text(
+                                    title,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (activeTab == idx) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
                         )
                     }
                 }
@@ -236,43 +264,126 @@ fun DimStyleDialog(
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = draft.suppressExt1, onCheckedChange = { draft = draft.copy(suppressExt1 = it) })
-                            Text("Suppress Ext 1", color = CadColors.TextPrimary, fontSize = 11.sp)
+                            Text("Ext 1 off", color = CadColors.TextPrimary, fontSize = 11.sp)
                             Spacer(Modifier.width(8.dp))
                             Checkbox(checked = draft.suppressExt2, onCheckedChange = { draft = draft.copy(suppressExt2 = it) })
-                            Text("Suppress Ext 2", color = CadColors.TextPrimary, fontSize = 11.sp)
+                            Text("Ext 2 off", color = CadColors.TextPrimary, fontSize = 11.sp)
                         }
                     }
-                    1 -> { // ARROWS
+                    1 -> { // ARROWS — tidy multi-row wrapping grid with miniature vector previews
                         Text("Arrowhead Type", color = CadColors.TextSecondary, fontSize = 11.sp)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             DimArrowType.entries.forEach { at ->
-                                FilterChip(
-                                    selected = draft.arrowType == at,
-                                    onClick = { draft = draft.copy(arrowType = at) },
-                                    label = { Text(at.label(), fontSize = 10.5.sp) },
-                                )
+                                val selected = draft.arrowType == at
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (selected) CadColors.AccentCyan.copy(alpha = 0.20f) else CadColors.SurfaceElevated)
+                                        .border(
+                                            1.dp,
+                                            if (selected) CadColors.AccentCyan else CadColors.Hairline,
+                                            RoundedCornerShape(6.dp),
+                                        )
+                                        .clickable { draft = draft.copy(arrowType = at) }
+                                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    ArrowGlyphIcon(
+                                        type = at,
+                                        color = if (selected) CadColors.AccentCyan else CadColors.TextPrimary,
+                                    )
+                                    Text(
+                                        at.label(),
+                                        color = if (selected) CadColors.AccentCyan else CadColors.TextPrimary,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
                         NumEditField("Arrow Size (DIMASZ)", draft.arrowSize, Modifier.fillMaxWidth()) {
                             draft = draft.copy(arrowSize = it.coerceAtLeast(0.0))
                         }
                     }
-                    2 -> { // TEXT
-                        Text("Text Style", color = CadColors.TextSecondary, fontSize = 11.sp)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            textStyles.forEach { ts ->
-                                FilterChip(
-                                    selected = draft.textStyle == ts.name,
-                                    onClick = { draft = draft.copy(textStyle = ts.name) },
-                                    label = { Text(ts.name, fontSize = 10.5.sp) },
+                    2 -> { // TEXT — direct Font dropdown + Bold/Italic
+                        Text("Font", color = CadColors.TextSecondary, fontSize = 11.sp)
+                        val mappedFont = CadFontManager.mapFontFamily(draft.fontName)
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(CadColors.SurfaceElevated)
+                                    .border(1.dp, CadColors.Hairline, RoundedCornerShape(5.dp))
+                                    .clickable { showFontDropdown = true }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val curFamily = remember(mappedFont, draft.textBold, draft.textItalic) {
+                                    FontFamily(CadFontManager.getTypeface(mappedFont, draft.textBold, draft.textItalic))
+                                }
+                                Text(
+                                    mappedFont,
+                                    fontFamily = curFamily,
+                                    color = CadColors.TextPrimary,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                Text("▾", color = CadColors.AccentCyan, fontSize = 11.sp)
                             }
+                            DropdownMenu(
+                                expanded = showFontDropdown,
+                                onDismissRequest = { showFontDropdown = false },
+                                modifier = Modifier.background(CadColors.SurfaceElevated),
+                            ) {
+                                CadFontManager.availableFonts.forEach { opt ->
+                                    val fam = remember(opt.familyKey) {
+                                        FontFamily(CadFontManager.getTypeface(opt.familyKey))
+                                    }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    opt.displayName,
+                                                    fontFamily = fam,
+                                                    color = if (opt.familyKey == mappedFont) CadColors.AccentCyan else CadColors.TextPrimary,
+                                                    fontSize = 13.sp,
+                                                )
+                                                Text(
+                                                    "${opt.description} · 45.00° Ø25",
+                                                    fontFamily = fam,
+                                                    color = CadColors.TextSecondary,
+                                                    fontSize = 10.sp,
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            draft = draft.copy(fontName = opt.familyKey)
+                                            showFontDropdown = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = draft.textBold,
+                                onClick = { draft = draft.copy(textBold = !draft.textBold) },
+                                label = { Text("Bold", fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1) },
+                            )
+                            FilterChip(
+                                selected = draft.textItalic,
+                                onClick = { draft = draft.copy(textItalic = !draft.textItalic) },
+                                label = { Text("Italic", fontSize = 11.sp, maxLines = 1) },
+                            )
                         }
                         MiniColorRow("Text Color", draft.textColor) { draft = draft.copy(textColor = it) }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -283,21 +394,24 @@ fun DimStyleDialog(
                                 draft = draft.copy(textGap = it.coerceAtLeast(0.0))
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             FilterChip(
                                 selected = draft.textPlacementV == DimTextVertical.ABOVE,
                                 onClick = { draft = draft.copy(textPlacementV = DimTextVertical.ABOVE) },
-                                label = { Text("Above", fontSize = 10.5.sp) },
+                                label = { Text("Above", fontSize = 10.5.sp, maxLines = 1, softWrap = false) },
                             )
                             FilterChip(
                                 selected = draft.textPlacementV == DimTextVertical.CENTERED,
                                 onClick = { draft = draft.copy(textPlacementV = DimTextVertical.CENTERED) },
-                                label = { Text("Centered", fontSize = 10.5.sp) },
+                                label = { Text("Centered", fontSize = 10.5.sp, maxLines = 1, softWrap = false) },
                             )
                             FilterChip(
                                 selected = draft.textAligned,
                                 onClick = { draft = draft.copy(textAligned = !draft.textAligned) },
-                                label = { Text(if (draft.textAligned) "Aligned" else "Horiz", fontSize = 10.5.sp) },
+                                label = { Text(if (draft.textAligned) "Aligned" else "Horiz", fontSize = 10.5.sp, maxLines = 1, softWrap = false) },
                             )
                         }
                     }
@@ -318,19 +432,33 @@ fun DimStyleDialog(
                                 FilterChip(
                                     selected = kotlin.math.abs(draft.overallScale - s) < 1e-4,
                                     onClick = { draft = draft.copy(overallScale = s) },
-                                    label = { Text("${s}×", fontSize = 10.sp) },
+                                    label = { Text("${s}×", fontSize = 10.sp, maxLines = 1, softWrap = false) },
                                 )
                             }
                         }
                     }
-                    4 -> { // PRIMARY UNITS
+                    4 -> { // PRIMARY UNITS — horizontal scroll prevents vertical wrapping of 0.0000
                         Text("Linear Precision", color = CadColors.TextSecondary, fontSize = 11.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             listOf(0, 1, 2, 3, 4).forEach { p ->
+                                val txt = if (p == 0) "0" else "0." + "0".repeat(p)
                                 FilterChip(
                                     selected = draft.precision.toInt() == p,
                                     onClick = { draft = draft.copy(precision = p.toUByte()) },
-                                    label = { Text("0" + if (p > 0) "." + "0".repeat(p) else "", fontSize = 10.sp) },
+                                    label = {
+                                        Text(
+                                            txt,
+                                            fontSize = 10.5.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    },
                                 )
                             }
                         }
@@ -423,6 +551,76 @@ fun DimStyleDialog(
 }
 
 @Composable
+private fun ArrowGlyphIcon(type: DimArrowType, color: Color) {
+    Canvas(modifier = Modifier.size(width = 22.dp, height = 14.dp)) {
+        val cy = size.height * 0.5f
+        val tip = Offset(2f, cy)
+        val end = Offset(size.width - 1f, cy)
+        drawLine(color.copy(alpha = 0.7f), tip, end, strokeWidth = 1.4f)
+        drawArrowheadPreview(type, tip, 1f, 9f, color)
+    }
+}
+
+private fun DrawScope.drawArrowheadPreview(
+    type: DimArrowType,
+    tip: Offset,
+    dirX: Float,
+    asz: Float,
+    color: Color,
+) {
+    when (type) {
+        DimArrowType.CLOSED_FILLED -> {
+            val p = Path().apply {
+                moveTo(tip.x, tip.y)
+                lineTo(tip.x + dirX * asz, tip.y - asz * 0.28f)
+                lineTo(tip.x + dirX * asz, tip.y + asz * 0.28f)
+                close()
+            }
+            drawPath(p, color = color)
+        }
+        DimArrowType.CLOSED_BLANK -> {
+            val p = Path().apply {
+                moveTo(tip.x, tip.y)
+                lineTo(tip.x + dirX * asz, tip.y - asz * 0.28f)
+                lineTo(tip.x + dirX * asz, tip.y + asz * 0.28f)
+                close()
+            }
+            drawPath(p, color = color, style = Stroke(width = 1.5f))
+        }
+        DimArrowType.OPEN30 -> {
+            drawLine(color, tip, Offset(tip.x + dirX * asz, tip.y - asz * 0.28f), strokeWidth = 1.5f)
+            drawLine(color, tip, Offset(tip.x + dirX * asz, tip.y + asz * 0.28f), strokeWidth = 1.5f)
+        }
+        DimArrowType.OPEN90 -> {
+            val d = asz * 0.55f
+            drawLine(color, tip, Offset(tip.x + dirX * d, tip.y - d), strokeWidth = 1.5f)
+            drawLine(color, tip, Offset(tip.x + dirX * d, tip.y + d), strokeWidth = 1.5f)
+        }
+        DimArrowType.ARCHITECTURAL_TICK -> {
+            val h = asz * 0.5f
+            drawLine(color, Offset(tip.x - h, tip.y + h), Offset(tip.x + h, tip.y - h), strokeWidth = 2.6f)
+        }
+        DimArrowType.OBLIQUE -> {
+            val h = asz * 0.58f
+            drawLine(color, Offset(tip.x - h, tip.y + h), Offset(tip.x + h, tip.y - h), strokeWidth = 1.4f)
+        }
+        DimArrowType.DOT -> {
+            drawCircle(color, radius = (asz * 0.28f).coerceAtLeast(3f), center = tip)
+        }
+        DimArrowType.DOT_BLANK -> {
+            drawCircle(color, radius = (asz * 0.28f).coerceAtLeast(3f), center = tip, style = Stroke(width = 1.6f))
+        }
+        DimArrowType.ORIGIN_INDICATOR -> {
+            val r = (asz * 0.30f).coerceAtLeast(3.2f)
+            drawCircle(color, radius = r, center = tip, style = Stroke(width = 1.5f))
+            val h = asz * 0.45f
+            drawLine(color, Offset(tip.x - h, tip.y + h), Offset(tip.x + h, tip.y - h), strokeWidth = 1.3f)
+        }
+        DimArrowType.NONE -> Unit
+    }
+}
+
+@Composable
 private fun MiniColorRow(label: String, current: UInt?, onPick: (UInt?) -> Unit) {
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -433,7 +631,7 @@ private fun MiniColorRow(label: String, current: UInt?, onPick: (UInt?) -> Unit)
         FilterChip(
             selected = current == null,
             onClick = { onPick(null) },
-            label = { Text("ByBlk", fontSize = 9.5.sp) },
+            label = { Text("ByBlk", fontSize = 9.5.sp, maxLines = 1) },
         )
         AcadLayerSwatches.take(7).forEach { (_, argb) ->
             val sel = current == argb
@@ -466,7 +664,7 @@ private fun NumEditField(label: String, value: Double, modifier: Modifier = Modi
 }
 
 @Composable
-private fun DimStylePreviewCanvas(style: CadDimStyle, textStyle: CadTextStyle) {
+private fun DimStylePreviewCanvas(style: CadDimStyle, linkedTextStyle: CadTextStyle?) {
     val textPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
@@ -476,23 +674,23 @@ private fun DimStylePreviewCanvas(style: CadDimStyle, textStyle: CadTextStyle) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(82.dp)
+            .height(92.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(CadColors.VoidBlack)
             .border(1.dp, CadColors.Hairline, RoundedCornerShape(6.dp)),
     ) {
-        Canvas(modifier = Modifier.fillMaxWidth().height(82.dp)) {
+        Canvas(modifier = Modifier.fillMaxWidth().height(92.dp)) {
             val dimCol = style.dimLineColor?.let { Color(it.toInt()) } ?: Color(0xFFE8F0F8)
             val extCol = style.extLineColor?.let { Color(it.toInt()) } ?: Color(0xFF9FB2C8)
             val txtArgb = style.textColor?.toInt() ?: 0xFF00D4FF.toInt()
 
-            val x1 = size.width * 0.10f
-            val x2 = size.width * 0.54f
-            val baseY = size.height * 0.78f
-            val dimY = size.height * 0.36f
+            val x1 = size.width * 0.08f
+            val x2 = size.width * 0.48f
+            val baseY = size.height * 0.80f
+            val dimY = size.height * 0.40f
             val exo = (style.extLineOffset * style.overallScale * 4.0).toFloat().coerceIn(0f, 14f)
             val exe = (style.extLineExtend * style.overallScale * 4.0).toFloat().coerceIn(2f, 14f)
-            val asz = (style.arrowSize * style.overallScale * 4.5).toFloat().coerceIn(4f, 16f)
+            val asz = (style.arrowSize * style.overallScale * 4.5).toFloat().coerceIn(5f, 16f)
 
             // Sample linear dimension
             if (!style.suppressExt1) {
@@ -503,31 +701,8 @@ private fun DimStylePreviewCanvas(style: CadDimStyle, textStyle: CadTextStyle) {
             }
             drawLine(dimCol, Offset(x1, dimY), Offset(x2, dimY), strokeWidth = 1.8f)
 
-            fun drawPreviewArrow(tip: Offset, dirX: Float) {
-                when (style.arrowType) {
-                    DimArrowType.CLOSED_FILLED -> {
-                        val p = Path().apply {
-                            moveTo(tip.x, tip.y)
-                            lineTo(tip.x + dirX * asz, tip.y - asz * 0.25f)
-                            lineTo(tip.x + dirX * asz, tip.y + asz * 0.25f)
-                            close()
-                        }
-                        drawPath(p, color = dimCol)
-                    }
-                    DimArrowType.ARCHITECTURAL_TICK -> {
-                        val h = asz * 0.5f
-                        drawLine(dimCol, Offset(tip.x - h, tip.y + h), Offset(tip.x + h, tip.y - h), strokeWidth = 2.2f)
-                    }
-                    DimArrowType.OPEN30 -> {
-                        drawLine(dimCol, tip, Offset(tip.x + dirX * asz, tip.y - asz * 0.28f), strokeWidth = 1.6f)
-                        drawLine(dimCol, tip, Offset(tip.x + dirX * asz, tip.y + asz * 0.28f), strokeWidth = 1.6f)
-                    }
-                    DimArrowType.DOT -> drawCircle(dimCol, radius = (asz * 0.28f).coerceAtLeast(3f), center = tip)
-                    DimArrowType.NONE -> Unit
-                }
-            }
-            drawPreviewArrow(Offset(x1, dimY), 1f)
-            drawPreviewArrow(Offset(x2, dimY), -1f)
+            drawArrowheadPreview(style.arrowType, Offset(x1, dimY), 1f, asz, dimCol)
+            drawArrowheadPreview(style.arrowType, Offset(x2, dimY), -1f, asz, dimCol)
 
             val raw = 25.5 * style.scaleFactor
             val prec = style.precision.toInt().coerceIn(0, 4)
@@ -537,19 +712,24 @@ private fun DimStylePreviewCanvas(style: CadDimStyle, textStyle: CadTextStyle) {
             }
             val label = "${style.prefix}$num${style.suffix}"
 
-            textPaint.typeface = CadFontManager.getTypeface(textStyle.fontName, textStyle.isBold, textStyle.isItalic)
+            val previewFont = style.fontName.ifBlank { linkedTextStyle?.fontName ?: "OSIFont" }
+            textPaint.typeface = CadFontManager.getTypeface(previewFont, style.textBold, style.textItalic)
             textPaint.color = txtArgb
-            textPaint.textScaleX = textStyle.widthFactor.toFloat().coerceIn(0.4f, 2.5f)
-            textPaint.textSkewX = -tan(textStyle.obliqueAngleDeg * PI / 180.0).toFloat()
-            textPaint.textSize = (style.textHeight * style.overallScale * 5.0).toFloat().coerceIn(16f, 30f)
-            val txtY = if (style.textPlacementV == DimTextVertical.CENTERED) dimY + 8f else dimY - (style.textGap * 4.0).toFloat().coerceIn(3f, 12f) - 4f
+            textPaint.textScaleX = (linkedTextStyle?.widthFactor ?: 1.0).toFloat().coerceIn(0.4f, 2.5f)
+            textPaint.textSkewX = -tan((linkedTextStyle?.obliqueAngleDeg ?: 0.0) * PI / 180.0).toFloat()
+            textPaint.textSize = (style.textHeight * style.overallScale * 4.8).toFloat().coerceIn(15f, 28f)
+            val txtY = if (style.textPlacementV == DimTextVertical.CENTERED) {
+                dimY + textPaint.textSize * 0.35f
+            } else {
+                dimY - (style.textGap * 4.0).toFloat().coerceIn(4f, 12f) - 2f
+            }
             drawContext.canvas.nativeCanvas.drawText(label, (x1 + x2) * 0.5f, txtY, textPaint)
 
-            // Sample angular arc preview on right side
-            val vx = size.width * 0.68f
-            val vy = size.height * 0.78f
-            val ar = size.height * 0.50f
-            drawLine(extCol, Offset(vx, vy), Offset(vx + ar * 1.15f, vy), strokeWidth = 1.4f)
+            // Sample angular arc preview on right side — offset label cleanly outside arc so it never overlaps
+            val vx = size.width * 0.60f
+            val vy = size.height * 0.80f
+            val ar = size.height * 0.44f
+            drawLine(extCol, Offset(vx, vy), Offset(vx + ar * 1.18f, vy), strokeWidth = 1.4f)
             drawLine(extCol, Offset(vx, vy), Offset(vx + ar * 0.85f, vy - ar * 0.85f), strokeWidth = 1.4f)
             drawArc(
                 color = dimCol,
@@ -565,10 +745,13 @@ private fun DimStylePreviewCanvas(style: CadDimStyle, textStyle: CadTextStyle) {
             if (style.suppressTrailingZeros && ap > 0 && aStr.contains('.')) {
                 aStr = aStr.trimEnd('0').trimEnd('.')
             }
+            val angLabel = "$aStr°"
+            val tw = textPaint.measureText(angLabel)
             val midA = -22.5 * PI / 180.0
-            val lx = vx + (ar + 24f) * cos(midA).toFloat()
-            val ly = vy + (ar + 24f) * sin(midA).toFloat()
-            drawContext.canvas.nativeCanvas.drawText("$aStr°", lx, ly, textPaint)
+            val labelR = ar + tw * 0.5f + 10f
+            val lx = (vx + labelR * cos(midA).toFloat()).coerceAtMost(size.width - tw * 0.5f - 8f)
+            val ly = (vy + labelR * sin(midA).toFloat() + textPaint.textSize * 0.35f).coerceIn(22f, size.height - 10f)
+            drawContext.canvas.nativeCanvas.drawText(angLabel, lx, ly, textPaint)
         }
     }
 }

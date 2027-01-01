@@ -1,6 +1,7 @@
 package com.s25cad.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.SystemClock
@@ -24,6 +25,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +43,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.s25cad.core.PageSetup
+import com.s25cad.plot.CadPdfExporter
 import com.s25cad.state.CadViewModel
 import com.s25cad.state.NumericInputMode
 import com.s25cad.ui.controls.BlockDialog
@@ -53,6 +57,7 @@ import com.s25cad.ui.controls.HatchDialog
 import com.s25cad.ui.controls.LayersSheet
 import com.s25cad.ui.controls.NumericInputChipBar
 import com.s25cad.ui.controls.NumericInputDialog
+import com.s25cad.ui.controls.PlotDialog
 import com.s25cad.ui.controls.PropertiesSheet
 import com.s25cad.ui.controls.RadialMenuOverlay
 import com.s25cad.ui.controls.SettingsDialog
@@ -154,6 +159,51 @@ fun CadDraftingScreen(
         if (uri != null) vm.saveDocument(context, uri, forceDxf = false)
     }
 
+    var pendingPlotSetup by remember { mutableStateOf<PageSetup?>(null) }
+
+    val sharePdf: (Uri) -> Unit = { pdfUri ->
+        runCatching {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, pdfUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Share PDF"))
+        }.onFailure { err ->
+            Toast.makeText(context, "Unable to share PDF: ${err.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // SAF Export Vector PDF
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { uri ->
+        val setup = pendingPlotSetup ?: state.pageSetup
+        pendingPlotSetup = null
+        if (uri != null) {
+            val extents = vm.getDocumentBounds()
+            val display = vm.getDisplayBounds()
+            val buffer = vm.buildPlotBufferForSetup(setup)
+            val result = CadPdfExporter.exportToPdf(context, uri, buffer, setup, extents, display)
+            result.onSuccess { summary ->
+                vm.setLastExportedPdfUri(uri, null)
+                scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val res = snackbarHostState.showSnackbar(
+                        message = "Saved PDF ($summary)",
+                        actionLabel = "Share PDF",
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        sharePdf(uri)
+                    }
+                }
+            }.onFailure { err ->
+                vm.setLastExportedPdfUri(null, "PDF export failed: ${err.message}")
+            }
+        }
+    }
+
     val openAction = { openLauncher.launch(arrayOf("*/*")) }
     val saveDxfAction = {
         val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
@@ -162,6 +212,23 @@ fun CadDraftingScreen(
     val saveDwgAction = {
         val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
         saveDwgLauncher.launch("$base.dwg")
+    }
+    val exportPdfAction: (PageSetup) -> Unit = { setup ->
+        pendingPlotSetup = setup
+        vm.updatePageSetup(setup, persistAsDefault = false)
+        val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
+        exportPdfLauncher.launch("$base.pdf")
+    }
+    val printAction: (PageSetup) -> Unit = { setup ->
+        val act = activity
+        if (act != null) {
+            vm.updatePageSetup(setup, persistAsDefault = false)
+            val extents = vm.getDocumentBounds()
+            val display = vm.getDisplayBounds()
+            val buffer = vm.buildPlotBufferForSetup(setup)
+            val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
+            CadPdfExporter.printDrawing(act, base, buffer, setup, extents, display)
+        }
     }
 
     // Intercept Back button & edge Back gesture: dismiss overlays first, then prompt if dirty or double-back to exit.
@@ -174,6 +241,7 @@ fun CadDraftingScreen(
             state.isHatchPreviewMode -> vm.returnFromHatchPreview()
             state.showHatchDialog -> vm.cancelHatch()
             state.showBlockDialog -> vm.dismissBlockDialog()
+            state.showPlotDialog -> vm.dismissPlotDialog()
             state.showTextStyleDialog -> vm.setTextStyleDialogOpen(false)
             state.showDimStyleDialog -> vm.setDimStyleDialogOpen(false)
             state.pendingExternalUri != null -> vm.clearPendingExternal()
@@ -229,6 +297,8 @@ fun CadDraftingScreen(
                     onOpen = openAction,
                     onSaveDxf = saveDxfAction,
                     onSaveDwg = saveDwgAction,
+                    onOpenPlot = vm::openPlotDialog,
+                    onExportPdf = { exportPdfAction(state.pageSetup) },
                     onUndo = vm::undo,
                     onRedo = vm::redo,
                     onZoomExtents = vm::zoomExtents,
@@ -264,6 +334,7 @@ fun CadDraftingScreen(
                 onOpen = openAction,
                 onSaveDxf = saveDxfAction,
                 onSaveDwg = saveDwgAction,
+                onOpenPlot = vm::openPlotDialog,
                 onUndo = vm::undo,
                 onRedo = vm::redo,
                 onZoomExtents = vm::zoomExtents,
@@ -359,6 +430,9 @@ fun CadDraftingScreen(
                         onApplyJoin = vm::applyJoin,
                         onClearStretch = vm::clearStretchBox,
                         onSetAngularDimMode = vm::setAngularDimMode,
+                        onToggleMatchFilter = vm::toggleMatchFilter,
+                        onMatchNewSource = vm::matchNewSource,
+                        onMatchDone = vm::matchDone,
                         onConfirmCommand = vm::confirmCommand,
                         onCloseCurve = vm::closePolyline,
                         modifier = Modifier
@@ -475,6 +549,7 @@ fun CadDraftingScreen(
             onUpdateStyle = vm::updateEntityStyle,
             onUpdateGeometry = vm::updateEntityGeometry,
             onSetTextStyle = vm::setEntityTextStyle,
+            onSetTextProps = vm::setEntityTextProps,
             onSetDimStyle = vm::setEntityDimStyle,
             onUpdateHatch = vm::updateHatchProperties,
             onUpdateBlock = vm::updateBlockReference,
@@ -587,6 +662,28 @@ fun CadDraftingScreen(
         )
     }
 
+    // Page Setup & Plot dialog (Vector PDF export + Android system printing)
+    if (state.showPlotDialog) {
+        val extents = remember(state.renderBuffer, state.stats.entityCount) {
+            vm.getDocumentBounds()
+        }
+        val display = remember(state.viewport) {
+            vm.getDisplayBounds()
+        }
+        PlotDialog(
+            initialSetup = state.pageSetup,
+            extentsBounds = extents,
+            displayBounds = display,
+            previewBufferProvider = { setup -> vm.buildPlotBufferForSetup(setup) },
+            onSetupChanged = { setup -> vm.updatePageSetup(setup, persistAsDefault = false) },
+            onPickWindow = { setup -> vm.startPlotWindowPick(setup) },
+            onSaveSetup = { setup -> vm.updatePageSetup(setup, persistAsDefault = true) },
+            onExportPdf = exportPdfAction,
+            onPrint = printAction,
+            onDismiss = vm::dismissPlotDialog,
+        )
+    }
+
     // Numeric input dialog
     val numMode = state.numericDialogMode
     if (numMode != null) {
@@ -624,43 +721,16 @@ fun CadDraftingScreen(
         )
     }
 
-    // Text entity placement dialog
+    // Text / MText entity placement dialog
     if (state.showTextPromptAt != null) {
-        var textContent by remember { mutableStateOf("") }
-        var textHeight by remember { mutableStateOf("10") }
-        AlertDialog(
-            onDismissRequest = vm::dismissTextPrompt,
-            containerColor = CadColors.SurfaceElevated,
-            title = { Text("Insert Text", color = CadColors.TextPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = textContent,
-                        onValueChange = { textContent = it },
-                        label = { Text("Label") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = textHeight,
-                        onValueChange = { textHeight = it },
-                        label = { Text("Height") },
-                        singleLine = true,
-                    )
-                }
+        val activeLayer = state.layers.firstOrNull { it.id == state.stats.activeLayerId }
+        com.s25cad.ui.controls.InsertTextDialog(
+            activeLayer = activeLayer,
+            lastUsedHeight = state.lastUsedTextHeight,
+            onConfirm = { content, height, fontName, isBold, isItalic, widthFactor, obliqueDeg ->
+                vm.submitTextEntity(content, height, fontName, isBold, isItalic, widthFactor, obliqueDeg)
             },
-            confirmButton = {
-                TextButton(
-                    enabled = textContent.isNotBlank(),
-                    onClick = { vm.submitTextEntity(textContent, textHeight.toDoubleOrNull() ?: 10.0) },
-                ) {
-                    Text("Place", color = CadColors.AccentCyan)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = vm::dismissTextPrompt) {
-                    Text("Cancel", color = CadColors.TextSecondary)
-                }
-            },
+            onDismiss = vm::dismissTextPrompt,
         )
     }
 

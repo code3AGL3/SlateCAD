@@ -23,9 +23,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FormatPaint
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SaveAs
 import androidx.compose.material.icons.filled.Settings
@@ -80,6 +82,7 @@ fun ClassicToolbars(
     onOpen: () -> Unit,
     onSaveDxf: () -> Unit,
     onSaveDwg: () -> Unit,
+    onOpenPlot: () -> Unit = {},
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onZoomExtents: () -> Unit,
@@ -122,6 +125,7 @@ fun ClassicToolbars(
                     onOpen = onOpen,
                     onSaveDxf = onSaveDxf,
                     onSaveDwg = onSaveDwg,
+                    onOpenPlot = onOpenPlot,
                     onUndo = onUndo,
                     onRedo = onRedo,
                     onZoomExtents = onZoomExtents,
@@ -170,6 +174,7 @@ fun ClassicToolbars(
                     onOpen = onOpen,
                     onSaveDxf = onSaveDxf,
                     onSaveDwg = onSaveDwg,
+                    onOpenPlot = onOpenPlot,
                     onUndo = onUndo,
                     onRedo = onRedo,
                     onZoomExtents = onZoomExtents,
@@ -226,6 +231,7 @@ private fun StandardAndAnnotateButtons(
     onOpen: () -> Unit,
     onSaveDxf: () -> Unit,
     onSaveDwg: () -> Unit,
+    onOpenPlot: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onZoomExtents: () -> Unit,
@@ -238,6 +244,7 @@ private fun StandardAndAnnotateButtons(
     ToolbarIconBtn(Icons.Default.FolderOpen, "Open DXF / DWG", onClick = onOpen)
     ToolbarIconBtn(Icons.Default.Save, "Save As DXF", tint = CadColors.AccentCyan, onClick = onSaveDxf)
     ToolbarIconBtn(Icons.Default.SaveAs, "Export As DWG", onClick = onSaveDwg)
+    ToolbarIconBtn(Icons.Default.Print, "Page Setup / Plot (PLOT)", onClick = onOpenPlot)
 
     ToolbarDivider()
 
@@ -274,6 +281,12 @@ private fun StandardAndAnnotateButtons(
 
     ToolbarDivider()
 
+    ToolbarIconBtn(
+        icon = androidx.compose.material.icons.Icons.Default.FormatPaint,
+        tooltip = "Match Properties (MA)",
+        active = activeTool == DraftingTool.MATCH_PROPERTIES,
+        onClick = { onSelectTool(DraftingTool.MATCH_PROPERTIES) },
+    )
     ToolbarIconBtn(
         icon = Icons.Default.Tune,
         tooltip = "Properties",

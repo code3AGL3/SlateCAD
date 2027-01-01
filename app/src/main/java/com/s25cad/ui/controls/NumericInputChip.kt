@@ -70,6 +70,9 @@ fun NumericInputChipBar(
     onApplyJoin: () -> Unit,
     onClearStretch: () -> Unit,
     onSetAngularDimMode: (AngularDimMode) -> Unit = {},
+    onToggleMatchFilter: (String) -> Unit = {},
+    onMatchNewSource: () -> Unit = {},
+    onMatchDone: () -> Unit = {},
     onConfirmCommand: () -> Unit,
     onCloseCurve: () -> Unit,
     modifier: Modifier = Modifier,
@@ -97,6 +100,8 @@ fun NumericInputChipBar(
         DraftingTool.BLOCK_PICK_BASE,
         DraftingTool.BLOCK_SELECT,
         DraftingTool.DIM_ANGULAR,
+        DraftingTool.MATCH_PROPERTIES,
+        DraftingTool.PLOT_WINDOW,
     )
     if (!hasContent) return
 
@@ -112,6 +117,25 @@ fun NumericInputChipBar(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             when (command.tool) {
+                DraftingTool.PLOT_WINDOW -> {
+                    val msg = if (command.points.isEmpty()) "Tap 1st Plot Corner" else "Tap Opposite Plot Corner"
+                    QuickChip(msg, selected = true) {}
+                    QuickChip("Back to Plot", onClick = onCancelBlockAction)
+                    QuickChip("Cancel", onClick = onCancelBlockAction)
+                }
+                DraftingTool.MATCH_PROPERTIES -> {
+                    val srcLabel = command.matchSourceSummary?.let { "Src: $it" } ?: "Pick Source"
+                    QuickChip(srcLabel, selected = command.matchSourceId != null) {}
+                    QuickChip("Layer", selected = command.matchFilters.layer) { onToggleMatchFilter("layer") }
+                    QuickChip("Color", selected = command.matchFilters.color) { onToggleMatchFilter("color") }
+                    QuickChip("LW", selected = command.matchFilters.lineweight) { onToggleMatchFilter("lw") }
+                    QuickChip("LT", selected = command.matchFilters.linetype) { onToggleMatchFilter("lt") }
+                    QuickChip("Style", selected = command.matchFilters.style) { onToggleMatchFilter("style") }
+                    if (command.matchSourceId != null) {
+                        QuickChip("New Source", onClick = onMatchNewSource)
+                    }
+                    QuickChip("Done", selected = true, onClick = onMatchDone)
+                }
                 DraftingTool.LINE, DraftingTool.POLYLINE -> {
                     QuickChip("Length: ${command.lockedLength?.let { "%.2f".format(it) } ?: "auto"}") {
                         onOpenMode(NumericInputMode.LENGTH)

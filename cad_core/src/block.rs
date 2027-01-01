@@ -166,6 +166,11 @@ pub fn transform_block_child(
             v_align,
             wrap_width,
             style_name,
+            font_name,
+            is_bold,
+            is_italic,
+            width_factor,
+            oblique_angle_deg,
         } => EntityGeometry::Text {
             position: pt(*position),
             content: content.clone(),
@@ -175,6 +180,11 @@ pub fn transform_block_child(
             v_align: *v_align,
             wrap_width: *wrap_width * sx.abs(),
             style_name: style_name.clone(),
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
+            width_factor: *width_factor,
+            oblique_angle_deg: *oblique_angle_deg,
         },
         EntityGeometry::Dimension {
             p1,

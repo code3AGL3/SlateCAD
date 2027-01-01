@@ -172,6 +172,10 @@ pub fn read_cad_file(
             linetype: LineTypeKind::from_acad_name(&al.line_type),
             visible: al.is_visible() && !al.is_frozen(),
             locked: al.is_locked(),
+            text_font: "OSIFont".to_string(),
+            text_bold: false,
+            text_italic: false,
+            text_height: 0.0,
         };
         if is_zero {
             layers[0] = layer;
@@ -199,6 +203,10 @@ pub fn read_cad_file(
             linetype: LineTypeKind::Continuous,
             visible: true,
             locked: false,
+            text_font: "OSIFont".to_string(),
+            text_bold: false,
+            text_italic: false,
+            text_height: 0.0,
         });
         map.insert(name.to_string(), id);
         id
@@ -676,13 +684,24 @@ pub fn read_cad_file(
         let name = ds.name.trim();
         if name.is_empty() { continue; }
         let (prefix, suffix) = styles::parse_dimpost(&ds.dimpost);
-        let arrow_type = if ds.dimtsz > 0.0 || ds.dimblk_name.to_lowercase().contains("arch") || ds.dimblk_name.to_lowercase().contains("tick") {
+        let blk_lower = ds.dimblk_name.trim().to_ascii_lowercase();
+        let arrow_type = if ds.dimtsz > 0.0 || blk_lower.contains("arch") || blk_lower.contains("tick") {
             DimArrowType::ArchitecturalTick
-        } else if ds.dimblk_name.to_lowercase().contains("open") {
+        } else if blk_lower.contains("closedblank") || blk_lower.contains("blank") && blk_lower.contains("closed") {
+            DimArrowType::ClosedBlank
+        } else if blk_lower.contains("open90") || blk_lower.contains("rightangle") {
+            DimArrowType::Open90
+        } else if blk_lower.contains("open") {
             DimArrowType::Open30
-        } else if ds.dimblk_name.to_lowercase().contains("dot") {
+        } else if blk_lower.contains("oblique") {
+            DimArrowType::Oblique
+        } else if blk_lower.contains("dotblank") {
+            DimArrowType::DotBlank
+        } else if blk_lower.contains("origin") {
+            DimArrowType::OriginIndicator
+        } else if blk_lower.contains("dot") {
             DimArrowType::Dot
-        } else if ds.dimblk_name.to_lowercase().contains("none") {
+        } else if blk_lower.contains("none") {
             DimArrowType::None
         } else {
             DimArrowType::ClosedFilled
@@ -701,6 +720,7 @@ pub fn read_cad_file(
         } else {
             "Standard".to_string()
         };
+        let linked_ts = text_styles.get(&ts_name).cloned().unwrap_or_else(CadTextStyle::standard);
         dim_styles.insert(name.to_string(), CadDimStyle {
             name: name.to_string(),
             dim_line_color,
@@ -712,6 +732,9 @@ pub fn read_cad_file(
             arrow_type,
             arrow_size: if ds.dimasz.is_finite() && ds.dimasz >= 0.0 { ds.dimasz } else { 1.25 },
             text_style: ts_name,
+            font_name: linked_ts.font_name,
+            text_bold: linked_ts.is_bold,
+            text_italic: linked_ts.is_italic,
             text_color,
             text_height: if ds.dimtxt.is_finite() && ds.dimtxt > 0.0 { ds.dimtxt } else { 2.5 },
             text_placement_v: if ds.dimtad == 0 { DimTextVertical::Centered } else { DimTextVertical::Above },
@@ -1152,6 +1175,11 @@ fn convert_basic_entity<'a>(
                     v_align,
                     wrap_width: 0.0,
                     style_name: if t.style.trim().is_empty() { "Standard".to_string() } else { t.style.trim().to_string() },
+                    font_name: None,
+                    is_bold: None,
+                    is_italic: None,
+                    width_factor: if t.width_factor.is_finite() && t.width_factor > 0.05 { t.width_factor } else { 1.0 },
+                    oblique_angle_deg: if t.oblique_angle.is_finite() { t.oblique_angle.to_degrees() } else { 0.0 },
                 },
             ))
         }
@@ -1205,6 +1233,11 @@ fn convert_basic_entity<'a>(
                     v_align,
                     wrap_width: wrap_w,
                     style_name: if m.style.trim().is_empty() { "Standard".to_string() } else { m.style.trim().to_string() },
+                    font_name: None,
+                    is_bold: None,
+                    is_italic: None,
+                    width_factor: 1.0,
+                    oblique_angle_deg: 0.0,
                 },
             ))
         }
@@ -1640,10 +1673,55 @@ pub fn write_cad_file(
         }
     }
 
-    // Export DimStyles
+    // Export DimStyles (sync direct font/bold/italic with linked TextStyle so dimtxsty_handle stays valid)
     for ds in dim_styles.values() {
+        let mut ts_name = if ds.text_style.trim().is_empty() {
+            "Standard".to_string()
+        } else {
+            ds.text_style.trim().to_string()
+        };
+        let mut flags = 34i32;
+        if ds.text_bold { flags |= 0x02000000; }
+        if ds.text_italic { flags |= 0x01000000; }
+        let want_font = if ds.font_name.trim().is_empty() {
+            "OSIFont"
+        } else {
+            ds.font_name.trim()
+        };
+        // If the DimStyle's font differs from its linked TextStyle, synthesize/update a dedicated DimStyle font entry
+        // so we don't clobber "Standard" for unrelated Text entities.
+        let needs_dedicated = if let Some(existing_ts) = doc.text_styles.get(&ts_name) {
+            existing_ts.true_type_font != want_font || existing_ts.true_type_font_flags != flags
+        } else {
+            true
+        };
+        if needs_dedicated && ts_name.eq_ignore_ascii_case("Standard") {
+            let synth = format!("_DIM_{}", ds.name.trim().replace(' ', "_"));
+            if let Some(existing) = doc.text_styles.get_mut(&synth) {
+                existing.true_type_font = want_font.to_string();
+                existing.font_file = want_font.to_string();
+                existing.true_type_font_flags = flags;
+                text_style_handles.insert(synth.clone(), existing.handle);
+            } else {
+                let mut ats = AcadTextStyle::new(synth.clone());
+                ats.handle = doc.allocate_handle();
+                ats.true_type_font = want_font.to_string();
+                ats.font_file = want_font.to_string();
+                ats.true_type_font_flags = flags;
+                let h = ats.handle;
+                let _ = doc.text_styles.add(ats);
+                text_style_handles.insert(synth.clone(), h);
+            }
+            ts_name = synth;
+        } else if let Some(existing) = doc.text_styles.get_mut(&ts_name) {
+            existing.true_type_font = want_font.to_string();
+            existing.font_file = want_font.to_string();
+            existing.true_type_font_flags = flags;
+            text_style_handles.insert(ts_name.clone(), existing.handle);
+        }
+
         let ts_handle = text_style_handles
-            .get(&ds.text_style)
+            .get(&ts_name)
             .copied()
             .or_else(|| text_style_handles.get("Standard").copied());
         let apply_ds = |ads: &mut AcadDimStyle| {
@@ -1655,12 +1733,17 @@ pub fn write_cad_file(
             ads.dimtsz = if ds.arrow_type == DimArrowType::ArchitecturalTick { ds.arrow_size } else { 0.0 };
             ads.dimblk_name = match ds.arrow_type {
                 DimArrowType::ClosedFilled => String::new(),
-                DimArrowType::ArchitecturalTick => "_ARCHTICK".to_string(),
+                DimArrowType::ClosedBlank => "_CLOSEDBLANK".to_string(),
                 DimArrowType::Open30 => "_OPEN30".to_string(),
+                DimArrowType::Open90 => "_OPEN90".to_string(),
+                DimArrowType::ArchitecturalTick => "_ARCHTICK".to_string(),
+                DimArrowType::Oblique => "_OBLIQUE".to_string(),
                 DimArrowType::Dot => "_DOT".to_string(),
+                DimArrowType::DotBlank => "_DOTBLANK".to_string(),
+                DimArrowType::OriginIndicator => "_ORIGIN".to_string(),
                 DimArrowType::None => "_NONE".to_string(),
             };
-            ads.dimtxsty = ds.text_style.clone();
+            ads.dimtxsty = ts_name.clone();
             if let Some(h) = ts_handle {
                 ads.dimtxsty_handle = h;
             }
@@ -1866,6 +1949,8 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
             height,
             rotation_rad,
             style_name,
+            width_factor,
+            oblique_angle_deg,
             ..
         } => {
             let mut t = AcadText::new();
@@ -1874,6 +1959,8 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
             t.height = *height;
             t.rotation = *rotation_rad;
             t.style = style_name.clone();
+            t.width_factor = *width_factor;
+            t.oblique_angle = oblique_angle_deg.to_radians();
             apply_common(&mut t.common, e);
             EntityType::Text(t)
         }

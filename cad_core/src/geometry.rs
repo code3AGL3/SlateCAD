@@ -307,6 +307,19 @@ pub fn adaptive_arc_segments(radius: f64, sweep_rad: f64, world_per_px: f64) -> 
     ideal.clamp(12, 128)
 }
 
+/// Compute smooth print-grade arc segment count so chord error is <= 0.08 mm on paper.
+pub fn plot_arc_segments(radius: f64, sweep_rad: f64, world_units_per_mm: f64) -> usize {
+    let r_mm = if world_units_per_mm.is_finite() && world_units_per_mm > EPS {
+        radius / world_units_per_mm
+    } else {
+        50.0
+    };
+    // Chord error e = r * (1 - cos(dθ/2)) ≈ r * dθ² / 8 <= 0.08 => dθ <= sqrt(0.64 / r_mm)
+    let dtheta = (0.64 / r_mm.max(0.01)).sqrt();
+    let ideal = (sweep_rad.abs() / dtheta).ceil() as usize;
+    ideal.clamp(16, 720)
+}
+
 /// Compute a 3-point circular arc (center, radius, start_angle, end_angle) passing through p1, p2, p3.
 pub fn arc_from_three_points(p1: Point2D, p2: Point2D, p3: Point2D) -> Option<(Point2D, f64, f64, f64)> {
     let d = 2.0 * (p1.x * (p2.y - p3.y) + p2.x * (p3.y - p1.y) + p3.x * (p1.y - p2.y));
@@ -479,6 +492,41 @@ pub fn tessellate_ellipse(
         ccw_sweep(start_angle, end_angle)
     };
     let steps = adaptive_arc_segments(major_len, sweep, world_per_px).max(24);
+    let step = sweep / (steps as f64);
+    let mut prev = ellipse_point(center, major_axis_vec, minor_ratio, start_angle);
+    for i in 1..=steps {
+        let param = if full && i == steps {
+            start_angle
+        } else {
+            start_angle + (i as f64) * step
+        };
+        let next = ellipse_point(center, major_axis_vec, minor_ratio, param);
+        out.push(prev.x as f32);
+        out.push(prev.y as f32);
+        out.push(next.x as f32);
+        out.push(next.y as f32);
+        prev = next;
+    }
+}
+
+/// Print-grade ellipse tessellation targeting `<= 0.08 mm` chord error on paper.
+pub fn tessellate_ellipse_plot(
+    center: Point2D,
+    major_axis_vec: Point2D,
+    minor_ratio: f64,
+    start_angle: f64,
+    end_angle: f64,
+    world_units_per_mm: f64,
+    out: &mut Vec<f32>,
+) {
+    let major_len = major_axis_vec.len();
+    let full = is_full_ellipse(start_angle, end_angle);
+    let sweep = if full {
+        TAU
+    } else {
+        ccw_sweep(start_angle, end_angle)
+    };
+    let steps = plot_arc_segments(major_len, sweep, world_units_per_mm).max(32);
     let step = sweep / (steps as f64);
     let mut prev = ellipse_point(center, major_axis_vec, minor_ratio, start_angle);
     for i in 1..=steps {
@@ -757,6 +805,27 @@ pub fn format_angle_deg(deg: f64) -> String {
     }
 }
 
+/// Test whether an oriented rectangle `(center, w, h, rot_rad)` intersects segment `[a, b]`.
+pub fn oriented_box_intersects_segment(
+    center: Point2D,
+    width: f64,
+    height: f64,
+    rot_rad: f64,
+    a: Point2D,
+    b: Point2D,
+) -> bool {
+    let (s, c) = (-rot_rad).sin_cos();
+    let to_local = |p: Point2D| -> Point2D {
+        let dx = p.x - center.x;
+        let dy = p.y - center.y;
+        Point2D::new(dx * c - dy * s, dx * s + dy * c)
+    };
+    let la = to_local(a);
+    let lb = to_local(b);
+    let r = Bounds2D::new(-0.5 * width, -0.5 * height, 0.5 * width, 0.5 * height);
+    segment_intersects_rect(la, lb, r)
+}
+
 /// Computed visual geometry for an Angular Dimension.
 #[derive(Debug, Clone)]
 pub struct AngularDimComputed {
@@ -772,16 +841,25 @@ pub struct AngularDimComputed {
     pub angle_deg: f64,
     pub ext1: (Point2D, Point2D),
     pub ext2: (Point2D, Point2D),
+    /// Arc sub-spans `(start_rad, end_rad)` to render (split when `Centered`, plus exterior tails when narrow).
+    pub arc_spans: Vec<(f64, f64)>,
+    /// True when the wedge is too narrow for interior text + arrowheads.
+    pub is_narrow: bool,
+    /// `(tip, dir_into_wings)` at `start_angle`.
+    pub arrow_start: (Point2D, Point2D),
+    /// `(tip, dir_into_wings)` at `end_angle`.
+    pub arrow_end: (Point2D, Point2D),
+    /// Always Center/Middle anchor (`hAlign = 1, vAlign = 1`).
     pub label_pos: Point2D,
     pub label_rot_rad: f64,
     pub label: String,
+    /// Estimated oriented text box `(width, height)` in world units.
+    pub label_box_size: (f64, f64),
     pub arrow_segments: Vec<(Point2D, Point2D)>,
 }
 
-/// Compute swept arc, radial extension lines, tangent arrowheads, and readable text label
-/// for an Angular dimension.
-/// - `two_line == true`: 4-quadrant sector mode between two infinite lines (always `<= 180°`).
-/// - `two_line == false`: 3-point / single-arc mode (supports both `< 180°` and reflex `> 180°`).
+/// Compute swept arc, radial extension lines, arrowheads, and non-clipping text label
+/// for an Angular dimension using default style placement (`Above`, aligned).
 #[allow(clippy::too_many_arguments)]
 pub fn compute_angular_dim(
     vertex: Point2D,
@@ -792,6 +870,52 @@ pub fn compute_angular_dim(
     ext_offset: f64,
     arrow_size: f64,
     text_height: f64,
+    text_override: Option<&str>,
+) -> Option<AngularDimComputed> {
+    let eff_h = if text_height.is_finite() && text_height > 0.0 {
+        text_height
+    } else {
+        (arc_point.dist(vertex) * 0.14).clamp(0.05, 500.0)
+    };
+    let eff_arrow = if arrow_size.is_finite() && arrow_size > 0.0 {
+        arrow_size
+    } else {
+        eff_h * 0.7
+    };
+    compute_angular_dim_styled(
+        vertex,
+        arm1,
+        arm2,
+        arc_point,
+        two_line,
+        ext_offset,
+        eff_arrow * 0.6,
+        eff_arrow,
+        eff_h,
+        eff_h * 0.25,
+        true,
+        true,
+        text_override,
+    )
+}
+
+/// Full style-aware angular dimension layout honoring `text_above` (`Above` vs `Centered` split arc),
+/// `text_aligned`, `text_gap`, `ext_extend`, and exact oriented bounding-box clearance for ALL angles
+/// including downward-opening arcs and narrow/acute wedges.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_angular_dim_styled(
+    vertex: Point2D,
+    arm1: Point2D,
+    arm2: Point2D,
+    arc_point: Point2D,
+    two_line: bool,
+    ext_offset: f64,
+    ext_extend: f64,
+    arrow_size: f64,
+    text_height: f64,
+    text_gap: f64,
+    text_above: bool,
+    text_aligned: bool,
     text_override: Option<&str>,
 ) -> Option<AngularDimComputed> {
     if !vertex.is_finite() || !arm1.is_finite() || !arm2.is_finite() || !arc_point.is_finite() {
@@ -810,7 +934,6 @@ pub fn compute_angular_dim(
     let ap = normalize_angle(vp.y.atan2(vp.x));
 
     let (start_angle, sweep_angle, ray1_ref, ray2_ref) = if two_line {
-        // 4 rays from the 2 infinite lines sorted around the circle.
         let mut rays = [
             (a1, arm1),
             (normalize_angle(a1 + PI), vertex),
@@ -818,7 +941,6 @@ pub fn compute_angular_dim(
             (normalize_angle(a2 + PI), vertex),
         ];
         rays.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
-        // Deduplicate collinear rays.
         let mut unique: Vec<(f64, Point2D)> = Vec::with_capacity(4);
         for (ang, pt) in rays {
             if let Some(last) = unique.last_mut() {
@@ -838,7 +960,6 @@ pub fn compute_angular_dim(
             }
         }
         if unique.len() < 3 {
-            // Parallel / coincident lines have no well-defined quadrant.
             return None;
         }
         let n = unique.len();
@@ -856,11 +977,8 @@ pub fn compute_angular_dim(
         let (s, r1_pt) = unique[picked];
         let (e, r2_pt) = unique[(picked + 1) % n];
         let sw = ccw_sweep(s, e);
-        if sw <= 1e-6 || sw >= PI - 1e-6 && n == 4 {
-            // Guard against degenerate zero sweep
-            if sw <= 1e-6 {
-                return None;
-            }
+        if sw <= 1e-6 {
+            return None;
         }
         (s, sw, r1_pt, r2_pt)
     } else {
@@ -889,12 +1007,21 @@ pub fn compute_angular_dim(
     } else {
         eff_h * 0.25
     };
-    let eff_arrow = if arrow_size.is_finite() && arrow_size > 0.0 {
+    let eff_arrow = if arrow_size.is_finite() && arrow_size >= 0.0 {
         arrow_size
     } else {
         eff_h * 0.7
     };
-    let overshoot = eff_arrow.max(eff_h * 0.35) * 0.6;
+    let eff_gap = if text_gap.is_finite() && text_gap >= 0.0 {
+        text_gap
+    } else {
+        eff_h * 0.25
+    };
+    let overshoot = if ext_extend.is_finite() && ext_extend >= 0.0 {
+        ext_extend
+    } else {
+        eff_arrow.max(eff_h * 0.35) * 0.6
+    };
 
     let make_ext = |ray_angle: f64, ref_pt: Point2D| -> (Point2D, Point2D) {
         let dir = Point2D::new(ray_angle.cos(), ray_angle.sin());
@@ -909,7 +1036,10 @@ pub fn compute_angular_dim(
             let start_d = (proj - eff_ext_off).max(r);
             (
                 vertex.add(dir.x * start_d, dir.y * start_d),
-                vertex.add(dir.x * (r - overshoot).max(0.0), dir.y * (r - overshoot).max(0.0)),
+                vertex.add(
+                    dir.x * (r - overshoot).max(0.0),
+                    dir.y * (r - overshoot).max(0.0),
+                ),
             )
         } else {
             let start_d = eff_ext_off.min(r * 0.5);
@@ -923,51 +1053,6 @@ pub fn compute_angular_dim(
     let ext1 = make_ext(start_angle, ray1_ref);
     let ext2 = make_ext(end_angle, ray2_ref);
 
-    // Tangent arrowheads at both ends of the arc.
-    let arc_len = r * sweep_angle;
-    let arrow_len = eff_arrow.min((arc_len * 0.35).max(0.0));
-    let mut arrow_segments = Vec::with_capacity(4);
-    if arrow_len > EPS {
-        let wing = arrow_len * 0.32;
-        let ps = Point2D::new(
-            vertex.x + r * start_angle.cos(),
-            vertex.y + r * start_angle.sin(),
-        );
-        // Unit tangent pointing along +CCW (into the arc from start).
-        let ts = Point2D::new(-start_angle.sin(), start_angle.cos());
-        let ns = Point2D::new(start_angle.cos(), start_angle.sin());
-        let base_s = ps.add(ts.x * arrow_len, ts.y * arrow_len);
-        arrow_segments.push((ps, base_s.add(ns.x * wing, ns.y * wing)));
-        arrow_segments.push((ps, base_s.add(-ns.x * wing, -ns.y * wing)));
-
-        let pe = Point2D::new(
-            vertex.x + r * end_angle.cos(),
-            vertex.y + r * end_angle.sin(),
-        );
-        // Unit tangent pointing along -CCW (into the arc from end).
-        let te = Point2D::new(end_angle.sin(), -end_angle.cos());
-        let ne = Point2D::new(end_angle.cos(), end_angle.sin());
-        let base_e = pe.add(te.x * arrow_len, te.y * arrow_len);
-        arrow_segments.push((pe, base_e.add(ne.x * wing, ne.y * wing)));
-        arrow_segments.push((pe, base_e.add(-ne.x * wing, -ne.y * wing)));
-    }
-
-    let mid_a = start_angle + 0.5 * sweep_angle;
-    let label_r = r + eff_h * 0.55;
-    let label_pos = Point2D::new(
-        vertex.x + label_r * mid_a.cos(),
-        vertex.y + label_r * mid_a.sin(),
-    );
-    let mut rot = normalize_angle(mid_a + std::f64::consts::FRAC_PI_2);
-    if rot > PI {
-        rot -= TAU;
-    }
-    if rot > std::f64::consts::FRAC_PI_2 {
-        rot -= PI;
-    } else if rot <= -std::f64::consts::FRAC_PI_2 {
-        rot += PI;
-    }
-
     let formatted = format_angle_deg(angle_deg);
     let label = match text_override {
         Some(ov) if !ov.trim().is_empty() => {
@@ -976,6 +1061,174 @@ pub fn compute_angular_dim(
         }
         _ => formatted,
     };
+
+    // Oriented text bounding box projection onto radial & tangential directions at arc midpoint.
+    let mid_a = start_angle + 0.5 * sweep_angle;
+    let mut aligned_rot = normalize_angle(mid_a + std::f64::consts::FRAC_PI_2);
+    if aligned_rot > PI {
+        aligned_rot -= TAU;
+    }
+    if aligned_rot > std::f64::consts::FRAC_PI_2 {
+        aligned_rot -= PI;
+    } else if aligned_rot <= -std::f64::consts::FRAC_PI_2 {
+        aligned_rot += PI;
+    }
+    let label_rot_rad = if text_aligned { aligned_rot } else { 0.0 };
+
+    let text_w = (label.chars().count().max(1) as f64) * eff_h * 0.68;
+    let text_h = eff_h;
+
+    let u_rad = Point2D::new(mid_a.cos(), mid_a.sin());
+    let u_tan = Point2D::new(-mid_a.sin(), mid_a.cos());
+    let u_t = Point2D::new(label_rot_rad.cos(), label_rot_rad.sin());
+    let u_n = Point2D::new(-label_rot_rad.sin(), label_rot_rad.cos());
+
+    let half_radial = 0.5 * text_w * u_t.dot(u_rad).abs() + 0.5 * text_h * u_n.dot(u_rad).abs();
+    let half_tangent = 0.5 * text_w * u_t.dot(u_tan).abs() + 0.5 * text_h * u_n.dot(u_tan).abs();
+
+    let arc_len = r * sweep_angle;
+    let is_narrow = arc_len < 2.0 * half_tangent + 2.0 * eff_arrow + 2.0 * eff_gap;
+
+    let ps = Point2D::new(
+        vertex.x + r * start_angle.cos(),
+        vertex.y + r * start_angle.sin(),
+    );
+    let pe = Point2D::new(
+        vertex.x + r * end_angle.cos(),
+        vertex.y + r * end_angle.sin(),
+    );
+
+    // Arrow direction (from tip toward base/wings).
+    // Wide: wings lie INSIDE the arc. Narrow: arrows flipped to point INWARD from OUTSIDE tails.
+    let (arrow_start_dir, arrow_end_dir) = if is_narrow {
+        (
+            Point2D::new(start_angle.sin(), -start_angle.cos()), // wings along -CCW
+            Point2D::new(-end_angle.sin(), end_angle.cos()),     // wings along +CCW
+        )
+    } else {
+        (
+            Point2D::new(-start_angle.sin(), start_angle.cos()), // wings along +CCW
+            Point2D::new(end_angle.sin(), -end_angle.cos()),     // wings along -CCW
+        )
+    };
+
+    // Fallback wireframe arrow segments for preview rendering.
+    let preview_arrow_len = if is_narrow {
+        eff_arrow
+    } else {
+        eff_arrow.min((arc_len * 0.35).max(0.0))
+    };
+    let mut arrow_segments = Vec::with_capacity(4);
+    if preview_arrow_len > EPS {
+        let wing = preview_arrow_len * 0.32;
+        let ns = Point2D::new(start_angle.cos(), start_angle.sin());
+        let base_s = ps.add(arrow_start_dir.x * preview_arrow_len, arrow_start_dir.y * preview_arrow_len);
+        arrow_segments.push((ps, base_s.add(ns.x * wing, ns.y * wing)));
+        arrow_segments.push((ps, base_s.add(-ns.x * wing, -ns.y * wing)));
+
+        let ne = Point2D::new(end_angle.cos(), end_angle.sin());
+        let base_e = pe.add(arrow_end_dir.x * preview_arrow_len, arrow_end_dir.y * preview_arrow_len);
+        arrow_segments.push((pe, base_e.add(ne.x * wing, ne.y * wing)));
+        arrow_segments.push((pe, base_e.add(-ne.x * wing, -ne.y * wing)));
+    }
+
+    let mut arc_spans: Vec<(f64, f64)> = Vec::new();
+    let label_pos: Point2D;
+
+    let clears_arms = |center: Point2D, rot: f64| -> bool {
+        !oriented_box_intersects_segment(center, text_w + eff_gap * 0.4, text_h + eff_gap * 0.4, rot, ext1.0, ext1.1)
+            && !oriented_box_intersects_segment(center, text_w + eff_gap * 0.4, text_h + eff_gap * 0.4, rot, ext2.0, ext2.1)
+    };
+
+    if !is_narrow {
+        if text_above {
+            arc_spans.push((start_angle, end_angle));
+            let mut r_text = r + eff_gap + half_radial + 0.15 * eff_h;
+            let mut cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
+            // Guarantee clearance against arms too (e.g. horizontal text on tight 45° wedge).
+            for _ in 0..8 {
+                if clears_arms(cand, label_rot_rad) {
+                    break;
+                }
+                r_text += eff_h * 0.35;
+                cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
+            }
+            label_pos = cand;
+        } else {
+            // Centered: split the dimension arc cleanly around the text box.
+            label_pos = Point2D::new(vertex.x + r * mid_a.cos(), vertex.y + r * mid_a.sin());
+            let chord_half = half_tangent + eff_gap;
+            let gap_angle = if chord_half < r {
+                (chord_half / r).asin()
+            } else {
+                sweep_angle * 0.5
+            };
+            if gap_angle < sweep_angle * 0.5 - 1e-4 {
+                arc_spans.push((start_angle, mid_a - gap_angle));
+                arc_spans.push((mid_a + gap_angle, end_angle));
+            }
+        }
+    } else {
+        // Narrow / acute angle: keep interior arc + draw exterior arrow tails.
+        arc_spans.push((start_angle, end_angle));
+        let tail_angle = ((2.0 * eff_arrow).max(eff_h * 0.4) / r).min(0.6);
+        arc_spans.push((start_angle - tail_angle, start_angle));
+        arc_spans.push((end_angle, end_angle + tail_angle));
+
+        // Check if radial placement outside the narrow wedge stays reasonably close to the arc.
+        let half_sw = 0.5 * sweep_angle;
+        let r_clear_wedge = if half_sw > 1e-3 && half_sw < std::f64::consts::FRAC_PI_2 - 1e-3 {
+            let need = (half_tangent + eff_gap) / half_sw.sin() + half_radial + 0.15 * eff_h;
+            (r + eff_gap + half_radial + 0.15 * eff_h).max(need)
+        } else {
+            r + eff_gap + half_radial + 0.15 * eff_h
+        };
+
+        if r_clear_wedge <= r + 2.5 * eff_h {
+            let mut rt = r_clear_wedge;
+            let mut cand = Point2D::new(vertex.x + rt * mid_a.cos(), vertex.y + rt * mid_a.sin());
+            for _ in 0..8 {
+                if clears_arms(cand, label_rot_rad) {
+                    break;
+                }
+                rt += eff_h * 0.35;
+                cand = Point2D::new(vertex.x + rt * mid_a.cos(), vertex.y + rt * mid_a.sin());
+            }
+            label_pos = cand;
+        } else {
+            // Very acute angle (e.g. 12°): place text cleanly past the exterior tail after end_angle.
+            let mut ang = end_angle + tail_angle + (eff_gap + half_tangent) / r;
+            let mut rt = if text_above {
+                r + eff_gap + half_radial + 0.15 * eff_h
+            } else {
+                r
+            };
+            let mut cand = Point2D::new(vertex.x + rt * ang.cos(), vertex.y + rt * ang.sin());
+            for _ in 0..12 {
+                let tail_end = Point2D::new(
+                    vertex.x + r * (end_angle + tail_angle).cos(),
+                    vertex.y + r * (end_angle + tail_angle).sin(),
+                );
+                let clears_tail = !oriented_box_intersects_segment(
+                    cand,
+                    text_w + eff_gap * 0.25,
+                    text_h + eff_gap * 0.25,
+                    label_rot_rad,
+                    pe,
+                    tail_end,
+                );
+                if clears_arms(cand, label_rot_rad) && clears_tail {
+                    break;
+                }
+                ang += (eff_h * 0.45) / r;
+                if text_above {
+                    rt = rt.max(r + eff_gap + half_radial + 0.15 * eff_h);
+                }
+                cand = Point2D::new(vertex.x + rt * ang.cos(), vertex.y + rt * ang.sin());
+            }
+            label_pos = cand;
+        }
+    }
 
     Some(AngularDimComputed {
         vertex,
@@ -988,9 +1241,14 @@ pub fn compute_angular_dim(
         angle_deg,
         ext1,
         ext2,
+        arc_spans,
+        is_narrow,
+        arrow_start: (ps, arrow_start_dir),
+        arrow_end: (pe, arrow_end_dir),
         label_pos,
-        label_rot_rad: rot,
+        label_rot_rad,
         label,
+        label_box_size: (text_w, text_h),
         arrow_segments,
     })
 }
