@@ -40,30 +40,60 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.s25cad.core.CadDimStyle
+import com.s25cad.core.CadTextStyle
 import com.s25cad.core.EntityProperties
+import com.s25cad.core.HatchPattern
 import com.s25cad.core.Layer
+import com.s25cad.core.LineTypeKind
 import com.s25cad.core.Point2D
 import com.s25cad.ui.theme.CadColors
 
-private val OverrideColors = listOf(0xFFEAEFF5u, 0xFF38BDF8u, 0xFF22C55Eu, 0xFFF59E0Bu, 0xFFF43F5Eu, 0xFFA78BFAu)
-private val LineWeights = listOf(0.13f, 0.25f, 0.35f, 0.50f, 0.70f)
+private val OverrideColors = AcadLayerSwatches.map { it.second }
+private val LineWeights = StandardLineweightsMm
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PropertiesSheet(
     props: EntityProperties,
     layers: List<Layer>,
-    onUpdateStyle: (ULong, UInt, UInt?, Float?) -> Unit,
-    onUpdateGeometry: (ULong, Point2D, Point2D?, Double?, String?) -> Unit,
+    textStyles: List<CadTextStyle> = emptyList(),
+    dimStyles: List<CadDimStyle> = emptyList(),
+    onUpdateStyle: (ULong, UInt, UInt?, Float?, LineTypeKind?) -> Unit,
+    onUpdateGeometry: (ULong, Point2D, Point2D?, Double?, String?, Double?) -> Unit,
+    onSetTextStyle: (ULong, String) -> Unit = { _, _ -> },
+    onSetTextProps: (ULong, String?, Boolean?, Boolean?, Double, Double) -> Unit = { _, _, _, _, _, _ -> },
+    onSetDimStyle: (ULong, String) -> Unit = { _, _ -> },
+    onUpdateHatch: (ULong, HatchPattern, Double, Double) -> Unit = { _, _, _, _ -> },
+    onUpdateBlock: (ULong, Point2D, Double, Double, Double) -> Unit = { _, _, _, _, _ -> },
+    onExplode: (ULong) -> Unit = {},
     onErase: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isDimension = props.kindName.contains("Dimension", ignoreCase = true)
+    val isText = props.kindName.equals("Text", ignoreCase = true)
+    val isHatch = props.hatchPattern != null
+    val isBlock = props.blockName != null
+    val showsTextField = isDimension || props.textContent != null
+    val showsHeightField = isDimension || isText
+
     var x1 by remember(props.id) { mutableStateOf("%.2f".format(props.p1.x)) }
     var y1 by remember(props.id) { mutableStateOf("%.2f".format(props.p1.y)) }
     var x2 by remember(props.id) { mutableStateOf(props.p2?.let { "%.2f".format(it.x) } ?: "") }
     var y2 by remember(props.id) { mutableStateOf(props.p2?.let { "%.2f".format(it.y) } ?: "") }
     var radius by remember(props.id) { mutableStateOf(props.radius?.let { "%.2f".format(it) } ?: "") }
     var textVal by remember(props.id) { mutableStateOf(props.textContent ?: "") }
+    var heightVal by remember(props.id) {
+        mutableStateOf(
+            props.textHeight?.takeIf { it > 0.0 }?.let { "%.3f".format(it).trimEnd('0').trimEnd('.') } ?: "",
+        )
+    }
+    var hatchPat by remember(props.id) { mutableStateOf(props.hatchPattern ?: HatchPattern.ANSI31) }
+    var hatchScaleVal by remember(props.id) { mutableStateOf("%.2f".format(props.hatchScale ?: 1.0)) }
+    var hatchAngleVal by remember(props.id) { mutableStateOf("%.1f".format(props.hatchAngleDeg ?: 0.0)) }
+    var blockScaleXVal by remember(props.id) { mutableStateOf("%.3f".format(props.scaleX ?: 1.0).trimEnd('0').trimEnd('.')) }
+    var blockScaleYVal by remember(props.id) { mutableStateOf("%.3f".format(props.scaleY ?: 1.0).trimEnd('0').trimEnd('.')) }
+    var blockRotVal by remember(props.id) { mutableStateOf("%.1f".format(props.startAngleDeg ?: 0.0)) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -80,10 +110,15 @@ fun PropertiesSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val isAngularDim = props.kindName.contains("Angular", ignoreCase = true)
                 Column {
                     Text(props.kindName, color = CadColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "ID #${props.id} · Measure: ${"%.2f".format(props.lengthOrArea)}",
+                        if (isAngularDim) {
+                            "ID #${props.id} · Angle: ${"%.1f".format(props.lengthOrArea).removeSuffix(".0")}°"
+                        } else {
+                            "ID #${props.id} · Measure: ${"%.2f".format(props.lengthOrArea)}"
+                        },
                         color = CadColors.TextSecondary,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
@@ -107,7 +142,7 @@ fun PropertiesSheet(
                 layers.forEach { layer ->
                     FilterChip(
                         selected = layer.id == props.layerId,
-                        onClick = { onUpdateStyle(props.id, layer.id, props.colorOverride, props.lineweightOverride) },
+                        onClick = { onUpdateStyle(props.id, layer.id, props.colorOverride, props.lineweightOverride, props.linetypeOverride) },
                         label = { Text(layer.name, fontSize = 12.sp) },
                     )
                 }
@@ -115,10 +150,14 @@ fun PropertiesSheet(
 
             // Color override
             Text("Color Override", color = CadColors.TextSecondary, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 FilterChip(
                     selected = props.colorOverride == null,
-                    onClick = { onUpdateStyle(props.id, props.layerId, null, props.lineweightOverride) },
+                    onClick = { onUpdateStyle(props.id, props.layerId, null, props.lineweightOverride, props.linetypeOverride) },
                     label = { Text("ByLayer", fontSize = 11.sp) },
                 )
                 OverrideColors.forEach { argb ->
@@ -129,7 +168,7 @@ fun PropertiesSheet(
                             .clip(CircleShape)
                             .background(Color(argb.toInt()))
                             .border(if (sel) 2.5.dp else 1.dp, if (sel) CadColors.AccentCyan else CadColors.Hairline, CircleShape)
-                            .clickable { onUpdateStyle(props.id, props.layerId, argb, props.lineweightOverride) },
+                            .clickable { onUpdateStyle(props.id, props.layerId, argb, props.lineweightOverride, props.linetypeOverride) },
                     )
                 }
             }
@@ -142,14 +181,34 @@ fun PropertiesSheet(
             ) {
                 FilterChip(
                     selected = props.lineweightOverride == null,
-                    onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, null) },
+                    onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, null, props.linetypeOverride) },
                     label = { Text("ByLayer", fontSize = 11.sp) },
                 )
                 LineWeights.forEach { w ->
                     FilterChip(
-                        selected = props.lineweightOverride == w,
-                        onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, w) },
+                        selected = props.lineweightOverride != null && kotlin.math.abs(props.lineweightOverride!! - w) < 0.005f,
+                        onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, w, props.linetypeOverride) },
                         label = { Text("%.2f".format(w), fontSize = 11.sp) },
+                    )
+                }
+            }
+
+            // Linetype override
+            Text("Linetype Override", color = CadColors.TextSecondary, fontSize = 12.sp)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = props.linetypeOverride == null,
+                    onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, props.lineweightOverride, null) },
+                    label = { Text("ByLayer", fontSize = 11.sp) },
+                )
+                LineTypeKind.entries.forEach { lt ->
+                    FilterChip(
+                        selected = props.linetypeOverride == lt,
+                        onClick = { onUpdateStyle(props.id, props.layerId, props.colorOverride, props.lineweightOverride, lt) },
+                        label = { Text(lt.displayName(), fontSize = 11.sp) },
                     )
                 }
             }
@@ -194,7 +253,7 @@ fun PropertiesSheet(
                     )
                 }
             }
-            if (props.radius != null) {
+            if (props.radius != null && !showsHeightField) {
                 OutlinedTextField(
                     value = radius,
                     onValueChange = { radius = it },
@@ -204,14 +263,273 @@ fun PropertiesSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (props.textContent != null) {
-                OutlinedTextField(
-                    value = textVal,
-                    onValueChange = { textVal = it },
-                    label = { Text("Text") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+            if (showsTextField || showsHeightField) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showsTextField) {
+                        OutlinedTextField(
+                            value = textVal,
+                            onValueChange = { textVal = it },
+                            label = { Text(if (isDimension) "Text Override" else "Text") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.5f),
+                        )
+                    }
+                    if (showsHeightField) {
+                        OutlinedTextField(
+                            value = heightVal,
+                            onValueChange = { heightVal = it },
+                            label = { Text("Text Height") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            if (isText) {
+                val activeLayer = layers.firstOrNull { it.id == props.layerId }
+                val layerFont = activeLayer?.textFont?.ifBlank { "OSIFont" } ?: "OSIFont"
+                var selFont by remember(props.id, props.textFontName) { mutableStateOf(props.textFontName) }
+                var selBold by remember(props.id, props.textIsBold) { mutableStateOf(props.textIsBold) }
+                var selItalic by remember(props.id, props.textIsItalic) { mutableStateOf(props.textIsItalic) }
+                var wfVal by remember(props.id, props.textWidthFactor) {
+                    mutableStateOf("%.2f".format(props.textWidthFactor ?: 1.0).trimEnd('0').trimEnd('.'))
+                }
+                var oblVal by remember(props.id, props.textObliqueAngleDeg) {
+                    mutableStateOf("%.1f".format(props.textObliqueAngleDeg ?: 0.0).trimEnd('0').trimEnd('.'))
+                }
+                var showFontDrop by remember { mutableStateOf(false) }
+
+                fun pushTextProps(
+                    f: String? = selFont,
+                    b: Boolean? = selBold,
+                    i: Boolean? = selItalic,
+                    wf: Double = wfVal.toDoubleOrNull() ?: (props.textWidthFactor ?: 1.0),
+                    ob: Double = oblVal.toDoubleOrNull() ?: (props.textObliqueAngleDeg ?: 0.0),
+                ) {
+                    onSetTextProps(props.id, f, b, i, wf, ob)
+                }
+
+                Text("Font & Text Style", color = CadColors.TextSecondary, fontSize = 12.sp)
+                Box {
+                    val dispFont = selFont ?: "ByLayer ($layerFont)"
+                    val dispFamily = remember(selFont, layerFont, selBold, selItalic) {
+                        androidx.compose.ui.text.font.FontFamily(
+                            com.s25cad.ui.viewport.CadFontManager.getTypeface(
+                                selFont ?: layerFont,
+                                selBold ?: (activeLayer?.textBold ?: false),
+                                selItalic ?: (activeLayer?.textItalic ?: false),
+                            ),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .background(CadColors.SurfaceElevated)
+                            .border(1.dp, CadColors.Hairline, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .clickable { showFontDrop = true }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(dispFont, fontFamily = dispFamily, color = CadColors.TextPrimary, fontSize = 13.sp)
+                        Text("▾", color = CadColors.AccentCyan, fontSize = 11.sp)
+                    }
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showFontDrop,
+                        onDismissRequest = { showFontDrop = false },
+                        modifier = Modifier.background(CadColors.SurfaceElevated),
+                    ) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "ByLayer ($layerFont)",
+                                    color = if (selFont == null) CadColors.AccentCyan else CadColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                )
+                            },
+                            onClick = {
+                                selFont = null
+                                selBold = null
+                                selItalic = null
+                                showFontDrop = false
+                                pushTextProps(f = null, b = null, i = null)
+                            },
+                        )
+                        com.s25cad.ui.viewport.CadFontManager.availableFonts.forEach { opt ->
+                            val fam = remember(opt.familyKey) {
+                                androidx.compose.ui.text.font.FontFamily(
+                                    com.s25cad.ui.viewport.CadFontManager.getTypeface(opt.familyKey),
+                                )
+                            }
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        opt.displayName,
+                                        fontFamily = fam,
+                                        color = if (selFont == opt.familyKey) CadColors.AccentCyan else CadColors.TextPrimary,
+                                        fontSize = 13.sp,
+                                    )
+                                },
+                                onClick = {
+                                    selFont = opt.familyKey
+                                    showFontDrop = false
+                                    pushTextProps(f = opt.familyKey)
+                                },
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = selBold == true,
+                        onClick = {
+                            val next = !(selBold ?: (activeLayer?.textBold ?: false))
+                            selBold = next
+                            pushTextProps(b = next)
+                        },
+                        label = { Text("Bold", fontWeight = FontWeight.Bold, fontSize = 11.sp) },
+                    )
+                    FilterChip(
+                        selected = selItalic == true,
+                        onClick = {
+                            val next = !(selItalic ?: (activeLayer?.textItalic ?: false))
+                            selItalic = next
+                            pushTextProps(i = next)
+                        },
+                        label = { Text("Italic", fontSize = 11.sp) },
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = wfVal,
+                        onValueChange = {
+                            wfVal = it
+                            it.toDoubleOrNull()?.takeIf { v -> v > 0.05 }?.let { v -> pushTextProps(wf = v) }
+                        },
+                        label = { Text("Width F.", fontSize = 10.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = oblVal,
+                        onValueChange = {
+                            oblVal = it
+                            it.toDoubleOrNull()?.let { v -> pushTextProps(ob = v) }
+                        },
+                        label = { Text("Oblique°", fontSize = 10.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            if (isDimension && dimStyles.isNotEmpty()) {
+                val curDimStyle = props.dimStyleName ?: "Standard"
+                Text("Dimension Style", color = CadColors.TextSecondary, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    dimStyles.forEach { ds ->
+                        FilterChip(
+                            selected = ds.name == curDimStyle,
+                            onClick = { onSetDimStyle(props.id, ds.name) },
+                            label = { Text(ds.name, fontSize = 11.sp) },
+                        )
+                    }
+                }
+            }
+
+            if (isHatch) {
+                Text("Hatch Pattern", color = CadColors.TextSecondary, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    HatchPattern.entries.forEach { p ->
+                        FilterChip(
+                            selected = hatchPat == p,
+                            onClick = {
+                                hatchPat = p
+                                onUpdateHatch(
+                                    props.id,
+                                    p,
+                                    hatchScaleVal.toDoubleOrNull() ?: props.hatchScale ?: 1.0,
+                                    hatchAngleVal.toDoubleOrNull() ?: props.hatchAngleDeg ?: 0.0,
+                                )
+                            },
+                            label = { Text(p.shortLabel(), fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hatchScaleVal,
+                        onValueChange = { hatchScaleVal = it },
+                        label = { Text("Scale") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = hatchAngleVal,
+                        onValueChange = { hatchAngleVal = it },
+                        label = { Text("Angle (°)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            if (isBlock) {
+                Text(
+                    "Block: ${props.blockName}",
+                    color = CadColors.AccentCyan,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = blockScaleXVal,
+                        onValueChange = { blockScaleXVal = it },
+                        label = { Text("Scale X") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = blockScaleYVal,
+                        onValueChange = { blockScaleYVal = it },
+                        label = { Text("Scale Y") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = blockRotVal,
+                        onValueChange = { blockRotVal = it },
+                        label = { Text("Rot (°)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Button(
+                    onClick = { onExplode(props.id) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CadColors.AccentAmber.copy(alpha = 0.2f),
+                        contentColor = CadColors.AccentAmber,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Explode Block (X)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
 
             Button(
@@ -221,9 +539,25 @@ fun PropertiesSheet(
                     val np2 = props.p2?.let {
                         Point2D(x2.toDoubleOrNull() ?: it.x, y2.toDoubleOrNull() ?: it.y)
                     }
-                    val nr = props.radius?.let { radius.toDoubleOrNull() ?: it }
-                    val nt = if (props.textContent != null) textVal else null
-                    onUpdateGeometry(props.id, np1, np2, nr, nt)
+                    val nr = if (!showsHeightField) props.radius?.let { radius.toDoubleOrNull() ?: it } else null
+                    val nt = if (showsTextField) textVal else null
+                    val nh = if (showsHeightField) heightVal.toDoubleOrNull()?.takeIf { it > 0.0 } else null
+                    if (isHatch) {
+                        onUpdateHatch(
+                            props.id,
+                            hatchPat,
+                            hatchScaleVal.toDoubleOrNull()?.takeIf { it > 0.0 } ?: (props.hatchScale ?: 1.0),
+                            hatchAngleVal.toDoubleOrNull() ?: (props.hatchAngleDeg ?: 0.0),
+                        )
+                    }
+                    if (isBlock) {
+                        val sx = blockScaleXVal.toDoubleOrNull()?.takeIf { kotlin.math.abs(it) > 1e-4 } ?: (props.scaleX ?: 1.0)
+                        val sy = blockScaleYVal.toDoubleOrNull()?.takeIf { kotlin.math.abs(it) > 1e-4 } ?: (props.scaleY ?: 1.0)
+                        val rotRad = (blockRotVal.toDoubleOrNull() ?: (props.startAngleDeg ?: 0.0)) * kotlin.math.PI / 180.0
+                        onUpdateBlock(props.id, np1, sx, sy, rotRad)
+                    } else {
+                        onUpdateGeometry(props.id, np1, np2, nr, nt, nh)
+                    }
                 },
             ) {
                 Text("Apply Geometry")

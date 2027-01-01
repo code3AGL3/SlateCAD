@@ -137,6 +137,14 @@ impl Bounds2D {
     pub fn height(&self) -> f64 {
         (self.max_y - self.min_y).max(0.0)
     }
+
+    #[inline]
+    pub fn is_finite(&self) -> bool {
+        self.min_x.is_finite()
+            && self.min_y.is_finite()
+            && self.max_x.is_finite()
+            && self.max_y.is_finite()
+    }
 }
 
 /// Drafting display units. Internal storage is always drawing units (default mm).
@@ -156,6 +164,10 @@ pub enum SnapKind {
     Center,
     Intersection,
     Perpendicular,
+    Node,
+    Quadrant,
+    Nearest,
+    Insertion,
 }
 
 /// Bitmask constants for enabling/disabling OSNAP modes.
@@ -165,15 +177,30 @@ pub mod snap_flags {
     pub const CENTER: u32 = 1 << 2;
     pub const INTERSECTION: u32 = 1 << 3;
     pub const PERPENDICULAR: u32 = 1 << 4;
-    pub const ALL: u32 = ENDPOINT | MIDPOINT | CENTER | INTERSECTION | PERPENDICULAR;
+    pub const NODE: u32 = 1 << 5;
+    pub const QUADRANT: u32 = 1 << 6;
+    pub const NEAREST: u32 = 1 << 7;
+    pub const INSERTION: u32 = 1 << 8;
+    pub const ALL: u32 = ENDPOINT
+        | MIDPOINT
+        | CENTER
+        | INTERSECTION
+        | PERPENDICULAR
+        | NODE
+        | QUADRANT
+        | NEAREST
+        | INSERTION;
 }
 
 /// Result of a real-time OSNAP query.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SnapResult {
     pub point: Point2D,
     pub kind: SnapKind,
     pub entity_id: u64,
+    /// Direction angle(s) in `[0, π)` radians of segment(s)/tangent(s) attached to the snapped point.
+    /// Used by off-angle OTRACK for Extension, Perpendicular, and Parallel tracking rays.
+    pub tangent_angles_rad: Vec<f64>,
 }
 
 /// DWG/DXF target format version for exports.
@@ -205,4 +232,118 @@ pub enum CadError {
     Io { reason: String },
     #[error("CAD format error: {reason}")]
     Format { reason: String },
+}
+
+/// Property filter flags for AutoCAD-style Match Properties (`MATCHPROP` / `MA`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MatchPropFlags {
+    pub layer: bool,
+    pub color: bool,
+    pub linetype: bool,
+    pub lineweight: bool,
+    pub text_style: bool,
+    pub dim_style: bool,
+    pub hatch: bool,
+}
+
+impl Default for MatchPropFlags {
+    fn default() -> Self {
+        Self {
+            layer: true,
+            color: true,
+            linetype: true,
+            lineweight: true,
+            text_style: true,
+            dim_style: true,
+            hatch: true,
+        }
+    }
+}
+
+/// Standard ISO and ANSI paper sizes for Page Setup & Plot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum PaperSize {
+    #[default]
+    A4,
+    A3,
+    A2,
+    A1,
+    A0,
+    Letter,
+}
+
+/// Sheet orientation for Page Setup & Plot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum PlotOrientation {
+    #[default]
+    Landscape,
+    Portrait,
+}
+
+/// Region of the drawing to plot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum PlotArea {
+    #[default]
+    Extents,
+    Display,
+    Window,
+}
+
+/// Plot Style (CTB-equivalent) color rendering mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum PlotStyle {
+    #[default]
+    Monochrome,
+    Grayscale,
+    Color,
+}
+
+/// Physical unit represented by 1.0 world unit in the drawing during scaled plotting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum DrawingUnit {
+    #[default]
+    Millimeters,
+    Centimeters,
+    Meters,
+    Inches,
+}
+
+/// AutoCAD-style Page Setup & Plot configuration stored per document.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PageSetup {
+    pub paper_size: PaperSize,
+    pub orientation: PlotOrientation,
+    pub plot_area: PlotArea,
+    pub window_min: Point2D,
+    pub window_max: Point2D,
+    pub fit_to_paper: bool,
+    pub drawing_unit: DrawingUnit,
+    pub scale_numerator_mm: f64,
+    pub scale_denominator_units: f64,
+    pub center_plot: bool,
+    pub margin_mm: f64,
+    pub plot_style: PlotStyle,
+    pub plot_lineweights: bool,
+    pub plot_sheet_border: bool,
+}
+
+impl Default for PageSetup {
+    fn default() -> Self {
+        Self {
+            paper_size: PaperSize::A4,
+            orientation: PlotOrientation::Landscape,
+            plot_area: PlotArea::Extents,
+            window_min: Point2D::ZERO,
+            window_max: Point2D::ZERO,
+            fit_to_paper: true,
+            drawing_unit: DrawingUnit::Millimeters,
+            scale_numerator_mm: 1.0,
+            scale_denominator_units: 100.0,
+            center_plot: true,
+            margin_mm: 10.0,
+            plot_style: PlotStyle::Monochrome,
+            plot_lineweights: true,
+            plot_sheet_border: false,
+        }
+    }
 }

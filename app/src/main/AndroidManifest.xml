@@ -13,10 +13,80 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustNothing">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- 1. MIME-type VIEW filter (no path restriction so opaque content:// URIs match) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="image/vnd.dwg" />
+                <data android:mimeType="image/x-dwg" />
+                <data android:mimeType="application/acad" />
+                <data android:mimeType="application/dwg" />
+                <data android:mimeType="application/x-dwg" />
+                <data android:mimeType="application/x-acad" />
+                <data android:mimeType="application/autocad_dwg" />
+                <data android:mimeType="drawing/x-dwg" />
+                <data android:mimeType="image/vnd.dxf" />
+                <data android:mimeType="image/x-dxf" />
+                <data android:mimeType="application/dxf" />
+                <data android:mimeType="application/x-dxf" />
+                <data android:mimeType="application/vnd.dxf" />
+                <data android:mimeType="application/autocad_dxf" />
+                <data android:mimeType="drawing/x-dxf" />
+            </intent-filter>
+
+            <!-- 2. Extension fallback VIEW filter for file managers sending application/octet-stream -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathSuffix=".dwg" />
+                <data android:pathSuffix=".DWG" />
+                <data android:pathSuffix=".dxf" />
+                <data android:pathSuffix=".DXF" />
+                <data android:pathPattern=".*\.dwg" />
+                <data android:pathPattern=".*\..*\.dwg" />
+                <data android:pathPattern=".*\.DWG" />
+                <data android:pathPattern=".*\..*\.DWG" />
+                <data android:pathPattern=".*\.dxf" />
+                <data android:pathPattern=".*\..*\.dxf" />
+                <data android:pathPattern=".*\.DXF" />
+                <data android:pathPattern=".*\..*\.DXF" />
+            </intent-filter>
+
+            <!-- 3. Share-to-SlateCAD fallback (ACTION_SEND) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/vnd.dwg" />
+                <data android:mimeType="image/x-dwg" />
+                <data android:mimeType="application/acad" />
+                <data android:mimeType="application/dwg" />
+                <data android:mimeType="application/x-dwg" />
+                <data android:mimeType="application/x-acad" />
+                <data android:mimeType="application/autocad_dwg" />
+                <data android:mimeType="drawing/x-dwg" />
+                <data android:mimeType="image/vnd.dxf" />
+                <data android:mimeType="image/x-dxf" />
+                <data android:mimeType="application/dxf" />
+                <data android:mimeType="application/x-dxf" />
+                <data android:mimeType="application/vnd.dxf" />
+                <data android:mimeType="application/autocad_dxf" />
+                <data android:mimeType="drawing/x-dxf" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
     </application>

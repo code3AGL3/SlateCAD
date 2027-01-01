@@ -1,5 +1,12 @@
 package com.s25cad.ui
 
+import android.app.Activity
+import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,6 +25,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,19 +38,26 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.s25cad.core.PageSetup
+import com.s25cad.plot.CadPdfExporter
 import com.s25cad.state.CadViewModel
 import com.s25cad.state.NumericInputMode
+import com.s25cad.ui.controls.BlockDialog
 import com.s25cad.ui.controls.ClassicCommandAndStatus
 import com.s25cad.ui.controls.ClassicDrawRail
 import com.s25cad.ui.controls.ClassicModifyRail
 import com.s25cad.ui.controls.ClassicTitleAndMenuBar
 import com.s25cad.ui.controls.ClassicToolbars
+import com.s25cad.ui.controls.HatchDialog
 import com.s25cad.ui.controls.LayersSheet
 import com.s25cad.ui.controls.NumericInputChipBar
 import com.s25cad.ui.controls.NumericInputDialog
+import com.s25cad.ui.controls.PlotDialog
 import com.s25cad.ui.controls.PropertiesSheet
 import com.s25cad.ui.controls.RadialMenuOverlay
 import com.s25cad.ui.controls.SettingsDialog
@@ -52,14 +67,49 @@ import kotlinx.coroutines.launch
 
 /**
  * Root SlateCAD screen arranged in the **AutoCAD 2007 Classic** workspace layout,
- * adapted for AMOLED dark contrast and S Pen precision drafting on the Galaxy S25 Ultra.
+ * with automatic compact landscape adaptation, Clean Screen toggle, and strict 4-sided viewport clipping.
  */
 @Composable
-fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
+fun CadDraftingScreen(
+    incomingExternalUri: Uri? = null,
+    onConsumeExternalUri: () -> Unit = {},
+    isSPenOut: Boolean = false,
+    onStylusActivityDetected: () -> Unit = {},
+    onClearStylusFallback: () -> Unit = {},
+    vm: CadViewModel = viewModel(),
+) {
     val state by vm.uiState.collectAsState()
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenHeightDp < 500
+    val canDrawWithFinger = state.fingerDrawEnabled && !isSPenOut
+
+    var prevPenOut by remember { mutableStateOf(isSPenOut) }
+    LaunchedEffect(isSPenOut, state.fingerDrawEnabled) {
+        if (isSPenOut && !prevPenOut && state.fingerDrawEnabled) {
+            vm.notifySPenDetachedWhileFingerDrawOn()
+        }
+        prevPenOut = isSPenOut
+    }
+
+    var cleanScreen by remember { mutableStateOf(false) }
+    var isMenuOpen by remember { mutableStateOf(false) }
+    var dismissMenuSignal by remember { mutableStateOf(0) }
+    var showUnsavedExitDialog by remember { mutableStateOf(false) }
+    var exitAfterSave by remember { mutableStateOf(false) }
+    var openAfterSaveUri by remember { mutableStateOf<Uri?>(null) }
+    var lastBackPressMs by remember { mutableStateOf(0L) }
+    val activity = context as? Activity
+
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(incomingExternalUri) {
+        val uri = incomingExternalUri ?: return@LaunchedEffect
+        vm.handleExternalFileIntent(context, uri)
+        onConsumeExternalUri()
+    }
 
     val showComingSoon: (String) -> Unit = { feature ->
         vm.showComingSoon(feature)
@@ -83,7 +133,23 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
     val saveDxfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/dxf"),
     ) { uri ->
-        if (uri != null) vm.saveDocument(context, uri, forceDxf = true)
+        val shouldExit = exitAfterSave
+        val nextExternalUri = openAfterSaveUri
+        exitAfterSave = false
+        openAfterSaveUri = null
+        if (uri != null) {
+            vm.saveDocument(
+                context = context,
+                uri = uri,
+                forceDxf = true,
+                onSaved = {
+                    when {
+                        nextExternalUri != null -> vm.openDocument(context, nextExternalUri)
+                        shouldExit -> activity?.finish()
+                    }
+                },
+            )
+        }
     }
 
     // SAF Export As DWG
@@ -91,6 +157,51 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         contract = ActivityResultContracts.CreateDocument("application/acad"),
     ) { uri ->
         if (uri != null) vm.saveDocument(context, uri, forceDxf = false)
+    }
+
+    var pendingPlotSetup by remember { mutableStateOf<PageSetup?>(null) }
+
+    val sharePdf: (Uri) -> Unit = { pdfUri ->
+        runCatching {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, pdfUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Share PDF"))
+        }.onFailure { err ->
+            Toast.makeText(context, "Unable to share PDF: ${err.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // SAF Export Vector PDF
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { uri ->
+        val setup = pendingPlotSetup ?: state.pageSetup
+        pendingPlotSetup = null
+        if (uri != null) {
+            val extents = vm.getDocumentBounds()
+            val display = vm.getDisplayBounds()
+            val buffer = vm.buildPlotBufferForSetup(setup)
+            val result = CadPdfExporter.exportToPdf(context, uri, buffer, setup, extents, display)
+            result.onSuccess { summary ->
+                vm.setLastExportedPdfUri(uri, null)
+                scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val res = snackbarHostState.showSnackbar(
+                        message = "Saved PDF ($summary)",
+                        actionLabel = "Share PDF",
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        sharePdf(uri)
+                    }
+                }
+            }.onFailure { err ->
+                vm.setLastExportedPdfUri(null, "PDF export failed: ${err.message}")
+            }
+        }
     }
 
     val openAction = { openLauncher.launch(arrayOf("*/*")) }
@@ -101,6 +212,58 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
     val saveDwgAction = {
         val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
         saveDwgLauncher.launch("$base.dwg")
+    }
+    val exportPdfAction: (PageSetup) -> Unit = { setup ->
+        pendingPlotSetup = setup
+        vm.updatePageSetup(setup, persistAsDefault = false)
+        val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
+        exportPdfLauncher.launch("$base.pdf")
+    }
+    val printAction: (PageSetup) -> Unit = { setup ->
+        val act = activity
+        if (act != null) {
+            vm.updatePageSetup(setup, persistAsDefault = false)
+            val extents = vm.getDocumentBounds()
+            val display = vm.getDisplayBounds()
+            val buffer = vm.buildPlotBufferForSetup(setup)
+            val base = state.activeDocumentName.substringBeforeLast('.').ifBlank { "Drawing1" }
+            CadPdfExporter.printDrawing(act, base, buffer, setup, extents, display)
+        }
+    }
+
+    // Intercept Back button & edge Back gesture: dismiss overlays first, then prompt if dirty or double-back to exit.
+    BackHandler(enabled = true) {
+        when {
+            isMenuOpen -> dismissMenuSignal++
+            state.radialMenuCenter != null -> vm.dismissRadialMenu()
+            state.numericDialogMode != null -> vm.dismissNumericDialog()
+            state.showTextPromptAt != null -> vm.dismissTextPrompt()
+            state.isHatchPreviewMode -> vm.returnFromHatchPreview()
+            state.showHatchDialog -> vm.cancelHatch()
+            state.showBlockDialog -> vm.dismissBlockDialog()
+            state.showPlotDialog -> vm.dismissPlotDialog()
+            state.showTextStyleDialog -> vm.setTextStyleDialogOpen(false)
+            state.showDimStyleDialog -> vm.setDimStyleDialogOpen(false)
+            state.pendingExternalUri != null -> vm.clearPendingExternal()
+            showUnsavedExitDialog -> showUnsavedExitDialog = false
+            state.showSettingsDialog -> vm.setSettingsDialogOpen(false)
+            state.showLayersSheet -> vm.setLayersSheetOpen(false)
+            state.showPropertiesSheet -> vm.setPropertiesSheetOpen(false)
+            state.stats.dirty -> showUnsavedExitDialog = true
+            else -> {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBackPressMs <= 2000L) {
+                    activity?.finish()
+                } else {
+                    lastBackPressMs = now
+                    Toast.makeText(context, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        com.s25cad.ui.viewport.CadFontManager.init(context)
     }
 
     // Surface non-placeholder engine status messages through the compact snackbar
@@ -119,53 +282,75 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
             .background(CadColors.VoidBlack),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Title Bar (24dp cropped logo + "SlateCAD — [Drawing1.dwg]") & Menu Bar
-            ClassicTitleAndMenuBar(
-                documentName = state.activeDocumentName,
-                dirty = state.stats.dirty,
-                canUndo = state.stats.canUndo,
-                canRedo = state.stats.canRedo,
-                showGrid = state.showGrid,
-                orthoEnabled = state.stats.orthoEnabled,
-                osnapEnabled = state.stats.osnapEnabled,
-                onNew = vm::newDocument,
-                onOpen = openAction,
-                onSaveDxf = saveDxfAction,
-                onSaveDwg = saveDwgAction,
-                onUndo = vm::undo,
-                onRedo = vm::redo,
-                onZoomExtents = vm::zoomExtents,
-                onToggleGrid = vm::toggleGrid,
-                onToggleOrtho = vm::toggleOrtho,
-                onToggleOsnap = vm::toggleOsnap,
-                onSelectTool = vm::selectTool,
-                onOpenLayers = { vm.setLayersSheetOpen(true) },
-                onOpenSettings = { vm.setSettingsDialogOpen(true) },
-                onComingSoon = showComingSoon,
-            )
+            // 1. Title & Menu Bar (hidden when Clean Screen is toggled ON)
+            if (!cleanScreen) {
+                ClassicTitleAndMenuBar(
+                    documentName = state.activeDocumentName,
+                    dirty = state.stats.dirty,
+                    isLandscape = isLandscape,
+                    canUndo = state.stats.canUndo,
+                    canRedo = state.stats.canRedo,
+                    showGrid = state.showGrid,
+                    orthoEnabled = state.stats.orthoEnabled,
+                    osnapEnabled = state.stats.osnapEnabled,
+                    onNew = vm::newDocument,
+                    onOpen = openAction,
+                    onSaveDxf = saveDxfAction,
+                    onSaveDwg = saveDwgAction,
+                    onOpenPlot = vm::openPlotDialog,
+                    onExportPdf = { exportPdfAction(state.pageSetup) },
+                    onUndo = vm::undo,
+                    onRedo = vm::redo,
+                    onZoomExtents = vm::zoomExtents,
+                    onToggleGrid = vm::toggleGrid,
+                    onToggleOrtho = vm::toggleOrtho,
+                    onToggleOsnap = vm::toggleOsnap,
+                    onSelectTool = vm::selectTool,
+                    onOpenBlockDialog = vm::openBlockDialog,
+                    onOpenLayers = { vm.setLayersSheetOpen(true) },
+                    onOpenTextStyles = { vm.setTextStyleDialogOpen(true) },
+                    onOpenDimStyles = { vm.setDimStyleDialogOpen(true) },
+                    onOpenSettings = { vm.setSettingsDialogOpen(true) },
+                    onComingSoon = showComingSoon,
+                    dismissMenuSignal = dismissMenuSignal,
+                    onMenuOpenChanged = { isMenuOpen = it },
+                )
+            }
 
-            // 2. Top Docked Toolbars (Standard/Annotate + Layer/Properties Control)
+            // 2. Top Docked Toolbars (merged single 36.dp row in landscape; 2 rows in portrait)
             ClassicToolbars(
                 activeTool = state.command.tool,
                 layers = state.layers,
                 activeLayerId = state.stats.activeLayerId,
+                activeColorOverride = state.stats.activeColorOverride,
+                activeLineweightOverride = state.stats.activeLineweightOverride,
+                activeLinetypeOverride = state.stats.activeLinetypeOverride,
+                selectedProps = state.selectedProps,
+                isLandscape = isLandscape,
+                cleanScreen = cleanScreen,
                 canUndo = state.stats.canUndo,
                 canRedo = state.stats.canRedo,
                 hasSelection = state.selectedProps != null,
                 onOpen = openAction,
                 onSaveDxf = saveDxfAction,
                 onSaveDwg = saveDwgAction,
+                onOpenPlot = vm::openPlotDialog,
                 onUndo = vm::undo,
                 onRedo = vm::redo,
                 onZoomExtents = vm::zoomExtents,
                 onSelectTool = vm::selectTool,
+                onPickLayer = vm::pickLayerFromToolbar,
+                onPickColor = vm::pickColorFromToolbar,
+                onPickLineweight = vm::pickLineweightFromToolbar,
+                onPickLinetype = vm::pickLinetypeFromToolbar,
                 onOpenLayers = { vm.setLayersSheetOpen(true) },
                 onOpenProperties = { vm.setPropertiesSheetOpen(true) },
                 onOpenSettings = { vm.setSettingsDialogOpen(true) },
+                onToggleCleanScreen = { cleanScreen = !cleanScreen },
                 onComingSoon = showComingSoon,
             )
 
-            // 3. Main Drafting Workspace: Left DRAW Rail | Center Viewport | Right MODIFY Rail
+            // 3. Main Drafting Workspace: Left DRAW Rail | Clipped Center Viewport | Right MODIFY Rail
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -173,6 +358,7 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
             ) {
                 ClassicDrawRail(
                     activeTool = state.command.tool,
+                    isLandscape = isLandscape,
                     onSelectTool = vm::selectTool,
                     onComingSoon = showComingSoon,
                 )
@@ -181,30 +367,74 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .clipToBounds()
                         .background(CadColors.VoidBlack),
                 ) {
                     CadViewport(
                         viewport = state.viewport,
                         renderBuffer = state.renderBuffer,
                         command = state.command,
+                        selectedCount = state.stats.selectedCount,
+                        blockGhostSegments = state.blockGhostSegments,
                         activeSnap = state.activeSnap,
                         units = state.stats.units,
                         showGrid = state.showGrid,
+                        showLineweights = state.showLineweights,
+                        dynInputEnabled = state.dynInputEnabled,
+                        polarSnapAngleDeg = state.polarSnapAngleDeg,
+                        otrackEnabled = state.otrackEnabled && state.stats.osnapEnabled,
+                        acquiredSnapPoints = state.acquiredSnapPoints,
+                        activeTrackRays = state.activeTrackRays,
+                        otrackIntersection = state.otrackIntersection,
+                        otrackIntersectionLabel = state.otrackIntersectionLabel,
+                        canDrawWithFinger = canDrawWithFinger,
+                        onDwellOtrackPoint = vm::acquireOtrackPoint,
+                        onStylusActivityDetected = onStylusActivityDetected,
                         onViewportSized = vm::onViewportSized,
                         onPanBy = vm::panBy,
-                        onZoomAt = vm::zoomAt,
+                        onPanAndZoomAt = vm::panAndZoomAt,
                         onResolveDraftingPoint = vm::resolveDraftingPoint,
                         onHoverCoordsChanged = vm::onHoverCoordsChanged,
                         onStylusCommit = vm::onStylusCommit,
+                        onSelectInRect = vm::selectInRect,
+                        onRevcloudDragStart = vm::onRevcloudDragStart,
+                        onRevcloudDragMove = vm::onRevcloudDragMove,
+                        onRevcloudDragEnd = vm::onRevcloudDragEnd,
                         onStylusPrimaryButton = vm::onStylusPrimaryButton,
                         onHoverExit = vm::onHoverExit,
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    // Floating tap-to-type numeric dimension chip when active tool supports locking
+                    // Floating tap-to-type numeric dimension chip & quick mode chips
                     NumericInputChipBar(
                         command = state.command,
+                        selectedCount = state.stats.selectedCount,
                         onOpenMode = vm::openNumericDialog,
+                        onSetXLineMode = vm::setXLineMode,
+                        onSetPolygonSides = vm::setPolygonSides,
+                        onTogglePolygonCircumscribed = vm::togglePolygonCircumscribed,
+                        onSetHatchPickMode = vm::setHatchPickMode,
+                        onUndoHatchPick = vm::undoHatchPick,
+                        onOpenHatchDialog = vm::openHatchDialog,
+                        onApplyHatch = vm::applyHatch,
+                        onCancelHatch = vm::cancelHatch,
+                        onOpenBlockDialog = { vm.openBlockDialog(state.blockDialogTab) },
+                        onFinishBlockSelect = vm::finishBlockSelect,
+                        onCancelBlockAction = vm::cancelCommand,
+                        onToggleBreakAtSinglePoint = vm::toggleBreakAtSinglePoint,
+                        onToggleScaleRefMode = vm::toggleScaleRefMode,
+                        onApplyScale = vm::applyScale,
+                        onSetArrayMode = vm::setArrayMode,
+                        onToggleArrayPolarRotate = vm::toggleArrayPolarRotate,
+                        onApplyArray = vm::applyArray,
+                        onApplyJoin = vm::applyJoin,
+                        onClearStretch = vm::clearStretchBox,
+                        onSetAngularDimMode = vm::setAngularDimMode,
+                        onToggleMatchFilter = vm::toggleMatchFilter,
+                        onMatchNewSource = vm::matchNewSource,
+                        onMatchDone = vm::matchDone,
+                        onConfirmCommand = vm::confirmCommand,
+                        onCloseCurve = vm::closePolyline,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 8.dp),
@@ -239,6 +469,7 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
 
                 ClassicModifyRail(
                     activeTool = state.command.tool,
+                    isLandscape = isLandscape,
                     onSelectTool = vm::selectTool,
                     onComingSoon = showComingSoon,
                 )
@@ -249,13 +480,31 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
                 command = state.command,
                 commandHistory = state.commandPromptHistory,
                 hoverWorldCoords = state.hoverWorldCoords,
+                isLandscape = isLandscape,
                 showGrid = state.showGrid,
+                gridSnapEnabled = state.gridSnapEnabled,
+                gridSnapSpacing = state.gridSnapSpacing,
                 orthoEnabled = state.stats.orthoEnabled,
+                polarEnabled = state.polarEnabled,
+                polarIncrementDeg = state.polarIncrementDeg,
                 osnapEnabled = state.stats.osnapEnabled,
+                otrackEnabled = state.otrackEnabled,
+                dynInputEnabled = state.dynInputEnabled,
+                showLineweights = state.showLineweights,
+                fingerDrawEnabled = state.fingerDrawEnabled,
+                isSPenOut = isSPenOut,
                 onSubmitCommand = vm::submitCommandLineInput,
                 onToggleGrid = vm::toggleGrid,
+                onToggleGridSnap = vm::toggleGridSnap,
+                onSetGridSnapSpacing = vm::setGridSnapSpacing,
                 onToggleOrtho = vm::toggleOrtho,
+                onTogglePolar = vm::togglePolar,
+                onSetPolarIncrementDeg = vm::setPolarIncrementDeg,
                 onToggleOsnap = vm::toggleOsnap,
+                onToggleOtrack = vm::toggleOtrack,
+                onToggleDynInput = vm::toggleDynInput,
+                onToggleLineweights = vm::toggleLineweights,
+                onToggleFingerDraw = { vm.toggleFingerDraw(isSPenOut, onClearStylusFallback) },
                 onComingSoon = showComingSoon,
             )
         }
@@ -278,11 +527,13 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         LayersSheet(
             layers = state.layers,
             activeLayerId = state.stats.activeLayerId,
+            entityCountOnLayer = vm::countEntitiesOnLayer,
             onSelectActive = vm::setActiveLayer,
             onToggleVisible = { l -> vm.updateLayer(l.copy(visible = !l.visible)) },
             onToggleLocked = { l -> vm.updateLayer(l.copy(locked = !l.locked)) },
             onAddLayer = vm::addLayer,
-            onDeleteLayer = vm::removeLayer,
+            onEditLayer = vm::editLayerByName,
+            onDeleteLayer = vm::deleteLayerByName,
             onDismiss = { vm.setLayersSheetOpen(false) },
         )
     }
@@ -293,10 +544,89 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         PropertiesSheet(
             props = props,
             layers = state.layers,
+            textStyles = state.textStyles,
+            dimStyles = state.dimStyles,
             onUpdateStyle = vm::updateEntityStyle,
             onUpdateGeometry = vm::updateEntityGeometry,
+            onSetTextStyle = vm::setEntityTextStyle,
+            onSetTextProps = vm::setEntityTextProps,
+            onSetDimStyle = vm::setEntityDimStyle,
+            onUpdateHatch = vm::updateHatchProperties,
+            onUpdateBlock = vm::updateBlockReference,
+            onExplode = vm::explodeEntityById,
             onErase = vm::eraseSelectedEntity,
             onDismiss = { vm.setPropertiesSheetOpen(false) },
+        )
+    }
+
+    // Text Style Manager dialog (STYLE / ST)
+    if (state.showTextStyleDialog) {
+        com.s25cad.ui.controls.TextStyleDialog(
+            styles = state.textStyles,
+            activeStyleName = state.activeTextStyle,
+            onUpsertStyle = vm::upsertTextStyle,
+            onSetActiveStyle = vm::setActiveTextStyle,
+            onDeleteStyle = vm::deleteTextStyle,
+            onDismiss = { vm.setTextStyleDialogOpen(false) },
+        )
+    }
+
+    // Dimension Style Manager dialog (DIMSTYLE / D)
+    if (state.showDimStyleDialog) {
+        com.s25cad.ui.controls.DimStyleDialog(
+            dimStyles = state.dimStyles,
+            activeDimStyleName = state.activeDimStyle,
+            textStyles = state.textStyles,
+            onUpsertDimStyle = vm::upsertDimStyle,
+            onSetActiveDimStyle = vm::setActiveDimStyle,
+            onDeleteDimStyle = vm::deleteDimStyle,
+            onDismiss = { vm.setDimStyleDialogOpen(false) },
+        )
+    }
+
+    // AutoCAD-style Hatch dialog
+    if (state.showHatchDialog) {
+        HatchDialog(
+            selectedPattern = state.command.hatchPattern,
+            scale = state.command.hatchScale,
+            angleDeg = state.command.hatchAngleDeg,
+            pickedCount = state.command.pickedHatchBoundaries.size,
+            onSelectPattern = vm::setHatchPattern,
+            onSetScale = vm::setHatchScale,
+            onSetAngle = vm::setHatchAngle,
+            onAddPickPoints = vm::startHatchPickPoints,
+            onAddSelectObjects = vm::startHatchSelectObjects,
+            onClearSelection = vm::clearHatchSelection,
+            onPreview = vm::enterHatchPreviewMode,
+            onConfirm = vm::applyHatch,
+            onCancel = vm::cancelHatch,
+        )
+    }
+
+    // Tabbed Make / Insert Block dialog
+    if (state.showBlockDialog) {
+        BlockDialog(
+            activeTab = state.blockDialogTab,
+            blocks = state.blocks,
+            blockName = state.pendingBlockName,
+            basePoint = state.pendingBlockBasePoint,
+            selectedEntityCount = state.stats.selectedCount.toInt(),
+            createMode = state.pendingBlockCreateMode,
+            insertBlockName = state.pendingInsertBlockName,
+            insertScaleX = state.pendingInsertScaleX,
+            insertScaleY = state.pendingInsertScaleY,
+            insertRotationDeg = state.pendingInsertRotationDeg,
+            onSelectTab = vm::setBlockDialogTab,
+            onSetBlockName = vm::setPendingBlockName,
+            onPickBasePoint = vm::startBlockPickBasePoint,
+            onSelectObjects = vm::startBlockSelectObjects,
+            onSetCreateMode = vm::setPendingBlockCreateMode,
+            onCreateBlock = vm::createBlockFromDialog,
+            onSelectInsertBlock = vm::selectInsertBlockName,
+            onDeleteBlockDefinition = vm::deleteBlockDefinition,
+            onSetInsertParams = vm::setInsertBlockParams,
+            onStartInsertPlacement = vm::startBlockInsertPlacement,
+            onDismiss = vm::dismissBlockDialog,
         )
     }
 
@@ -307,11 +637,50 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
             osnapMask = state.stats.osnapMask,
             exportVersion = state.exportVersion,
             radialPrimaryAction = state.radialPrimaryAction,
+            fingerDrawEnabled = state.fingerDrawEnabled,
+            isSPenOut = isSPenOut,
+            gridSnapEnabled = state.gridSnapEnabled,
+            gridSnapSpacing = state.gridSnapSpacing,
+            polarEnabled = state.polarEnabled,
+            polarIncrementDeg = state.polarIncrementDeg,
+            otrackEnabled = state.otrackEnabled,
+            dynInputEnabled = state.dynInputEnabled,
+            showLineweights = state.showLineweights,
             onSetUnits = vm::setUnits,
             onToggleOsnapBit = vm::toggleOsnapFlag,
             onSetExportVersion = vm::setExportVersion,
             onSetRadialPrimaryAction = vm::setRadialPrimaryAction,
+            onToggleFingerDraw = { vm.toggleFingerDraw(isSPenOut, onClearStylusFallback) },
+            onToggleGridSnap = vm::toggleGridSnap,
+            onSetGridSnapSpacing = vm::setGridSnapSpacing,
+            onTogglePolar = vm::togglePolar,
+            onSetPolarIncrementDeg = vm::setPolarIncrementDeg,
+            onToggleOtrack = vm::toggleOtrack,
+            onToggleDynInput = vm::toggleDynInput,
+            onToggleLineweights = vm::toggleLineweights,
             onDismiss = { vm.setSettingsDialogOpen(false) },
+        )
+    }
+
+    // Page Setup & Plot dialog (Vector PDF export + Android system printing)
+    if (state.showPlotDialog) {
+        val extents = remember(state.renderBuffer, state.stats.entityCount) {
+            vm.getDocumentBounds()
+        }
+        val display = remember(state.viewport) {
+            vm.getDisplayBounds()
+        }
+        PlotDialog(
+            initialSetup = state.pageSetup,
+            extentsBounds = extents,
+            displayBounds = display,
+            previewBufferProvider = { setup -> vm.buildPlotBufferForSetup(setup) },
+            onSetupChanged = { setup -> vm.updatePageSetup(setup, persistAsDefault = false) },
+            onPickWindow = { setup -> vm.startPlotWindowPick(setup) },
+            onSaveSetup = { setup -> vm.updatePageSetup(setup, persistAsDefault = true) },
+            onExportPdf = exportPdfAction,
+            onPrint = printAction,
+            onDismiss = vm::dismissPlotDialog,
         )
     }
 
@@ -321,9 +690,28 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         val initVal = when (numMode) {
             NumericInputMode.LENGTH -> state.command.lockedLength?.toString() ?: ""
             NumericInputMode.RADIUS -> state.command.lockedLength?.toString() ?: ""
-            NumericInputMode.ANGLE -> state.command.lockedAngleDeg?.toString() ?: ""
+            NumericInputMode.ANGLE -> if (state.command.tool == com.s25cad.state.DraftingTool.XLINE) {
+                state.command.xlineAngleDeg.toString()
+            } else {
+                state.command.lockedAngleDeg?.toString() ?: ""
+            }
             NumericInputMode.OFFSET_DIST -> state.command.offsetDistance.toString()
             NumericInputMode.FILLET_RADIUS -> state.command.filletRadius.toString()
+            NumericInputMode.CHAMFER_DIST1 -> state.command.chamferDist1.toString()
+            NumericInputMode.CHAMFER_DIST2 -> state.command.chamferDist2.toString()
+            NumericInputMode.SCALE_FACTOR -> state.command.scaleFactor.toString()
+            NumericInputMode.SCALE_REF_LEN -> state.command.scaleRefLength?.let { "%.2f".format(it) } ?: ""
+            NumericInputMode.HATCH_SCALE -> state.command.hatchScale.toString()
+            NumericInputMode.HATCH_ANGLE -> state.command.hatchAngleDeg.toString()
+            NumericInputMode.ARRAY_ROWS -> state.command.arrayRows.toString()
+            NumericInputMode.ARRAY_COLS -> state.command.arrayCols.toString()
+            NumericInputMode.ARRAY_ROW_SPACING -> state.command.arrayRowSpacing.toString()
+            NumericInputMode.ARRAY_COL_SPACING -> state.command.arrayColSpacing.toString()
+            NumericInputMode.ARRAY_ITEMS -> state.command.arrayPolarItems.toString()
+            NumericInputMode.ARRAY_FILL_ANGLE -> state.command.arrayPolarFillDeg.toString()
+            NumericInputMode.POLYGON_SIDES -> state.command.polygonSides.toString()
+            NumericInputMode.MINOR_RADIUS -> ""
+            NumericInputMode.REVCLOUD_ARC_LEN -> state.command.revcloudArcLength?.toString() ?: ""
         }
         NumericInputDialog(
             mode = numMode,
@@ -333,41 +721,95 @@ fun CadDraftingScreen(vm: CadViewModel = viewModel()) {
         )
     }
 
-    // Text entity placement dialog
+    // Text / MText entity placement dialog
     if (state.showTextPromptAt != null) {
-        var textContent by remember { mutableStateOf("") }
-        var textHeight by remember { mutableStateOf("10") }
+        val activeLayer = state.layers.firstOrNull { it.id == state.stats.activeLayerId }
+        com.s25cad.ui.controls.InsertTextDialog(
+            activeLayer = activeLayer,
+            lastUsedHeight = state.lastUsedTextHeight,
+            onConfirm = { content, height, fontName, isBold, isItalic, widthFactor, obliqueDeg ->
+                vm.submitTextEntity(content, height, fontName, isBold, isItalic, widthFactor, obliqueDeg)
+            },
+            onDismiss = vm::dismissTextPrompt,
+        )
+    }
+
+    // Unsaved changes confirmation dialog on Back press/gesture
+    if (showUnsavedExitDialog) {
         AlertDialog(
-            onDismissRequest = vm::dismissTextPrompt,
+            onDismissRequest = { showUnsavedExitDialog = false },
             containerColor = CadColors.SurfaceElevated,
-            title = { Text("Insert Text", color = CadColors.TextPrimary) },
+            title = { Text("Unsaved Changes", color = CadColors.TextPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = textContent,
-                        onValueChange = { textContent = it },
-                        label = { Text("Label") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = textHeight,
-                        onValueChange = { textHeight = it },
-                        label = { Text("Height") },
-                        singleLine = true,
-                    )
-                }
+                Text(
+                    "Save changes to ${state.activeDocumentName} before exiting?",
+                    color = CadColors.TextSecondary,
+                )
             },
             confirmButton = {
                 TextButton(
-                    enabled = textContent.isNotBlank(),
-                    onClick = { vm.submitTextEntity(textContent, textHeight.toDoubleOrNull() ?: 10.0) },
+                    onClick = {
+                        showUnsavedExitDialog = false
+                        exitAfterSave = true
+                        saveDxfAction()
+                    },
                 ) {
-                    Text("Place", color = CadColors.AccentCyan)
+                    Text("Save", color = CadColors.AccentCyan)
                 }
             },
             dismissButton = {
-                TextButton(onClick = vm::dismissTextPrompt) {
-                    Text("Cancel", color = CadColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            showUnsavedExitDialog = false
+                            activity?.finish()
+                        },
+                    ) {
+                        Text("Discard & Exit", color = CadColors.Danger)
+                    }
+                    TextButton(onClick = { showUnsavedExitDialog = false }) {
+                        Text("Cancel", color = CadColors.TextSecondary)
+                    }
+                }
+            },
+        )
+    }
+
+    // Unsaved changes confirmation dialog when opening a DWG/DXF from another app
+    if (state.pendingExternalUri != null) {
+        AlertDialog(
+            onDismissRequest = { vm.clearPendingExternal() },
+            containerColor = CadColors.SurfaceElevated,
+            title = { Text("Unsaved Changes", color = CadColors.TextPrimary) },
+            text = {
+                Text(
+                    "Save changes to ${state.activeDocumentName} before opening the incoming file?",
+                    color = CadColors.TextSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val pending = vm.clearPendingExternal()
+                        if (pending != null) {
+                            openAfterSaveUri = pending
+                            saveDxfAction()
+                        }
+                    },
+                ) {
+                    Text("Save & Open", color = CadColors.AccentCyan)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = { vm.discardAndOpenPendingExternal(context) },
+                    ) {
+                        Text("Discard & Open", color = CadColors.Danger)
+                    }
+                    TextButton(onClick = { vm.clearPendingExternal() }) {
+                        Text("Cancel", color = CadColors.TextSecondary)
+                    }
                 }
             },
         )

@@ -59,9 +59,16 @@ data class ViewportTransform(
         )
     }
 
-    fun fitBounds(bounds: Bounds2D, marginFactor: Double = 1.2): ViewportTransform {
-        val w = (bounds.maxX - bounds.minX).coerceAtLeast(1.0) * marginFactor
-        val h = (bounds.maxY - bounds.minY).coerceAtLeast(1.0) * marginFactor
+    fun fitBounds(bounds: Bounds2D, marginFactor: Double = 1.0 / 0.84): ViewportTransform {
+        if (widthPx <= 0f || heightPx <= 0f) return this
+        if (!bounds.minX.isFinite() || !bounds.minY.isFinite() ||
+            !bounds.maxX.isFinite() || !bounds.maxY.isFinite()
+        ) {
+            return this
+        }
+        val safeMargin = marginFactor.coerceAtLeast(1.0)
+        val w = (bounds.maxX - bounds.minX).coerceAtLeast(1e-3) * safeMargin
+        val h = (bounds.maxY - bounds.minY).coerceAtLeast(1e-3) * safeMargin
         val sx = widthPx / w
         val sy = heightPx / h
         val newScale = min(sx, sy).coerceIn(1e-4, 5000.0)

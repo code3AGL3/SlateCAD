@@ -1,0 +1,21 @@
+SlateCAD Bundled Open-Source Fonts — Third-Party Licenses
+=========================================================
+
+1. osifont-lgpl3fe.ttf (OSIFont — ISO 3098 CAD lettering font)
+   Source:  https://github.com/hikikomori82/osifont
+   License: GNU Lesser General Public License v3.0 (with font exception)
+            or GPL-2.0+ with font exception (see upstream LICENSE).
+
+2. Liberation Sans (Regular, Bold, Italic)
+   Liberation Serif (Regular, Bold)
+   Liberation Mono (Regular)
+   Files:   LiberationSans-Regular.ttf, LiberationSans-Bold.ttf,
+            LiberationSans-Italic.ttf, LiberationSerif-Regular.ttf,
+            LiberationSerif-Bold.ttf, LiberationMono-Regular.ttf
+   Source:  https://github.com/liberationfonts/liberation-fonts
+   License: SIL Open Font License, Version 1.1 (OFL-1.1)
+
+3. Roboto (Regular, Bold)
+   Files:   Roboto-Regular.ttf, Roboto-Bold.ttf
+   Source:  https://github.com/googlefonts/roboto
+   License: Apache License, Version 2.0

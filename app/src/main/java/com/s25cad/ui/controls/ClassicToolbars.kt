@@ -2,7 +2,6 @@ package com.s25cad.ui.controls
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,29 +12,41 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FormatPaint
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SaveAs
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
@@ -43,116 +54,312 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.s25cad.core.EntityProperties
 import com.s25cad.core.Layer
+import com.s25cad.core.LineTypeKind
 import com.s25cad.state.DraftingTool
 import com.s25cad.ui.theme.CadColors
 
 /**
  * AutoCAD 2007 Classic top docked toolbars:
- * - Row 1: Standard & Annotate (Open, Save DXF, Export DWG | Undo, Redo | Zoom Extents | Linear/Aligned Dim | Properties & Settings)
- * - Row 2: Layer & Properties Control (Active layer selector + Color / Lineweight / Linetype ByLayer indicators)
+ * - Portrait: 2 compact rows (Row 1 Standard/Annotate + Row 2 Layers/Properties).
+ * - Landscape: merged into **one single `36.dp` horizontally scrollable toolbar** with Clean Screen toggle.
  */
 @Composable
 fun ClassicToolbars(
     activeTool: DraftingTool,
     layers: List<Layer>,
     activeLayerId: UInt,
+    activeColorOverride: UInt?,
+    activeLineweightOverride: Float?,
+    activeLinetypeOverride: LineTypeKind?,
+    selectedProps: EntityProperties?,
+    isLandscape: Boolean,
+    cleanScreen: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
     hasSelection: Boolean,
     onOpen: () -> Unit,
     onSaveDxf: () -> Unit,
     onSaveDwg: () -> Unit,
+    onOpenPlot: () -> Unit = {},
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onZoomExtents: () -> Unit,
     onSelectTool: (DraftingTool) -> Unit,
+    onPickLayer: (UInt) -> Unit,
+    onPickColor: (UInt?) -> Unit,
+    onPickLineweight: (Float?) -> Unit,
+    onPickLinetype: (LineTypeKind?) -> Unit,
     onOpenLayers: () -> Unit,
     onOpenProperties: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleCleanScreen: () -> Unit,
     onComingSoon: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeLayer = layers.firstOrNull { it.id == activeLayerId } ?: layers.firstOrNull()
+    val rootMod = modifier
+        .fillMaxWidth()
+        .background(CadColors.SurfaceChrome)
+        .let { if (cleanScreen) it.statusBarsPadding() else it }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(CadColors.SurfaceDark),
-    ) {
-        // Toolbar Row 1: Standard & Annotate
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            ToolbarIconBtn(Icons.Default.FolderOpen, "Open", onClick = onOpen)
-            ToolbarIconBtn(Icons.Default.Save, "Save DXF", tint = CadColors.AccentCyan, onClick = onSaveDxf)
-            ToolbarIconBtn(Icons.Default.SaveAs, "DWG", onClick = onSaveDwg)
+    Column(modifier = rootMod) {
+        if (isLandscape) {
+            val mergedScroll = rememberScrollState()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .horizontalEdgeFade(mergedScroll, edgeColor = CadColors.SurfaceChrome, fadeWidthDp = 16f)
+                    .horizontalScroll(mergedScroll)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                StandardAndAnnotateButtons(
+                    activeTool = activeTool,
+                    canUndo = canUndo,
+                    canRedo = canRedo,
+                    hasSelection = hasSelection,
+                    cleanScreen = cleanScreen,
+                    onOpen = onOpen,
+                    onSaveDxf = onSaveDxf,
+                    onSaveDwg = onSaveDwg,
+                    onOpenPlot = onOpenPlot,
+                    onUndo = onUndo,
+                    onRedo = onRedo,
+                    onZoomExtents = onZoomExtents,
+                    onSelectTool = onSelectTool,
+                    onOpenProperties = onOpenProperties,
+                    onOpenSettings = onOpenSettings,
+                    onToggleCleanScreen = onToggleCleanScreen,
+                    onComingSoon = onComingSoon,
+                )
 
-            ToolbarDivider()
+                ToolbarDivider()
 
-            ToolbarIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
-            ToolbarIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
+                LayerAndPropertiesControls(
+                    layers = layers,
+                    activeLayerId = activeLayerId,
+                    activeColorOverride = activeColorOverride,
+                    activeLineweightOverride = activeLineweightOverride,
+                    activeLinetypeOverride = activeLinetypeOverride,
+                    selectedProps = selectedProps,
+                    onPickLayer = onPickLayer,
+                    onPickColor = onPickColor,
+                    onPickLineweight = onPickLineweight,
+                    onPickLinetype = onPickLinetype,
+                    onOpenLayers = onOpenLayers,
+                )
+            }
+        } else {
+            // Portrait Row 1: Standard & Annotate
+            val row1Scroll = rememberScrollState()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .horizontalEdgeFade(row1Scroll, edgeColor = CadColors.SurfaceChrome, fadeWidthDp = 14f)
+                    .horizontalScroll(row1Scroll)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                StandardAndAnnotateButtons(
+                    activeTool = activeTool,
+                    canUndo = canUndo,
+                    canRedo = canRedo,
+                    hasSelection = hasSelection,
+                    cleanScreen = cleanScreen,
+                    onOpen = onOpen,
+                    onSaveDxf = onSaveDxf,
+                    onSaveDwg = onSaveDwg,
+                    onOpenPlot = onOpenPlot,
+                    onUndo = onUndo,
+                    onRedo = onRedo,
+                    onZoomExtents = onZoomExtents,
+                    onSelectTool = onSelectTool,
+                    onOpenProperties = onOpenProperties,
+                    onOpenSettings = onOpenSettings,
+                    onToggleCleanScreen = onToggleCleanScreen,
+                    onComingSoon = onComingSoon,
+                )
+            }
 
-            ToolbarDivider()
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
 
-            ToolbarIconBtn(Icons.Default.FitScreen, "Extents", onClick = onZoomExtents)
-
-            ToolbarDivider()
-
-            ToolbarLabelBtn(
-                icon = Icons.Default.Straighten,
-                label = "Lin",
-                active = activeTool == DraftingTool.DIM_LINEAR,
-                onClick = { onSelectTool(DraftingTool.DIM_LINEAR) },
-            )
-            ToolbarLabelBtn(
-                icon = Icons.Default.Straighten,
-                label = "Aln",
-                active = activeTool == DraftingTool.DIM_ALIGNED,
-                onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) },
-            )
-
-            ToolbarDivider()
-
-            ToolbarIconBtn(
-                Icons.Default.Tune,
-                "Properties",
-                active = hasSelection,
-                onClick = {
-                    if (hasSelection) onOpenProperties() else onComingSoon("Select an entity for Properties")
-                },
-            )
-            ToolbarIconBtn(Icons.Default.Settings, "Settings", onClick = onOpenSettings)
+            // Portrait Row 2: Layer & Properties Control
+            val row2Scroll = rememberScrollState()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .background(CadColors.SurfaceBar.copy(alpha = 0.72f))
+                    .horizontalEdgeFade(row2Scroll, edgeColor = CadColors.SurfaceBar, fadeWidthDp = 14f)
+                    .horizontalScroll(row2Scroll)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LayerAndPropertiesControls(
+                    layers = layers,
+                    activeLayerId = activeLayerId,
+                    activeColorOverride = activeColorOverride,
+                    activeLineweightOverride = activeLineweightOverride,
+                    activeLinetypeOverride = activeLinetypeOverride,
+                    selectedProps = selectedProps,
+                    onPickLayer = onPickLayer,
+                    onPickColor = onPickColor,
+                    onPickLineweight = onPickLineweight,
+                    onPickLinetype = onPickLinetype,
+                    onOpenLayers = onOpenLayers,
+                )
+            }
         }
 
         HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+    }
+}
 
-        // Toolbar Row 2: Layer & Properties Control
-        Row(
+@Composable
+private fun StandardAndAnnotateButtons(
+    activeTool: DraftingTool,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    hasSelection: Boolean,
+    cleanScreen: Boolean,
+    onOpen: () -> Unit,
+    onSaveDxf: () -> Unit,
+    onSaveDwg: () -> Unit,
+    onOpenPlot: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onZoomExtents: () -> Unit,
+    onSelectTool: (DraftingTool) -> Unit,
+    onOpenProperties: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onToggleCleanScreen: () -> Unit,
+    onComingSoon: (String) -> Unit,
+) {
+    ToolbarIconBtn(Icons.Default.FolderOpen, "Open DXF / DWG", onClick = onOpen)
+    ToolbarIconBtn(Icons.Default.Save, "Save As DXF", tint = CadColors.AccentCyan, onClick = onSaveDxf)
+    ToolbarIconBtn(Icons.Default.SaveAs, "Export As DWG", onClick = onSaveDwg)
+    ToolbarIconBtn(Icons.Default.Print, "Page Setup / Plot (PLOT)", onClick = onOpenPlot)
+
+    ToolbarDivider()
+
+    ToolbarIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo (U)", enabled = canUndo, onClick = onUndo)
+    ToolbarIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo (REDO)", enabled = canRedo, onClick = onRedo)
+
+    ToolbarDivider()
+
+    ToolbarIconBtn(Icons.Default.FitScreen, "Zoom Extents (ZE)", onClick = onZoomExtents)
+
+    ToolbarDivider()
+
+    ToolbarLabelBtn(
+        icon = Icons.Default.Straighten,
+        label = "Lin",
+        tooltip = "Linear Dimension (DLI)",
+        active = activeTool == DraftingTool.DIM_LINEAR,
+        onClick = { onSelectTool(DraftingTool.DIM_LINEAR) },
+    )
+    ToolbarLabelBtn(
+        icon = Icons.Default.Straighten,
+        label = "Aln",
+        tooltip = "Aligned Dimension (DAL)",
+        active = activeTool == DraftingTool.DIM_ALIGNED,
+        onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) },
+    )
+    ToolbarLabelBtn(
+        icon = Icons.Default.Straighten,
+        label = "Ang",
+        tooltip = "Angular Dimension (DAN)",
+        active = activeTool == DraftingTool.DIM_ANGULAR,
+        onClick = { onSelectTool(DraftingTool.DIM_ANGULAR) },
+    )
+
+    ToolbarDivider()
+
+    ToolbarIconBtn(
+        icon = androidx.compose.material.icons.Icons.Default.FormatPaint,
+        tooltip = "Match Properties (MA)",
+        active = activeTool == DraftingTool.MATCH_PROPERTIES,
+        onClick = { onSelectTool(DraftingTool.MATCH_PROPERTIES) },
+    )
+    ToolbarIconBtn(
+        icon = Icons.Default.Tune,
+        tooltip = "Properties",
+        active = hasSelection,
+        onClick = {
+            if (hasSelection) onOpenProperties() else onComingSoon("Select an entity for Properties")
+        },
+    )
+    ToolbarIconBtn(Icons.Default.Settings, "Drafting Settings", onClick = onOpenSettings)
+    ToolbarIconBtn(
+        icon = if (cleanScreen) Icons.Default.CloseFullscreen else Icons.Default.OpenInFull,
+        tooltip = if (cleanScreen) "Restore Menu Bar" else "Clean Screen",
+        active = cleanScreen,
+        onClick = onToggleCleanScreen,
+    )
+}
+
+@Composable
+private fun LayerAndPropertiesControls(
+    layers: List<Layer>,
+    activeLayerId: UInt,
+    activeColorOverride: UInt?,
+    activeLineweightOverride: Float?,
+    activeLinetypeOverride: LineTypeKind?,
+    selectedProps: EntityProperties?,
+    onPickLayer: (UInt) -> Unit,
+    onPickColor: (UInt?) -> Unit,
+    onPickLineweight: (Float?) -> Unit,
+    onPickLinetype: (LineTypeKind?) -> Unit,
+    onOpenLayers: () -> Unit,
+) {
+    var showLayerMenu by remember { mutableStateOf(false) }
+    var showColorMenu by remember { mutableStateOf(false) }
+    var showLwMenu by remember { mutableStateOf(false) }
+    var showLtMenu by remember { mutableStateOf(false) }
+
+    val targetLayerId = selectedProps?.layerId ?: activeLayerId
+    val displayLayer = layers.firstOrNull { it.id == targetLayerId } ?: layers.firstOrNull()
+    val effColorOverride = if (selectedProps != null) selectedProps.colorOverride else activeColorOverride
+    val effLwOverride = if (selectedProps != null) selectedProps.lineweightOverride else activeLineweightOverride
+    val effLtOverride = if (selectedProps != null) selectedProps.linetypeOverride else activeLinetypeOverride
+
+    val displayColorArgb = effColorOverride ?: displayLayer?.colorArgb ?: 0xFFE8F0F8u
+    val colorLabel = if (effColorOverride == null) {
+        "ByLayer"
+    } else {
+        AcadLayerSwatches.firstOrNull { it.second == effColorOverride }?.first ?: "Custom"
+    }
+    val lwLabel = if (effLwOverride == null) {
+        "LW ${"%.2f".format(displayLayer?.lineweightMm ?: 0.25f)}"
+    } else {
+        "LW ${"%.2f".format(effLwOverride)}*"
+    }
+    val ltEffective = effLtOverride ?: displayLayer?.linetype ?: LineTypeKind.CONTINUOUS
+    val ltLabel = if (effLtOverride == null) {
+        ltEffective.displayName()
+    } else {
+        "${ltEffective.displayName()}*"
+    }
+
+    // 1. Layer Dropdown
+    Box {
+        HoverableToolButton(
+            tooltip = if (selectedProps != null) "Move Selection to Layer" else "Active Layer",
+            placement = TooltipPlacement.BELOW,
+            onClick = { showLayerMenu = true },
             modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .background(CadColors.SurfaceElevated.copy(alpha = 0.72f))
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .height(24.dp)
+                .background(CadColors.VoidBlack)
+                .border(1.dp, CadColors.Hairline),
         ) {
-            // Active Layer dropdown selector
             Row(
-                modifier = Modifier
-                    .height(24.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(CadColors.VoidBlack)
-                    .border(1.dp, CadColors.Hairline, RoundedCornerShape(3.dp))
-                    .clickable(onClick = onOpenLayers)
-                    .padding(horizontal = 6.dp),
+                modifier = Modifier.padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -165,12 +372,12 @@ fun ClassicToolbars(
                 Box(
                     modifier = Modifier
                         .size(10.dp)
-                        .background(Color((activeLayer?.colorArgb ?: 0xFFEAEFF5u).toInt()))
+                        .background(Color((displayLayer?.colorArgb ?: 0xFFE8F0F8u).toInt()))
                         .border(0.75.dp, CadColors.Hairline),
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    text = activeLayer?.name ?: "0",
+                    text = displayLayer?.name ?: "0",
                     color = CadColors.TextPrimary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
@@ -184,59 +391,305 @@ fun ClassicToolbars(
                     modifier = Modifier.size(15.dp),
                 )
             }
-
-            // Color control (ByLayer)
-            PropertyControlChip(
-                swatch = Color((activeLayer?.colorArgb ?: 0xFFEAEFF5u).toInt()),
-                label = "ByLayer",
-                onClick = { if (hasSelection) onOpenProperties() else onOpenLayers() },
-            )
-
-            // Lineweight control (ByLayer)
-            PropertyControlChip(
-                swatch = null,
-                label = "LW ${"%.2f".format(activeLayer?.lineweightMm ?: 0.25f)}",
-                onClick = { if (hasSelection) onOpenProperties() else onOpenLayers() },
-            )
-
-            // Linetype control (ByLayer placeholder)
-            PropertyControlChip(
-                swatch = null,
-                label = "ByLayer ──",
-                dimmed = true,
-                onClick = { onComingSoon("Linetype manager") },
+        }
+        DropdownMenu(
+            expanded = showLayerMenu,
+            onDismissRequest = { showLayerMenu = false },
+            containerColor = CadColors.SurfaceElevated,
+        ) {
+            layers.forEach { layer ->
+                val isCurrent = layer.id == targetLayerId
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .background(Color(layer.colorArgb.toInt()))
+                                    .border(0.75.dp, CadColors.Hairline),
+                            )
+                            Text(
+                                text = layer.name,
+                                color = if (isCurrent) CadColors.AccentCyan else CadColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (!layer.visible) {
+                                Icon(
+                                    Icons.Default.VisibilityOff,
+                                    contentDescription = "Hidden",
+                                    tint = CadColors.TextSecondary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                            if (layer.locked) {
+                                Icon(
+                                    Icons.Default.Lock,
+                                    contentDescription = "Locked",
+                                    tint = CadColors.AccentAmber,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                            if (isCurrent) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = "Active",
+                                    tint = CadColors.AccentCyan,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        showLayerMenu = false
+                        onPickLayer(layer.id)
+                    },
+                )
+            }
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = "Layer Properties Manager (LA)...",
+                        color = CadColors.AccentCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                },
+                onClick = {
+                    showLayerMenu = false
+                    onOpenLayers()
+                },
             )
         }
+    }
 
-        HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+    // 2. Color Dropdown
+    Box {
+        PropertyControlChip(
+            swatch = Color(displayColorArgb.toInt()),
+            label = colorLabel,
+            tooltip = if (selectedProps != null) "Selection Color" else "Active Color",
+            onClick = { showColorMenu = true },
+        )
+        DropdownMenu(
+            expanded = showColorMenu,
+            onDismissRequest = { showColorMenu = false },
+            containerColor = CadColors.SurfaceElevated,
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .background(Color((displayLayer?.colorArgb ?: 0xFFE8F0F8u).toInt()))
+                                .border(0.75.dp, CadColors.Hairline),
+                        )
+                        Text(
+                            "ByLayer",
+                            color = if (effColorOverride == null) CadColors.AccentCyan else CadColors.TextPrimary,
+                            fontSize = 12.sp,
+                        )
+                        if (effColorOverride == null) {
+                            Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                },
+                onClick = {
+                    showColorMenu = false
+                    onPickColor(null)
+                },
+            )
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+            AcadLayerSwatches.forEach { (name, argb) ->
+                val isCurrent = effColorOverride == argb
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .background(Color(argb.toInt()))
+                                    .border(0.75.dp, CadColors.Hairline),
+                            )
+                            Text(
+                                name,
+                                color = if (isCurrent) CadColors.AccentCyan else CadColors.TextPrimary,
+                                fontSize = 12.sp,
+                            )
+                            if (isCurrent) {
+                                Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    },
+                    onClick = {
+                        showColorMenu = false
+                        onPickColor(argb)
+                    },
+                )
+            }
+        }
+    }
+
+    // 3. Lineweight Dropdown
+    Box {
+        PropertyControlChip(
+            swatch = null,
+            label = lwLabel,
+            tooltip = if (selectedProps != null) "Selection Lineweight" else "Active Lineweight",
+            onClick = { showLwMenu = true },
+        )
+        DropdownMenu(
+            expanded = showLwMenu,
+            onDismissRequest = { showLwMenu = false },
+            containerColor = CadColors.SurfaceElevated,
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "ByLayer (${"%.2f".format(displayLayer?.lineweightMm ?: 0.25f)} mm)",
+                            color = if (effLwOverride == null) CadColors.AccentCyan else CadColors.TextPrimary,
+                            fontSize = 12.sp,
+                        )
+                        if (effLwOverride == null) {
+                            Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                },
+                onClick = {
+                    showLwMenu = false
+                    onPickLineweight(null)
+                },
+            )
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+            StandardLineweightsMm.forEach { lw ->
+                val isCurrent = effLwOverride != null && kotlin.math.abs(effLwOverride - lw) < 0.005f
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "${"%.2f".format(lw)} mm",
+                                color = if (isCurrent) CadColors.AccentCyan else CadColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            if (isCurrent) {
+                                Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    },
+                    onClick = {
+                        showLwMenu = false
+                        onPickLineweight(lw)
+                    },
+                )
+            }
+        }
+    }
+
+    // 4. Linetype Dropdown
+    Box {
+        PropertyControlChip(
+            swatch = null,
+            label = "${ltEffective.previewGlyph()} $ltLabel",
+            tooltip = if (selectedProps != null) "Selection Linetype" else "Active Linetype",
+            dimmed = false,
+            onClick = { showLtMenu = true },
+        )
+        DropdownMenu(
+            expanded = showLtMenu,
+            onDismissRequest = { showLtMenu = false },
+            containerColor = CadColors.SurfaceElevated,
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "ByLayer (${(displayLayer?.linetype ?: LineTypeKind.CONTINUOUS).displayName()})",
+                            color = if (effLtOverride == null) CadColors.AccentCyan else CadColors.TextPrimary,
+                            fontSize = 12.sp,
+                        )
+                        if (effLtOverride == null) {
+                            Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                },
+                onClick = {
+                    showLtMenu = false
+                    onPickLinetype(null)
+                },
+            )
+            HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+            LineTypeKind.entries.forEach { lt ->
+                val isCurrent = effLtOverride == lt
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "${lt.previewGlyph()}  ${lt.displayName()}",
+                                color = if (isCurrent) CadColors.AccentCyan else CadColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            if (isCurrent) {
+                                Icon(Icons.Default.Check, null, tint = CadColors.AccentCyan, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    },
+                    onClick = {
+                        showLtMenu = false
+                        onPickLinetype(lt)
+                    },
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun ToolbarIconBtn(
     icon: ImageVector,
-    contentDescription: String,
+    tooltip: String,
     enabled: Boolean = true,
     active: Boolean = false,
     tint: Color = CadColors.TextPrimary,
     onClick: () -> Unit,
 ) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(29.dp)
-            .clip(RoundedCornerShape(3.dp))
-            .background(if (active) CadColors.AccentCyan.copy(alpha = 0.22f) else Color.Transparent)
-            .border(
-                width = if (active) 1.dp else 0.dp,
-                color = if (active) CadColors.AccentCyan else Color.Transparent,
-                shape = RoundedCornerShape(3.dp),
-            )
-            .clickable(enabled = enabled, onClick = onClick),
+    HoverableToolButton(
+        tooltip = tooltip,
+        placement = TooltipPlacement.BELOW,
+        enabled = enabled,
+        active = active,
+        onClick = onClick,
+        modifier = Modifier.size(29.dp),
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = contentDescription,
+            contentDescription = tooltip,
             tint = when {
                 !enabled -> CadColors.Hairline
                 active -> CadColors.AccentCyan
@@ -251,36 +704,35 @@ private fun ToolbarIconBtn(
 private fun ToolbarLabelBtn(
     icon: ImageVector,
     label: String,
+    tooltip: String,
     active: Boolean,
     onClick: () -> Unit,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .height(27.dp)
-            .clip(RoundedCornerShape(3.dp))
-            .background(if (active) CadColors.AccentCyan.copy(alpha = 0.22f) else Color.Transparent)
-            .border(
-                width = if (active) 1.dp else 0.dp,
-                color = if (active) CadColors.AccentCyan else Color.Transparent,
-                shape = RoundedCornerShape(3.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 5.dp),
+    HoverableToolButton(
+        tooltip = tooltip,
+        placement = TooltipPlacement.BELOW,
+        active = active,
+        onClick = onClick,
+        modifier = Modifier.height(27.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (active) CadColors.AccentCyan else CadColors.TextPrimary,
-            modifier = Modifier.size(14.dp),
-        )
-        Spacer(Modifier.width(2.dp))
-        Text(
-            text = label,
-            color = if (active) CadColors.AccentCyan else CadColors.TextPrimary,
-            fontSize = 10.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = tooltip,
+                tint = if (active) CadColors.AccentCyan else CadColors.TextPrimary,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = label,
+                color = if (active) CadColors.AccentCyan else CadColors.TextPrimary,
+                fontSize = 10.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            )
+        }
     }
 }
 
@@ -299,39 +751,45 @@ private fun ToolbarDivider() {
 private fun PropertyControlChip(
     swatch: Color?,
     label: String,
+    tooltip: String,
     dimmed: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Row(
+    HoverableToolButton(
+        tooltip = tooltip,
+        placement = TooltipPlacement.BELOW,
+        dimmed = dimmed,
+        onClick = onClick,
         modifier = Modifier
             .height(24.dp)
-            .clip(RoundedCornerShape(3.dp))
             .background(CadColors.VoidBlack)
-            .border(1.dp, CadColors.Hairline, RoundedCornerShape(3.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .border(1.dp, CadColors.Hairline),
     ) {
-        if (swatch != null) {
-            Box(
-                modifier = Modifier
-                    .size(9.dp)
-                    .background(swatch)
-                    .border(0.75.dp, CadColors.Hairline),
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (swatch != null) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .background(swatch)
+                        .border(0.75.dp, CadColors.Hairline),
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                text = label,
+                color = CadColors.TextPrimary,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
             )
-            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                tint = CadColors.TextSecondary,
+                modifier = Modifier.size(14.dp),
+            )
         }
-        Text(
-            text = label,
-            color = if (dimmed) CadColors.TextSecondary.copy(alpha = 0.6f) else CadColors.TextPrimary,
-            fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace,
-        )
-        Icon(
-            Icons.Default.ArrowDropDown,
-            contentDescription = null,
-            tint = CadColors.TextSecondary.copy(alpha = if (dimmed) 0.45f else 0.9f),
-            modifier = Modifier.size(14.dp),
-        )
     }
 }

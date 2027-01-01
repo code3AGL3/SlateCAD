@@ -1,3 +1,4 @@
+use crate::block::BlockDefinition;
 use crate::entity::Entity2D;
 use crate::layer::Layer;
 
@@ -17,7 +18,16 @@ pub enum UndoCommand {
     },
     RemoveLayer {
         layer: Layer,
-        removed_entities: Vec<Entity2D>,
+        reassigned_entity_ids: Vec<u64>,
+        prev_active_layer_id: u32,
+    },
+    CreateBlock {
+        def: BlockDefinition,
+        removed_sources: Vec<Entity2D>,
+        added_ref: Option<Entity2D>,
+    },
+    DeleteBlock {
+        def: BlockDefinition,
     },
 }
 
