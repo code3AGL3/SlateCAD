@@ -5,4 +5,7 @@ cad_core/target
 app/build
 dist
 *.apk
+*.jks
+*.keystore
+local.properties
 app/src/main/jniLibs/arm64-v8a/libcad_core.so
