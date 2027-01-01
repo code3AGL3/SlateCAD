@@ -86,6 +86,8 @@ pub enum EntityGeometry {
         v_align: u8,
         /// Optional MTEXT wrap width in world units (0 = no wrap).
         wrap_width: f64,
+        /// Named text style referencing `CadDocument2D.text_styles`.
+        style_name: String,
     },
     Dimension {
         p1: Point2D,
@@ -101,6 +103,8 @@ pub enum EntityGeometry {
         block_cache: Option<DimensionBlockCache>,
         /// Present when this entity is an Angular Dimension (`DIMANGULAR` / `DAN`).
         angular: Option<AngularDimData>,
+        /// Named dimension style referencing `CadDocument2D.dim_styles`.
+        dim_style_name: String,
     },
     /// Infinite construction line (excluded from document_bounds / Zoom Extents).
     XLine {
@@ -659,6 +663,8 @@ pub struct EntityProperties {
     pub block_name: Option<String>,
     pub scale_x: Option<f64>,
     pub scale_y: Option<f64>,
+    pub text_style_name: Option<String>,
+    pub dim_style_name: Option<String>,
     pub grips: Vec<Point2D>,
 }
 
@@ -687,6 +693,8 @@ impl Entity2D {
                 block_name: None,
                 scale_x: None,
                 scale_y: None,
+                text_style_name: None,
+                dim_style_name: None,
                 grips: self.grips(),
             },
             EntityGeometry::Polyline { points, closed } => {
@@ -719,6 +727,8 @@ impl Entity2D {
                     block_name: None,
                     scale_x: None,
                     scale_y: None,
+                    text_style_name: None,
+                    dim_style_name: None,
                     grips: self.grips(),
                 }
             }
@@ -744,6 +754,8 @@ impl Entity2D {
                 block_name: None,
                 scale_x: None,
                 scale_y: None,
+                text_style_name: None,
+                dim_style_name: None,
                 grips: self.grips(),
             },
             EntityGeometry::Circle { center, radius } => EntityProperties {
@@ -768,6 +780,8 @@ impl Entity2D {
                 block_name: None,
                 scale_x: None,
                 scale_y: None,
+                text_style_name: None,
+                dim_style_name: None,
                 grips: self.grips(),
             },
             EntityGeometry::Arc {
@@ -799,6 +813,8 @@ impl Entity2D {
                     block_name: None,
                     scale_x: None,
                     scale_y: None,
+                    text_style_name: None,
+                    dim_style_name: None,
                     grips: self.grips(),
                 }
             }
@@ -807,6 +823,7 @@ impl Entity2D {
                 content,
                 height,
                 rotation_rad,
+                style_name,
                 ..
             } => EntityProperties {
                 id: self.id,
@@ -830,6 +847,8 @@ impl Entity2D {
                 block_name: None,
                 scale_x: None,
                 scale_y: None,
+                text_style_name: Some(style_name.clone()),
+                dim_style_name: None,
                 grips: self.grips(),
             },
             EntityGeometry::Dimension {
@@ -841,6 +860,7 @@ impl Entity2D {
                 text_height,
                 block_cache,
                 angular,
+                dim_style_name,
             } => {
                 if let Some(ang) = angular {
                     let comp = geometry::compute_angular_dim(
@@ -888,6 +908,8 @@ impl Entity2D {
                         block_name: None,
                         scale_x: None,
                         scale_y: None,
+                        text_style_name: None,
+                        dim_style_name: Some(dim_style_name.clone()),
                         grips: self.grips(),
                     }
                 } else {
@@ -925,6 +947,8 @@ impl Entity2D {
                         block_name: None,
                         scale_x: None,
                         scale_y: None,
+                        text_style_name: None,
+                        dim_style_name: Some(dim_style_name.clone()),
                         grips: self.grips(),
                     }
                 }
@@ -951,6 +975,8 @@ impl Entity2D {
                 block_name: None,
                 scale_x: None,
                 scale_y: None,
+                text_style_name: None,
+                dim_style_name: None,
                 grips: self.grips(),
             },
             EntityGeometry::Point { position } => EntityProperties {
@@ -975,6 +1001,8 @@ impl Entity2D {
                 block_name: None,
                 scale_x: None,
                 scale_y: None,
+                text_style_name: None,
+                dim_style_name: None,
                 grips: self.grips(),
             },
             EntityGeometry::Ellipse {
@@ -1008,6 +1036,8 @@ impl Entity2D {
                     block_name: None,
                     scale_x: None,
                     scale_y: None,
+                    text_style_name: None,
+                    dim_style_name: None,
                     grips: self.grips(),
                 }
             }
@@ -1039,6 +1069,8 @@ impl Entity2D {
                     block_name: None,
                     scale_x: None,
                     scale_y: None,
+                    text_style_name: None,
+                    dim_style_name: None,
                     grips: self.grips(),
                 }
             }
@@ -1076,6 +1108,8 @@ impl Entity2D {
                     block_name: None,
                     scale_x: None,
                     scale_y: None,
+                    text_style_name: None,
+                    dim_style_name: None,
                     grips: self.grips(),
                 }
             }
@@ -1107,6 +1141,8 @@ impl Entity2D {
                 block_name: Some(block_name.clone()),
                 scale_x: Some(*scale_x),
                 scale_y: Some(*scale_y),
+                text_style_name: None,
+                dim_style_name: None,
                 grips: self.grips(),
             },
         };

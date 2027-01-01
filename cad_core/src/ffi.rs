@@ -82,6 +82,58 @@ impl CadEngine {
         self.doc.lock().unwrap().dim_ext_offset
     }
 
+    // ---- Text Styles (STYLE / ST) ----
+
+    pub fn list_text_styles(&self) -> Vec<crate::styles::CadTextStyle> {
+        self.doc.lock().unwrap().list_text_styles()
+    }
+
+    pub fn get_active_text_style(&self) -> String {
+        self.doc.lock().unwrap().get_active_text_style()
+    }
+
+    pub fn set_active_text_style(&self, name: String) -> Result<(), CadError> {
+        self.doc.lock().unwrap().set_active_text_style(name)
+    }
+
+    pub fn upsert_text_style(&self, style: crate::styles::CadTextStyle) -> Result<(), CadError> {
+        self.doc.lock().unwrap().upsert_text_style(style)
+    }
+
+    pub fn delete_text_style(&self, name: String) -> Result<u32, CadError> {
+        self.doc.lock().unwrap().delete_text_style(name)
+    }
+
+    pub fn set_entity_text_style(&self, entity_id: u64, style_name: String) -> Result<(), CadError> {
+        self.doc.lock().unwrap().set_entity_text_style(entity_id, style_name)
+    }
+
+    // ---- Dimension Styles (DIMSTYLE / D) ----
+
+    pub fn list_dim_styles(&self) -> Vec<crate::styles::CadDimStyle> {
+        self.doc.lock().unwrap().list_dim_styles()
+    }
+
+    pub fn get_active_dim_style(&self) -> String {
+        self.doc.lock().unwrap().get_active_dim_style()
+    }
+
+    pub fn set_active_dim_style(&self, name: String) -> Result<(), CadError> {
+        self.doc.lock().unwrap().set_active_dim_style(name)
+    }
+
+    pub fn upsert_dim_style(&self, style: crate::styles::CadDimStyle) -> Result<(), CadError> {
+        self.doc.lock().unwrap().upsert_dim_style(style)
+    }
+
+    pub fn delete_dim_style(&self, name: String) -> Result<u32, CadError> {
+        self.doc.lock().unwrap().delete_dim_style(name)
+    }
+
+    pub fn set_entity_dim_style(&self, entity_id: u64, style_name: String) -> Result<(), CadError> {
+        self.doc.lock().unwrap().set_entity_dim_style(entity_id, style_name)
+    }
+
     pub fn apply_ortho_point(&self, base: Point2D, cursor: Point2D) -> Point2D {
         if self.doc.lock().unwrap().ortho_enabled {
             geometry::apply_ortho(base, cursor)

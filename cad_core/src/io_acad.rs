@@ -10,7 +10,7 @@ use acadrust::entities::{
     PolylineEdge, Spline as AcadSpline, TextHorizontalAlignment, TextVerticalAlignment,
     XLine as AcadXLine,
 };
-use acadrust::tables::{BlockRecord, LineType, LineTypeElement};
+use acadrust::tables::{BlockRecord, DimStyle as AcadDimStyle, LineType, LineTypeElement, TextStyle as AcadTextStyle};
 use acadrust::{
     Arc as AcadArc, CadDocument, Circle as AcadCircle, Color, DwgReader, DwgWriter, DxfReader,
     DxfReaderConfiguration, DxfVersion, DxfWriter, EntityType, Layer as AcadLayer, Line as AcadLine,
@@ -24,6 +24,7 @@ use crate::entity::{
 use crate::geometry;
 use crate::hatch::HatchPattern;
 use crate::layer::{Layer, LineTypeKind};
+use crate::styles::{self, CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical};
 use crate::mtext;
 use crate::types::{CadError, CadFileVersion, Point2D};
 
@@ -109,6 +110,8 @@ pub fn read_cad_file(
         Vec<Layer>,
         Vec<Entity2D>,
         BTreeMap<String, BlockDefinition>,
+        BTreeMap<String, CadTextStyle>,
+        BTreeMap<String, CadDimStyle>,
         FileIoSummary,
         ImportedDimDefaults,
     ),
@@ -331,6 +334,7 @@ pub fn read_cad_file(
                                 h_align,
                                 v_align,
                                 wrap_width,
+                                ..
                             } => {
                                 // Keep strictly ONE label from the *D... block to prevent duplicates.
                                 if cached_label.is_none() {
@@ -392,6 +396,7 @@ pub fn read_cad_file(
                         text_height: eff_h,
                         block_cache,
                         angular: None,
+                        dim_style_name: if da.base.style_name.trim().is_empty() { "Standard".to_string() } else { da.base.style_name.trim().to_string() },
                     })
                 }
                 AcadDimension::Linear(dl) => {
@@ -422,6 +427,7 @@ pub fn read_cad_file(
                         text_height: eff_h,
                         block_cache,
                         angular: None,
+                        dim_style_name: if dl.base.style_name.trim().is_empty() { "Standard".to_string() } else { dl.base.style_name.trim().to_string() },
                     })
                 }
                 AcadDimension::Angular2Ln(da2) => {
@@ -468,6 +474,7 @@ pub fn read_cad_file(
                             arc_point: arc_pt,
                             two_line: true,
                         }),
+                        dim_style_name: if da2.base.style_name.trim().is_empty() { "Standard".to_string() } else { da2.base.style_name.trim().to_string() },
                     })
                 }
                 AcadDimension::Angular3Pt(da3) => {
@@ -508,6 +515,7 @@ pub fn read_cad_file(
                             arc_point: arc_pt,
                             two_line: false,
                         }),
+                        dim_style_name: if da3.base.style_name.trim().is_empty() { "Standard".to_string() } else { da3.base.style_name.trim().to_string() },
                     })
                 }
                 _ => {
@@ -535,6 +543,7 @@ pub fn read_cad_file(
                             text_height: eff_h,
                             block_cache: Some(cache),
                             angular: None,
+                            dim_style_name: if base.style_name.trim().is_empty() { "Standard".to_string() } else { base.style_name.trim().to_string() },
                         })
                     } else {
                         skipped += 1;
@@ -639,6 +648,84 @@ pub fn read_cad_file(
     }
 
     let dim_defaults = compute_imported_dim_defaults(&doc, &entities);
+    let mut text_styles = styles::seed_default_text_styles();
+    for ts in doc.text_styles.iter() {
+        let name = ts.name.trim();
+        if name.is_empty() { continue; }
+        let raw_font = if !ts.true_type_font.trim().is_empty() {
+            ts.true_type_font.trim()
+        } else if !ts.font_file.trim().is_empty() {
+            ts.font_file.trim()
+        } else {
+            "OSIFont"
+        };
+        let is_bold = (ts.true_type_font_flags & 0x02000000) != 0;
+        let is_italic = (ts.true_type_font_flags & 0x01000000) != 0;
+        text_styles.insert(name.to_string(), CadTextStyle {
+            name: name.to_string(),
+            font_name: raw_font.to_string(),
+            is_bold,
+            is_italic,
+            fixed_height: if ts.height.is_finite() && ts.height >= 0.0 { ts.height } else { 0.0 },
+            width_factor: if ts.width_factor.is_finite() && ts.width_factor > 0.05 { ts.width_factor } else { 1.0 },
+            oblique_angle_deg: if ts.oblique_angle.is_finite() { ts.oblique_angle.to_degrees() } else { 0.0 },
+        });
+    }
+    let mut dim_styles = styles::seed_default_dim_styles();
+    for ds in doc.dim_styles.iter() {
+        let name = ds.name.trim();
+        if name.is_empty() { continue; }
+        let (prefix, suffix) = styles::parse_dimpost(&ds.dimpost);
+        let arrow_type = if ds.dimtsz > 0.0 || ds.dimblk_name.to_lowercase().contains("arch") || ds.dimblk_name.to_lowercase().contains("tick") {
+            DimArrowType::ArchitecturalTick
+        } else if ds.dimblk_name.to_lowercase().contains("open") {
+            DimArrowType::Open30
+        } else if ds.dimblk_name.to_lowercase().contains("dot") {
+            DimArrowType::Dot
+        } else if ds.dimblk_name.to_lowercase().contains("none") {
+            DimArrowType::None
+        } else {
+            DimArrowType::ClosedFilled
+        };
+        let dim_line_color = ds.dimclrd_true_color.map(|c| acad_color_to_argb(c, 0xFFFFFFFF)).or_else(|| {
+            if ds.dimclrd > 0 && ds.dimclrd < 256 { Some(acad_color_to_argb(Color::Index(ds.dimclrd as u8), 0xFFFFFFFF)) } else { None }
+        });
+        let ext_line_color = ds.dimclre_true_color.map(|c| acad_color_to_argb(c, 0xFFFFFFFF)).or_else(|| {
+            if ds.dimclre > 0 && ds.dimclre < 256 { Some(acad_color_to_argb(Color::Index(ds.dimclre as u8), 0xFFFFFFFF)) } else { None }
+        });
+        let text_color = ds.dimclrt_true_color.map(|c| acad_color_to_argb(c, 0xFFFFFFFF)).or_else(|| {
+            if ds.dimclrt > 0 && ds.dimclrt < 256 { Some(acad_color_to_argb(Color::Index(ds.dimclrt as u8), 0xFFFFFFFF)) } else { None }
+        });
+        let ts_name = if !ds.dimtxsty.trim().is_empty() && text_styles.contains_key(ds.dimtxsty.trim()) {
+            ds.dimtxsty.trim().to_string()
+        } else {
+            "Standard".to_string()
+        };
+        dim_styles.insert(name.to_string(), CadDimStyle {
+            name: name.to_string(),
+            dim_line_color,
+            ext_line_color,
+            ext_line_extend: if ds.dimexe.is_finite() && ds.dimexe >= 0.0 { ds.dimexe } else { 0.625 },
+            ext_line_offset: if ds.dimexo.is_finite() && ds.dimexo >= 0.0 { ds.dimexo } else { 0.625 },
+            suppress_ext_1: ds.dimse1,
+            suppress_ext_2: ds.dimse2,
+            arrow_type,
+            arrow_size: if ds.dimasz.is_finite() && ds.dimasz >= 0.0 { ds.dimasz } else { 1.25 },
+            text_style: ts_name,
+            text_color,
+            text_height: if ds.dimtxt.is_finite() && ds.dimtxt > 0.0 { ds.dimtxt } else { 2.5 },
+            text_placement_v: if ds.dimtad == 0 { DimTextVertical::Centered } else { DimTextVertical::Above },
+            text_aligned: !ds.dimtih,
+            text_gap: if ds.dimgap.is_finite() && ds.dimgap >= 0.0 { ds.dimgap } else { 0.625 },
+            overall_scale: if ds.dimscale.is_finite() && ds.dimscale > 0.0001 { ds.dimscale } else { 1.0 },
+            precision: ds.dimdec.clamp(0, 4) as u8,
+            prefix,
+            suffix,
+            scale_factor: if ds.dimlfac.is_finite() && ds.dimlfac.abs() > 1e-6 { ds.dimlfac } else { 1.0 },
+            suppress_trailing_zeros: (ds.dimzin & 8) != 0,
+            angular_precision: ds.dimadec.clamp(0, 4) as u8,
+        });
+    }
 
     let summary = FileIoSummary {
         path: path.to_string(),
@@ -648,7 +735,7 @@ pub fn read_cad_file(
         warnings,
     };
 
-    Ok((layers, entities, blocks, summary, dim_defaults))
+    Ok((layers, entities, blocks, text_styles, dim_styles, summary, dim_defaults))
 }
 
 fn compute_imported_dim_defaults(doc: &CadDocument, entities: &[Entity2D]) -> ImportedDimDefaults {
@@ -1064,6 +1151,7 @@ fn convert_basic_entity<'a>(
                     h_align,
                     v_align,
                     wrap_width: 0.0,
+                    style_name: if t.style.trim().is_empty() { "Standard".to_string() } else { t.style.trim().to_string() },
                 },
             ))
         }
@@ -1116,6 +1204,7 @@ fn convert_basic_entity<'a>(
                     h_align,
                     v_align,
                     wrap_width: wrap_w,
+                    style_name: if m.style.trim().is_empty() { "Standard".to_string() } else { m.style.trim().to_string() },
                 },
             ))
         }
@@ -1511,6 +1600,8 @@ pub fn write_cad_file(
     layers: &[Layer],
     entities: &[Entity2D],
     blocks: &BTreeMap<String, BlockDefinition>,
+    text_styles: &BTreeMap<String, CadTextStyle>,
+    dim_styles: &BTreeMap<String, CadDimStyle>,
     version: CadFileVersion,
     force_dxf: bool,
 ) -> Result<FileIoSummary, CadError> {
@@ -1519,6 +1610,90 @@ pub fn write_cad_file(
 
     // Ensure standard CAD linetypes exist in the document table before assigning them to layers.
     register_standard_linetypes(&mut doc);
+
+    // Export TextStyles and record their handles so DimStyles can link via DIMTXSTY (group 340).
+    let mut text_style_handles: HashMap<String, acadrust::Handle> = HashMap::new();
+    for ts in text_styles.values() {
+        let mut flags = 34i32;
+        if ts.is_bold { flags |= 0x02000000; }
+        if ts.is_italic { flags |= 0x01000000; }
+        if let Some(existing) = doc.text_styles.get_mut(&ts.name) {
+            existing.true_type_font = ts.font_name.clone();
+            existing.font_file = ts.font_name.clone();
+            existing.true_type_font_flags = flags;
+            existing.height = ts.fixed_height;
+            existing.width_factor = ts.width_factor;
+            existing.oblique_angle = ts.oblique_angle_deg.to_radians();
+            text_style_handles.insert(ts.name.clone(), existing.handle);
+        } else {
+            let mut ats = AcadTextStyle::new(ts.name.clone());
+            ats.handle = doc.allocate_handle();
+            ats.true_type_font = ts.font_name.clone();
+            ats.font_file = ts.font_name.clone();
+            ats.true_type_font_flags = flags;
+            ats.height = ts.fixed_height;
+            ats.width_factor = ts.width_factor;
+            ats.oblique_angle = ts.oblique_angle_deg.to_radians();
+            let h = ats.handle;
+            let _ = doc.text_styles.add(ats);
+            text_style_handles.insert(ts.name.clone(), h);
+        }
+    }
+
+    // Export DimStyles
+    for ds in dim_styles.values() {
+        let ts_handle = text_style_handles
+            .get(&ds.text_style)
+            .copied()
+            .or_else(|| text_style_handles.get("Standard").copied());
+        let apply_ds = |ads: &mut AcadDimStyle| {
+            ads.dimexe = ds.ext_line_extend;
+            ads.dimexo = ds.ext_line_offset;
+            ads.dimse1 = ds.suppress_ext_1;
+            ads.dimse2 = ds.suppress_ext_2;
+            ads.dimasz = ds.arrow_size;
+            ads.dimtsz = if ds.arrow_type == DimArrowType::ArchitecturalTick { ds.arrow_size } else { 0.0 };
+            ads.dimblk_name = match ds.arrow_type {
+                DimArrowType::ClosedFilled => String::new(),
+                DimArrowType::ArchitecturalTick => "_ARCHTICK".to_string(),
+                DimArrowType::Open30 => "_OPEN30".to_string(),
+                DimArrowType::Dot => "_DOT".to_string(),
+                DimArrowType::None => "_NONE".to_string(),
+            };
+            ads.dimtxsty = ds.text_style.clone();
+            if let Some(h) = ts_handle {
+                ads.dimtxsty_handle = h;
+            }
+            ads.dimtxt = ds.text_height;
+            ads.dimtad = if ds.text_placement_v == DimTextVertical::Centered { 0 } else { 1 };
+            ads.dimtih = !ds.text_aligned;
+            ads.dimtoh = !ds.text_aligned;
+            ads.dimgap = ds.text_gap;
+            ads.dimscale = ds.overall_scale;
+            ads.dimdec = ds.precision as i16;
+            ads.dimpost = styles::format_dimpost(&ds.prefix, &ds.suffix);
+            ads.dimlfac = ds.scale_factor;
+            ads.dimzin = if ds.suppress_trailing_zeros { 8 } else { 0 };
+            ads.dimadec = ds.angular_precision as i16;
+            if let Some(c) = ds.dim_line_color {
+                ads.dimclrd_true_color = Some(argb_to_acad_color(c));
+            }
+            if let Some(c) = ds.ext_line_color {
+                ads.dimclre_true_color = Some(argb_to_acad_color(c));
+            }
+            if let Some(c) = ds.text_color {
+                ads.dimclrt_true_color = Some(argb_to_acad_color(c));
+            }
+        };
+        if let Some(existing) = doc.dim_styles.get_mut(&ds.name) {
+            apply_ds(existing);
+        } else {
+            let mut ads = AcadDimStyle::new(ds.name.clone());
+            ads.handle = doc.allocate_handle();
+            apply_ds(&mut ads);
+            let _ = doc.dim_styles.add(ads);
+        }
+    }
 
     let mut layer_id_to_name: HashMap<u32, String> = HashMap::new();
     for l in layers {
@@ -1690,6 +1865,7 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
             content,
             height,
             rotation_rad,
+            style_name,
             ..
         } => {
             let mut t = AcadText::new();
@@ -1697,6 +1873,7 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
             t.value = content.clone();
             t.height = *height;
             t.rotation = *rotation_rad;
+            t.style = style_name.clone();
             apply_common(&mut t.common, e);
             EntityType::Text(t)
         }
@@ -1708,6 +1885,7 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
             text_override,
             text_height,
             angular,
+            dim_style_name,
             ..
         } => {
             if let Some(ang) = angular {
@@ -1733,6 +1911,7 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
                         d.base.actual_measurement = c.sweep_angle;
                     }
                     d.base.user_text = text_override.clone();
+                    d.base.style_name = dim_style_name.clone();
                     apply_common(&mut d.base.common, e);
                     EntityType::Dimension(Box::new(AcadDimension::Angular2Ln(d)))
                 } else {
@@ -1742,6 +1921,7 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
                         d.base.actual_measurement = c.sweep_angle;
                     }
                     d.base.user_text = text_override.clone();
+                    d.base.style_name = dim_style_name.clone();
                     apply_common(&mut d.base.common, e);
                     EntityType::Dimension(Box::new(AcadDimension::Angular3Pt(d)))
                 }
@@ -1752,6 +1932,7 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
                 );
                 d.definition_point = Vector3::new(dim_line_point.x, dim_line_point.y, 0.0);
                 d.base.user_text = text_override.clone();
+                    d.base.style_name = dim_style_name.clone();
                 apply_common(&mut d.base.common, e);
                 EntityType::Dimension(Box::new(AcadDimension::Aligned(d)))
             } else {
@@ -1761,6 +1942,7 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
                 );
                 d.definition_point = Vector3::new(dim_line_point.x, dim_line_point.y, 0.0);
                 d.base.user_text = text_override.clone();
+                    d.base.style_name = dim_style_name.clone();
                 apply_common(&mut d.base.common, e);
                 EntityType::Dimension(Box::new(AcadDimension::Linear(d)))
             }

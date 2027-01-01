@@ -6,6 +6,19 @@ import com.s25cad.core.HatchPattern
 import com.s25cad.core.HatchPreview
 import com.s25cad.core.Point2D
 
+/** Acquired OTRACK reference point along with normalized [0, π) tangent angles of attached segments. */
+data class AcquiredOtrackPoint(
+    val point: Point2D,
+    val anglesRad: List<Double> = emptyList(),
+)
+
+/** Active OTRACK alignment ray with human-readable badge (e.g. "Ext: 33.9°", "Perp: 123.9°", "Par: 33.9°"). */
+data class ActiveTrackRay(
+    val origin: Point2D,
+    val end: Point2D,
+    val label: String = "",
+)
+
 enum class AngularDimMode(val shortLabel: String) {
     SELECT_ENTITIES("Line/Arc"),
     THREE_POINT("3-Point"),

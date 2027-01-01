@@ -79,6 +79,8 @@ fun ClassicTitleAndMenuBar(
     onSelectTool: (DraftingTool) -> Unit,
     onOpenBlockDialog: (com.s25cad.state.BlockDialogTab) -> Unit = {},
     onOpenLayers: () -> Unit,
+    onOpenTextStyles: () -> Unit = {},
+    onOpenDimStyles: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onComingSoon: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -185,6 +187,8 @@ fun ClassicTitleAndMenuBar(
                                 onSelectTool = onSelectTool,
                                 onOpenBlockDialog = onOpenBlockDialog,
                                 onOpenLayers = onOpenLayers,
+                                onOpenTextStyles = onOpenTextStyles,
+                                onOpenDimStyles = onOpenDimStyles,
                                 onOpenSettings = onOpenSettings,
                                 onComingSoon = onComingSoon,
                             )
@@ -262,6 +266,8 @@ private fun buildMenuActions(
     onSelectTool: (DraftingTool) -> Unit,
     onOpenBlockDialog: (com.s25cad.state.BlockDialogTab) -> Unit,
     onOpenLayers: () -> Unit,
+    onOpenTextStyles: () -> Unit,
+    onOpenDimStyles: () -> Unit,
     onOpenSettings: () -> Unit,
     onComingSoon: (String) -> Unit,
 ): List<MenuAction> = when (menuName) {
@@ -288,8 +294,8 @@ private fun buildMenuActions(
     )
     "Format" -> listOf(
         MenuAction("Layers...", onClick = onOpenLayers),
+        MenuAction("Text Style... (ST)", onClick = onOpenTextStyles),
         MenuAction("Units & Drafting Settings...", onClick = onOpenSettings),
-        MenuAction("Text Style", onClick = { onComingSoon("Text Style") }),
     )
     "Tools" -> listOf(
         MenuAction("Ortho Mode: ${if (orthoEnabled) "ON" else "OFF"}", onClick = onToggleOrtho),
@@ -317,6 +323,7 @@ private fun buildMenuActions(
         MenuAction("Linear Dimension", onClick = { onSelectTool(DraftingTool.DIM_LINEAR) }),
         MenuAction("Aligned Dimension", onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) }),
         MenuAction("Angular (DAN)", onClick = { onSelectTool(DraftingTool.DIM_ANGULAR) }),
+        MenuAction("Dimension Style... (D)", onClick = onOpenDimStyles),
         MenuAction("Radius / Diameter", onClick = { onComingSoon("Radial Dimension") }),
     )
     "Modify" -> listOf(

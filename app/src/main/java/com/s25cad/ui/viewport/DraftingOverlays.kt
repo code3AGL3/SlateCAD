@@ -735,28 +735,47 @@ object DraftingOverlays {
         nc.drawText(label, bx + padX, by + 24f, polarBadgeTextPaint)
     }
 
-    /** Render OTRACK acquired point `+` markers, dashed green alignment rays, and ray-intersection `X` glyph. */
+    /** Render OTRACK acquired point `+` markers, dashed green alignment rays with labels, and ray-intersection `X` glyph. */
     fun DrawScope.drawOtrackOverlay(
         vp: ViewportTransform,
-        acquiredPoints: List<Point2D>,
-        activeRays: List<Pair<Point2D, Point2D>>,
+        acquiredPoints: List<com.s25cad.state.AcquiredOtrackPoint>,
+        activeRays: List<com.s25cad.state.ActiveTrackRay>,
         intersection: Point2D?,
+        intersectionLabel: String? = null,
     ) {
         val half = 7.dp.toPx()
-        for (pt in acquiredPoints) {
-            val sx = vp.worldToScreenX(pt.x)
-            val sy = vp.worldToScreenY(pt.y)
+        val nc = drawContext.canvas.nativeCanvas
+        for (ap in acquiredPoints) {
+            val sx = vp.worldToScreenX(ap.point.x)
+            val sy = vp.worldToScreenY(ap.point.y)
             drawLine(trackingGreen, Offset(sx - half, sy), Offset(sx + half, sy), strokeWidth = 2.0f)
             drawLine(trackingGreen, Offset(sx, sy - half), Offset(sx, sy + half), strokeWidth = 2.0f)
         }
-        for ((a, b) in activeRays) {
+        for (ray in activeRays) {
+            val ax = vp.worldToScreenX(ray.origin.x)
+            val ay = vp.worldToScreenY(ray.origin.y)
+            val bx = vp.worldToScreenX(ray.end.x)
+            val by = vp.worldToScreenY(ray.end.y)
             drawLine(
                 color = trackingGreen.copy(alpha = 0.85f),
-                start = Offset(vp.worldToScreenX(a.x), vp.worldToScreenY(a.y)),
-                end = Offset(vp.worldToScreenX(b.x), vp.worldToScreenY(b.y)),
+                start = Offset(ax, ay),
+                end = Offset(bx, by),
                 strokeWidth = 1.6f,
                 pathEffect = dashedEffect,
             )
+            if (ray.label.isNotEmpty() && intersection == null) {
+                val mx = (ax + bx) * 0.5f
+                val my = (ay + by) * 0.5f
+                val tw = polarBadgeTextPaint.measureText(ray.label)
+                val padX = 10f
+                val bh = 30f
+                val bw = tw + padX * 2f
+                val rx = (mx + 12f).coerceIn(8f, (size.width - bw - 8f).coerceAtLeast(8f))
+                val ry = (my - bh - 8f).coerceIn(8f, (size.height - bh - 8f).coerceAtLeast(8f))
+                nc.drawRoundRect(rx, ry, rx + bw, ry + bh, 6f, 6f, polarBadgeBgPaint)
+                nc.drawRoundRect(rx, ry, rx + bw, ry + bh, 6f, 6f, polarBadgeBorderPaint)
+                nc.drawText(ray.label, rx + padX, ry + 21f, polarBadgeTextPaint)
+            }
         }
         if (intersection != null) {
             val ix = vp.worldToScreenX(intersection.x)
@@ -764,6 +783,17 @@ object DraftingOverlays {
             val xr = 9.dp.toPx()
             drawLine(trackingGreen, Offset(ix - xr, iy - xr), Offset(ix + xr, iy + xr), strokeWidth = 2.5f)
             drawLine(trackingGreen, Offset(ix + xr, iy - xr), Offset(ix - xr, iy + xr), strokeWidth = 2.5f)
+            if (!intersectionLabel.isNullOrEmpty()) {
+                val tw = polarBadgeTextPaint.measureText(intersectionLabel)
+                val padX = 10f
+                val bh = 30f
+                val bw = tw + padX * 2f
+                val rx = (ix + 16f).coerceIn(8f, (size.width - bw - 8f).coerceAtLeast(8f))
+                val ry = (iy - bh - 12f).coerceIn(8f, (size.height - bh - 8f).coerceAtLeast(8f))
+                nc.drawRoundRect(rx, ry, rx + bw, ry + bh, 6f, 6f, polarBadgeBgPaint)
+                nc.drawRoundRect(rx, ry, rx + bw, ry + bh, 6f, 6f, polarBadgeBorderPaint)
+                nc.drawText(intersectionLabel, rx + padX, ry + 21f, polarBadgeTextPaint)
+            }
         }
     }
 

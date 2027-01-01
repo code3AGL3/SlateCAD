@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.s25cad.core.CadDimStyle
+import com.s25cad.core.CadTextStyle
 import com.s25cad.core.EntityProperties
 import com.s25cad.core.HatchPattern
 import com.s25cad.core.Layer
@@ -55,8 +57,12 @@ private val LineWeights = StandardLineweightsMm
 fun PropertiesSheet(
     props: EntityProperties,
     layers: List<Layer>,
+    textStyles: List<CadTextStyle> = emptyList(),
+    dimStyles: List<CadDimStyle> = emptyList(),
     onUpdateStyle: (ULong, UInt, UInt?, Float?, LineTypeKind?) -> Unit,
     onUpdateGeometry: (ULong, Point2D, Point2D?, Double?, String?, Double?) -> Unit,
+    onSetTextStyle: (ULong, String) -> Unit = { _, _ -> },
+    onSetDimStyle: (ULong, String) -> Unit = { _, _ -> },
     onUpdateHatch: (ULong, HatchPattern, Double, Double) -> Unit = { _, _, _, _ -> },
     onUpdateBlock: (ULong, Point2D, Double, Double, Double) -> Unit = { _, _, _, _, _ -> },
     onExplode: (ULong) -> Unit = {},
@@ -275,6 +281,40 @@ fun PropertiesSheet(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            if (isText && textStyles.isNotEmpty()) {
+                val curStyle = props.textStyleName ?: "Standard"
+                Text("Text Style", color = CadColors.TextSecondary, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    textStyles.forEach { st ->
+                        FilterChip(
+                            selected = st.name == curStyle,
+                            onClick = { onSetTextStyle(props.id, st.name) },
+                            label = { Text(st.name, fontSize = 11.sp) },
+                        )
+                    }
+                }
+            }
+
+            if (isDimension && dimStyles.isNotEmpty()) {
+                val curDimStyle = props.dimStyleName ?: "Standard"
+                Text("Dimension Style", color = CadColors.TextSecondary, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    dimStyles.forEach { ds ->
+                        FilterChip(
+                            selected = ds.name == curDimStyle,
+                            onClick = { onSetDimStyle(props.id, ds.name) },
+                            label = { Text(ds.name, fontSize = 11.sp) },
                         )
                     }
                 }

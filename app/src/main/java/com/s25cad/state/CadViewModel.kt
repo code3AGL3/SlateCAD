@@ -8,9 +8,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.s25cad.core.BlockCreateMode
 import com.s25cad.core.BlockSummary
+import com.s25cad.core.CadDimStyle
 import com.s25cad.core.CadEngine
 import com.s25cad.core.CadException
 import com.s25cad.core.CadFileVersion
+import com.s25cad.core.CadTextStyle
 import com.s25cad.core.DocumentStats
 import com.s25cad.core.EntityProperties
 import com.s25cad.core.HatchBoundary
@@ -63,6 +65,10 @@ data class CadUiState(
     ),
     val layers: List<Layer> = emptyList(),
     val blocks: List<BlockSummary> = emptyList(),
+    val textStyles: List<CadTextStyle> = emptyList(),
+    val activeTextStyle: String = "Standard",
+    val dimStyles: List<CadDimStyle> = emptyList(),
+    val activeDimStyle: String = "Standard",
     val command: ActiveCommandState = ActiveCommandState(),
     val activeSnap: SnapResult? = null,
     val selectedProps: EntityProperties? = null,
@@ -72,6 +78,8 @@ data class CadUiState(
     val showLayersSheet: Boolean = false,
     val showPropertiesSheet: Boolean = false,
     val showSettingsDialog: Boolean = false,
+    val showTextStyleDialog: Boolean = false,
+    val showDimStyleDialog: Boolean = false,
     val showHatchDialog: Boolean = false,
     val isHatchPreviewMode: Boolean = false,
     val showBlockDialog: Boolean = false,
@@ -100,9 +108,10 @@ data class CadUiState(
     val dynInputEnabled: Boolean = true,
     val showLineweights: Boolean = false,
     val polarSnapAngleDeg: Double? = null,
-    val acquiredSnapPoints: List<Point2D> = emptyList(),
-    val activeTrackRays: List<Pair<Point2D, Point2D>> = emptyList(),
+    val acquiredSnapPoints: List<AcquiredOtrackPoint> = emptyList(),
+    val activeTrackRays: List<ActiveTrackRay> = emptyList(),
     val otrackIntersection: Point2D? = null,
+    val otrackIntersectionLabel: String? = null,
     val fingerDrawEnabled: Boolean = false,
     val hoverWorldCoords: Point2D? = null,
     val commandPromptHistory: String = "Command:",
@@ -294,16 +303,16 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Ring-buffer acquisition of up to 4 OSNAP tracking points; re-hovering an acquired point removes it. */
-    fun acquireOtrackPoint(pt: Point2D) {
+    /** Ring-buffer acquisition of up to 4 OSNAP tracking points (with segment tangent angles); re-hovering removes it. */
+    fun acquireOtrackPoint(pt: Point2D, anglesRad: List<Double> = emptyList()) {
         val state = _uiState.value
         if (!state.otrackEnabled || !state.stats.osnapEnabled) return
         val tol = (8.0 * state.viewport.worldPerPx).coerceAtLeast(1e-4)
-        val existingIdx = state.acquiredSnapPoints.indexOfFirst { hypot(it.x - pt.x, it.y - pt.y) <= tol }
+        val existingIdx = state.acquiredSnapPoints.indexOfFirst { hypot(it.point.x - pt.x, it.point.y - pt.y) <= tol }
         val next = if (existingIdx >= 0) {
             state.acquiredSnapPoints.toMutableList().apply { removeAt(existingIdx) }
         } else {
-            (state.acquiredSnapPoints + pt).takeLast(4)
+            (state.acquiredSnapPoints + AcquiredOtrackPoint(pt, anglesRad)).takeLast(4)
         }
         _uiState.update { it.copy(acquiredSnapPoints = next) }
     }
@@ -318,6 +327,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 acquiredSnapPoints = emptyList(),
                 activeTrackRays = emptyList(),
                 otrackIntersection = null,
+                otrackIntersectionLabel = null,
                 selectedProps = null,
                 showPropertiesSheet = false,
                 showHatchDialog = false,
@@ -433,46 +443,93 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         var pt = snap?.point ?: rawWorld
         val base = state.command.basePoint
         var polarAngle: Double? = null
-        var trackRays: List<Pair<Point2D, Point2D>> = emptyList()
+        var trackRays: List<ActiveTrackRay> = emptyList()
         var trackIntersection: Point2D? = null
+        var trackIntersectionLabel: String? = null
 
         if (snap == null) {
-            // 1. OTRACK alignment rays & ray-intersection snapping (~12.dp screen aperture)
+            // 1. OTRACK alignment rays (Ortho/Polar + exact off-angle Extension, Perpendicular & Parallel)
+            //    and ray-ray intersection snapping (~12.dp screen aperture)
             if (state.otrackEnabled && state.stats.osnapEnabled && state.acquiredSnapPoints.isNotEmpty()) {
                 val trackTol = (12.0 * getApplication<Application>().resources.displayMetrics.density) * state.viewport.worldPerPx
-                val candidateAngles = if (state.polarEnabled) {
+                val globalAngles = if (state.polarEnabled) {
                     val inc = state.polarIncrementDeg.coerceIn(5.0, 90.0)
-                    generateSequence(0.0) { it + inc }.takeWhile { it < 180.0 }.toList()
+                    generateSequence(0.0) { it + inc }.takeWhile { it < 180.0 }.map { it to "Polar" }.toList()
                 } else {
-                    listOf(0.0, 90.0)
-                }
-                data class HitRay(val origin: Point2D, val angleDeg: Double, val proj: Point2D, val dist: Double)
-                val hits = mutableListOf<HitRay>()
-                for (ap in state.acquiredSnapPoints) {
-                    var bestForPt: HitRay? = null
-                    for (deg in candidateAngles) {
-                        val rad = deg * PI / 180.0
-                        val ux = cos(rad)
-                        val uy = sin(rad)
-                        val dx = rawWorld.x - ap.x
-                        val dy = rawWorld.y - ap.y
-                        val t = dx * ux + dy * uy
-                        val px = ap.x + t * ux
-                        val py = ap.y + t * uy
-                        val d = hypot(rawWorld.x - px, rawWorld.y - py)
-                        if (d <= trackTol && (bestForPt == null || d < bestForPt.dist)) {
-                            bestForPt = HitRay(ap, deg, Point2D(px, py), d)
-                        }
-                    }
-                    if (bestForPt != null) hits.add(bestForPt)
+                    listOf(0.0 to "Ortho", 90.0 to "Ortho")
                 }
 
-                // Prefer intersection of two non-parallel rays from distinct acquired points
-                var bestInter: Pair<Point2D, List<Pair<Point2D, Point2D>>>? = null
+                data class CandidateRay(
+                    val originId: Int,
+                    val origin: Point2D,
+                    val angleDeg: Double,
+                    val kind: String,
+                    val label: String,
+                    val proj: Point2D,
+                    val dist: Double,
+                )
+
+                fun normDeg180(deg: Double): Double {
+                    var d = deg % 180.0
+                    if (d < 0.0) d += 180.0
+                    if (d >= 180.0 - 1e-6) d = 0.0
+                    return d
+                }
+
+                val hits = mutableListOf<CandidateRay>()
+                fun testRay(originId: Int, origin: Point2D, angleDegRaw: Double, kind: String, label: String) {
+                    val angleDeg = normDeg180(angleDegRaw)
+                    val rad = angleDeg * PI / 180.0
+                    val ux = cos(rad)
+                    val uy = sin(rad)
+                    val dx = rawWorld.x - origin.x
+                    val dy = rawWorld.y - origin.y
+                    val t = dx * ux + dy * uy
+                    val px = origin.x + t * ux
+                    val py = origin.y + t * uy
+                    val d = hypot(rawWorld.x - px, rawWorld.y - py)
+                    if (d <= trackTol) {
+                        hits.add(CandidateRay(originId, origin, angleDeg, kind, label, Point2D(px, py), d))
+                    }
+                }
+
+                for ((idx, ap) in state.acquiredSnapPoints.withIndex()) {
+                    // Global ortho / polar rays
+                    for ((deg, kind) in globalAngles) {
+                        val lbl = if (kind == "Polar") "Polar: ${"%.0f".format(deg)}°" else ""
+                        testRay(idx, ap.point, deg, kind, lbl)
+                    }
+                    // Off-angle Extension and Perpendicular rays along attached segments
+                    for (rad in ap.anglesRad) {
+                        val extDeg = normDeg180(rad * 180.0 / PI)
+                        val perpDeg = normDeg180(extDeg + 90.0)
+                        testRay(idx, ap.point, extDeg, "Ext", "Ext: ${"%.1f".format(extDeg)}°")
+                        testRay(idx, ap.point, perpDeg, "Perp", "Perp: ${"%.1f".format(perpDeg)}°")
+                    }
+                }
+
+                // Parallel tracking when drafting the second point of a Line or Polyline
+                if (base != null && state.command.tool in setOf(DraftingTool.LINE, DraftingTool.POLYLINE)) {
+                    val parOriginId = 10_000
+                    val seenPar = mutableListOf<Double>()
+                    for (ap in state.acquiredSnapPoints) {
+                        for (rad in ap.anglesRad) {
+                            val deg = normDeg180(rad * 180.0 / PI)
+                            if (seenPar.any { abs(it - deg) < 0.05 || abs(abs(it - deg) - 180.0) < 0.05 }) continue
+                            seenPar.add(deg)
+                            testRay(parOriginId, base, deg, "Par", "Par: ${"%.1f".format(deg)}°")
+                        }
+                    }
+                }
+
+                // Prefer intersection of any two non-parallel rays from DISTINCT origins
+                var bestInter: Triple<Point2D, List<ActiveTrackRay>, String>? = null
+                var bestInterDist = Double.MAX_VALUE
                 for (i in 0 until hits.size) {
                     for (j in i + 1 until hits.size) {
                         val h1 = hits[i]
                         val h2 = hits[j]
+                        if (h1.originId == h2.originId) continue
                         val r1x = cos(h1.angleDeg * PI / 180.0)
                         val r1y = sin(h1.angleDeg * PI / 180.0)
                         val r2x = cos(h2.angleDeg * PI / 180.0)
@@ -483,30 +540,39 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                         val qy = h2.origin.y - h1.origin.y
                         val t = (qx * r2y - qy * r2x) / denom
                         val ip = Point2D(h1.origin.x + t * r1x, h1.origin.y + t * r1y)
-                        if (hypot(rawWorld.x - ip.x, rawWorld.y - ip.y) <= trackTol * 1.4) {
-                            bestInter = ip to listOf(h1.origin to ip, h2.origin to ip)
-                            break
+                        val dIp = hypot(rawWorld.x - ip.x, rawWorld.y - ip.y)
+                        if (dIp <= trackTol * 1.4 && dIp < bestInterDist) {
+                            bestInterDist = dIp
+                            val badge = "${h1.kind} × ${h2.kind}"
+                            bestInter = Triple(
+                                ip,
+                                listOf(
+                                    ActiveTrackRay(h1.origin, ip, h1.label),
+                                    ActiveTrackRay(h2.origin, ip, h2.label),
+                                ),
+                                badge,
+                            )
                         }
                     }
-                    if (bestInter != null) break
                 }
 
                 if (bestInter != null) {
                     pt = bestInter.first
                     trackIntersection = bestInter.first
                     trackRays = bestInter.second
+                    trackIntersectionLabel = bestInter.third
                 } else {
                     val closest = hits.minByOrNull { it.dist }
                     if (closest != null) {
                         pt = closest.proj
-                        trackRays = listOf(closest.origin to closest.proj)
+                        trackRays = listOf(ActiveTrackRay(closest.origin, closest.proj, closest.label))
                     }
                 }
             }
 
             // 2. Ortho / Polar Tracking / numeric polar lock relative to base point
             if (base != null && trackIntersection == null) {
-                if (state.stats.orthoEnabled) {
+                if (state.stats.orthoEnabled && trackRays.isEmpty()) {
                     pt = engine.applyOrthoPoint(base, pt)
                 } else if (state.polarEnabled && trackRays.isEmpty()) {
                     val dx = pt.x - base.x
@@ -575,6 +641,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             state.polarSnapAngleDeg != polarAngle ||
             state.activeTrackRays != trackRays ||
             state.otrackIntersection != trackIntersection ||
+            state.otrackIntersectionLabel != trackIntersectionLabel ||
             ghost != state.blockGhostSegments ||
             angularPreview != cmd.angularPreview
         ) {
@@ -584,6 +651,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     polarSnapAngleDeg = polarAngle,
                     activeTrackRays = trackRays,
                     otrackIntersection = trackIntersection,
+                    otrackIntersectionLabel = trackIntersectionLabel,
                     blockGhostSegments = ghost,
                     command = if (angularPreview != it.command.angularPreview) {
                         it.command.copy(angularPreview = angularPreview)
@@ -598,13 +666,20 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onHoverExit() {
         val s = _uiState.value
-        if (s.activeSnap != null || s.polarSnapAngleDeg != null || s.activeTrackRays.isNotEmpty() || s.otrackIntersection != null || s.blockGhostSegments.isNotEmpty()) {
+        if (s.activeSnap != null ||
+            s.polarSnapAngleDeg != null ||
+            s.activeTrackRays.isNotEmpty() ||
+            s.otrackIntersection != null ||
+            s.otrackIntersectionLabel != null ||
+            s.blockGhostSegments.isNotEmpty()
+        ) {
             _uiState.update {
                 it.copy(
                     activeSnap = null,
                     polarSnapAngleDeg = null,
                     activeTrackRays = emptyList(),
                     otrackIntersection = null,
+                    otrackIntersectionLabel = null,
                     blockGhostSegments = emptyList(),
                 )
             }
@@ -2406,6 +2481,8 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             "dyn" -> toggleDynInput()
             "lwt", "lwdisplay" -> toggleLineweights()
             "la", "layer", "layers" -> setLayersSheetOpen(true)
+            "st", "style", "textstyles" -> setTextStyleDialogOpen(true)
+            "d", "dimstyle", "ddim", "dimstyles" -> setDimStyleDialogOpen(true)
             "esc", "cancel" -> cancelCommand()
             else -> _uiState.update {
                 it.copy(
@@ -2712,6 +2789,66 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         refreshAll()
     }
 
+    // ---- Text Style Manager (STYLE / ST) ----
+
+    fun setTextStyleDialogOpen(open: Boolean) {
+        _uiState.update { it.copy(showTextStyleDialog = open) }
+    }
+
+    fun upsertTextStyle(style: CadTextStyle) {
+        runEngineOp("Text style '${style.name}' saved") {
+            engine.upsertTextStyle(style)
+        }
+    }
+
+    fun setActiveTextStyle(name: String) {
+        runEngineOp("Active text style: $name") {
+            engine.setActiveTextStyle(name)
+        }
+    }
+
+    fun deleteTextStyle(name: String) {
+        runEngineOp("Deleted text style '$name'") {
+            engine.deleteTextStyle(name)
+        }
+    }
+
+    fun setEntityTextStyle(entityId: ULong, styleName: String) {
+        runEngineOp("Text style set to '$styleName'") {
+            engine.setEntityTextStyle(entityId, styleName)
+        }
+    }
+
+    // ---- Dimension Style Manager (DIMSTYLE / D) ----
+
+    fun setDimStyleDialogOpen(open: Boolean) {
+        _uiState.update { it.copy(showDimStyleDialog = open) }
+    }
+
+    fun upsertDimStyle(style: CadDimStyle) {
+        runEngineOp("Dimension style '${style.name}' saved") {
+            engine.upsertDimStyle(style)
+        }
+    }
+
+    fun setActiveDimStyle(name: String) {
+        runEngineOp("Active dimension style: $name") {
+            engine.setActiveDimStyle(name)
+        }
+    }
+
+    fun deleteDimStyle(name: String) {
+        runEngineOp("Deleted dimension style '$name'") {
+            engine.deleteDimStyle(name)
+        }
+    }
+
+    fun setEntityDimStyle(entityId: ULong, styleName: String) {
+        runEngineOp("Dimension style set to '$styleName'") {
+            engine.setEntityDimStyle(entityId, styleName)
+        }
+    }
+
     private fun refreshAll() {
         refreshStatsAndLayers()
         refreshRenderBuffer()
@@ -2721,8 +2858,23 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         val stats = engine.getStats()
         val layers = engine.listLayers()
         val blocks = engine.listBlocks()
+        val textStyles = engine.listTextStyles()
+        val activeTextStyle = engine.getActiveTextStyle()
+        val dimStyles = engine.listDimStyles()
+        val activeDimStyle = engine.getActiveDimStyle()
         val props = engine.getSelectedProperties()
-        _uiState.update { it.copy(stats = stats, layers = layers, blocks = blocks, selectedProps = props) }
+        _uiState.update {
+            it.copy(
+                stats = stats,
+                layers = layers,
+                blocks = blocks,
+                textStyles = textStyles,
+                activeTextStyle = activeTextStyle,
+                dimStyles = dimStyles,
+                activeDimStyle = activeDimStyle,
+                selectedProps = props,
+            )
+        }
     }
 
     private fun refreshRenderBuffer() {

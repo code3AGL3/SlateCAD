@@ -10,6 +10,7 @@ use crate::modify;
 use crate::mtext;
 use crate::osnap;
 use crate::spatial::SpatialIndex;
+use crate::styles::{self, CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical};
 use crate::types::{
     snap_flags, Bounds2D, CadError, CadFileVersion, Point2D, SnapResult, UnitSystem,
 };
@@ -51,6 +52,11 @@ pub struct TextPrimitive {
     pub v_align: u8,
     /// MTEXT reference wrap width in world units (0 = no wrap).
     pub wrap_width: f32,
+    pub font_name: String,
+    pub is_bold: bool,
+    pub is_italic: bool,
+    pub width_factor: f32,
+    pub oblique_angle_deg: f32,
 }
 
 /// Lightweight, viewport-culled primitive buffer sent across UniFFI for 120Hz rendering.
@@ -119,6 +125,10 @@ pub struct CadDocument2D {
     pub layer_order: Vec<u32>,
     pub entities: HashMap<EntityId, Entity2D>,
     pub blocks: BTreeMap<String, BlockDefinition>,
+    pub text_styles: BTreeMap<String, CadTextStyle>,
+    pub active_text_style: String,
+    pub dim_styles: BTreeMap<String, CadDimStyle>,
+    pub active_dim_style: String,
     pub spatial: SpatialIndex,
     pub undo_stack: UndoStack,
     pub selected_ids: HashSet<EntityId>,
@@ -155,6 +165,10 @@ impl CadDocument2D {
             layer_order: vec![0],
             entities: HashMap::new(),
             blocks: BTreeMap::new(),
+            text_styles: styles::seed_default_text_styles(),
+            active_text_style: "Standard".to_string(),
+            dim_styles: styles::seed_default_dim_styles(),
+            active_dim_style: "Standard".to_string(),
             spatial: SpatialIndex::new(),
             undo_stack: UndoStack::default(),
             selected_ids: HashSet::new(),
@@ -172,6 +186,251 @@ impl CadDocument2D {
             osnap_mask: snap_flags::ALL,
             dirty: false,
         }
+    }
+
+    // ---- Text Styles (STYLE / ST) ----
+
+    pub fn list_text_styles(&self) -> Vec<CadTextStyle> {
+        self.text_styles.values().cloned().collect()
+    }
+
+    pub fn get_active_text_style(&self) -> String {
+        self.active_text_style.clone()
+    }
+
+    pub fn set_active_text_style(&mut self, name: String) -> Result<(), CadError> {
+        if !self.text_styles.contains_key(&name) {
+            return Err(CadError::InvalidOperation {
+                reason: format!("Text style '{name}' not found"),
+            });
+        }
+        self.active_text_style = name;
+        Ok(())
+    }
+
+    pub fn upsert_text_style(&mut self, mut style: CadTextStyle) -> Result<(), CadError> {
+        let name = style.name.trim().to_string();
+        if name.is_empty() {
+            return Err(CadError::InvalidOperation {
+                reason: "Text style name cannot be empty".into(),
+            });
+        }
+        style.name = name.clone();
+        if !style.fixed_height.is_finite() || style.fixed_height < 0.0 {
+            style.fixed_height = 0.0;
+        }
+        if !style.width_factor.is_finite() || style.width_factor <= 0.05 {
+            style.width_factor = 1.0;
+        }
+        style.width_factor = style.width_factor.clamp(0.1, 10.0);
+        if !style.oblique_angle_deg.is_finite() {
+            style.oblique_angle_deg = 0.0;
+        }
+        style.oblique_angle_deg = style.oblique_angle_deg.clamp(-85.0, 85.0);
+        self.text_styles.insert(name, style);
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn delete_text_style(&mut self, name: String) -> Result<u32, CadError> {
+        if name.eq_ignore_ascii_case("Standard") {
+            return Err(CadError::InvalidOperation {
+                reason: "Cannot delete the Standard text style".into(),
+            });
+        }
+        if self.text_styles.remove(&name).is_none() {
+            return Err(CadError::InvalidOperation {
+                reason: format!("Text style '{name}' not found"),
+            });
+        }
+        let mut reassigned = 0u32;
+        for e in self.entities.values_mut() {
+            if let EntityGeometry::Text { style_name, .. } = &mut e.geometry {
+                if *style_name == name {
+                    *style_name = "Standard".to_string();
+                    reassigned += 1;
+                }
+            }
+        }
+        for ds in self.dim_styles.values_mut() {
+            if ds.text_style == name {
+                ds.text_style = "Standard".to_string();
+            }
+        }
+        if self.active_text_style == name {
+            self.active_text_style = "Standard".to_string();
+        }
+        self.dirty = true;
+        Ok(reassigned)
+    }
+
+    pub fn set_entity_text_style(&mut self, entity_id: EntityId, style_name: String) -> Result<(), CadError> {
+        if !self.text_styles.contains_key(&style_name) {
+            return Err(CadError::InvalidOperation {
+                reason: format!("Text style '{style_name}' not found"),
+            });
+        }
+        let old = self.entities.get(&entity_id).cloned().ok_or(CadError::EntityNotFound { id: entity_id })?;
+        if let Some(layer) = self.layers.get(&old.layer_id) {
+            if layer.locked {
+                return Err(CadError::LayerLocked {
+                    name: layer.name.clone(),
+                });
+            }
+        }
+        let mut new_ent = old.clone();
+        if let EntityGeometry::Text { style_name: sn, .. } = &mut new_ent.geometry {
+            *sn = style_name;
+        } else {
+            return Err(CadError::InvalidOperation {
+                reason: "Entity is not Text".into(),
+            });
+        }
+        self.entities.insert(entity_id, new_ent.clone());
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![old],
+            after: vec![new_ent],
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
+    // ---- Dimension Styles (DIMSTYLE / D) ----
+
+    pub fn list_dim_styles(&self) -> Vec<CadDimStyle> {
+        self.dim_styles.values().cloned().collect()
+    }
+
+    pub fn get_active_dim_style(&self) -> String {
+        self.active_dim_style.clone()
+    }
+
+    pub fn set_active_dim_style(&mut self, name: String) -> Result<(), CadError> {
+        let ds = self.dim_styles.get(&name).cloned().ok_or_else(|| CadError::InvalidOperation {
+            reason: format!("Dimension style '{name}' not found"),
+        })?;
+        self.active_dim_style = name;
+        self.dim_text_height = ds.eff_text_height();
+        self.dim_arrow_size = ds.eff_arrow_size();
+        self.dim_ext_offset = ds.eff_ext_offset();
+        self.dim_style_explicit = true;
+        Ok(())
+    }
+
+    pub fn upsert_dim_style(&mut self, mut style: CadDimStyle) -> Result<(), CadError> {
+        let name = style.name.trim().to_string();
+        if name.is_empty() {
+            return Err(CadError::InvalidOperation {
+                reason: "Dimension style name cannot be empty".into(),
+            });
+        }
+        style.name = name.clone();
+        style.precision = style.precision.min(4);
+        style.angular_precision = style.angular_precision.min(4);
+        if !style.text_height.is_finite() || style.text_height <= 0.0001 {
+            style.text_height = 2.5;
+        }
+        if !style.overall_scale.is_finite() || style.overall_scale <= 0.0001 {
+            style.overall_scale = 1.0;
+        }
+        if !style.scale_factor.is_finite() || style.scale_factor.abs() <= 1e-6 {
+            style.scale_factor = 1.0;
+        }
+        if !self.text_styles.contains_key(&style.text_style) {
+            style.text_style = "Standard".to_string();
+        }
+        if self.active_dim_style == name {
+            self.dim_text_height = style.eff_text_height();
+            self.dim_arrow_size = style.eff_arrow_size();
+            self.dim_ext_offset = style.eff_ext_offset();
+            self.dim_style_explicit = true;
+        }
+        self.dim_styles.insert(name, style);
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn delete_dim_style(&mut self, name: String) -> Result<u32, CadError> {
+        if name.eq_ignore_ascii_case("Standard") {
+            return Err(CadError::InvalidOperation {
+                reason: "Cannot delete the Standard dimension style".into(),
+            });
+        }
+        if self.dim_styles.remove(&name).is_none() {
+            return Err(CadError::InvalidOperation {
+                reason: format!("Dimension style '{name}' not found"),
+            });
+        }
+        let mut reassigned = 0u32;
+        for e in self.entities.values_mut() {
+            if let EntityGeometry::Dimension { dim_style_name, .. } = &mut e.geometry {
+                if *dim_style_name == name {
+                    *dim_style_name = "Standard".to_string();
+                    reassigned += 1;
+                }
+            }
+        }
+        if self.active_dim_style == name {
+            self.active_dim_style = "Standard".to_string();
+        }
+        self.dirty = true;
+        Ok(reassigned)
+    }
+
+    pub fn set_entity_dim_style(&mut self, entity_id: EntityId, style_name: String) -> Result<(), CadError> {
+        let ds = self.dim_styles.get(&style_name).cloned().ok_or_else(|| CadError::InvalidOperation {
+            reason: format!("Dimension style '{style_name}' not found"),
+        })?;
+        let old = self.entities.get(&entity_id).cloned().ok_or(CadError::EntityNotFound { id: entity_id })?;
+        if let Some(layer) = self.layers.get(&old.layer_id) {
+            if layer.locked {
+                return Err(CadError::LayerLocked {
+                    name: layer.name.clone(),
+                });
+            }
+        }
+        let mut new_ent = old.clone();
+        if let EntityGeometry::Dimension {
+            dim_style_name,
+            text_height,
+            block_cache,
+            ..
+        } = &mut new_ent.geometry
+        {
+            *dim_style_name = style_name;
+            *text_height = ds.eff_text_height();
+            *block_cache = None;
+        } else {
+            return Err(CadError::InvalidOperation {
+                reason: "Entity is not a Dimension".into(),
+            });
+        }
+        if let Some(b) = self.entity_try_bounds(&new_ent) {
+            self.spatial.upsert(entity_id, b);
+        }
+        self.entities.insert(entity_id, new_ent.clone());
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![old],
+            after: vec![new_ent],
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn resolve_text_style(&self, name: &str) -> CadTextStyle {
+        self.text_styles
+            .get(name)
+            .or_else(|| self.text_styles.get("Standard"))
+            .cloned()
+            .unwrap_or_else(CadTextStyle::standard)
+    }
+
+    pub fn resolve_dim_style(&self, name: &str) -> CadDimStyle {
+        self.dim_styles
+            .get(name)
+            .or_else(|| self.dim_styles.get("Standard"))
+            .cloned()
+            .unwrap_or_else(CadDimStyle::standard)
     }
 
     pub fn stats(&self) -> DocumentStats {
@@ -217,6 +476,18 @@ impl CadDocument2D {
         }
         if ext_offset.is_finite() && ext_offset >= 0.0 {
             self.dim_ext_offset = ext_offset;
+        }
+        if let Some(ds) = self.dim_styles.get_mut(&self.active_dim_style) {
+            let sc = ds.eff_scale();
+            if text_height.is_finite() && text_height > 0.0 {
+                ds.text_height = text_height / sc;
+            }
+            if arrow_size.is_finite() && arrow_size > 0.0 {
+                ds.arrow_size = arrow_size / sc;
+            }
+            if ext_offset.is_finite() && ext_offset >= 0.0 {
+                ds.ext_line_offset = ext_offset / sc;
+            }
         }
     }
 
@@ -403,7 +674,14 @@ impl CadDocument2D {
                 reason: "Text content cannot be empty".into(),
             });
         }
-        let base_h = if height.is_finite() && height > 0.0 { height } else { 2.5 };
+        let ts = self.resolve_text_style(&self.active_text_style);
+        let base_h = if ts.fixed_height > 0.0 {
+            ts.fixed_height
+        } else if height.is_finite() && height > 0.0 {
+            height
+        } else {
+            2.5
+        };
         let parsed = mtext::parse_mtext(&content, base_h);
         let h = parsed.height_override.unwrap_or(base_h).max(0.01);
         self.add_entity_geom(EntityGeometry::Text {
@@ -414,6 +692,7 @@ impl CadDocument2D {
             h_align: 0,
             v_align: 0,
             wrap_width: 0.0,
+            style_name: self.active_text_style.clone(),
         })
     }
 
@@ -447,6 +726,7 @@ impl CadDocument2D {
             text_height: eff_h,
             block_cache: None,
             angular: None,
+            dim_style_name: self.active_dim_style.clone(),
         })
     }
 
@@ -520,6 +800,7 @@ impl CadDocument2D {
                 arc_point,
                 two_line,
             }),
+            dim_style_name: self.active_dim_style.clone(),
         })
     }
 
@@ -3023,8 +3304,10 @@ impl CadDocument2D {
                     h_align,
                     v_align,
                     wrap_width,
+                    style_name,
                 } => {
                     visible_entities += 1;
+                    let ts = self.resolve_text_style(style_name);
                     texts.push(TextPrimitive {
                         entity_id: e.id,
                         x: position.x as f32,
@@ -3037,6 +3320,11 @@ impl CadDocument2D {
                         h_align: *h_align,
                         v_align: *v_align,
                         wrap_width: *wrap_width as f32,
+                        font_name: ts.font_name,
+                        is_bold: ts.is_bold,
+                        is_italic: ts.is_italic,
+                        width_factor: ts.width_factor as f32,
+                        oblique_angle_deg: ts.oblique_angle_deg as f32,
                     });
                 }
                 EntityGeometry::Dimension {
@@ -3048,8 +3336,115 @@ impl CadDocument2D {
                     text_height,
                     block_cache,
                     angular,
+                    dim_style_name,
                 } => {
                     visible_entities += 1;
+                    let ds = self.resolve_dim_style(dim_style_name);
+                    let dts = self.resolve_text_style(&ds.text_style);
+                    let dim_line_col = ds.dim_line_color.unwrap_or(color);
+                    let ext_line_col = ds.ext_line_color.unwrap_or(color);
+                    let dim_text_col = ds.text_color.unwrap_or(color);
+
+                    let emit_arrow = |tip: Point2D,
+                                      dir_into: Point2D,
+                                      arrow_sz: f64,
+                                      segs: &mut Vec<f32>,
+                                      cols: &mut Vec<u32>,
+                                      widths: &mut Vec<f32>,
+                                      lts: &mut Vec<u8>,
+                                      eids: &mut Vec<u64>,
+                                      sels: &mut Vec<u8>,
+                                      fills: &mut Vec<FilledPolygon>| {
+                        if arrow_sz <= geometry::EPS {
+                            return;
+                        }
+                        let len = dir_into.len();
+                        if len <= geometry::EPS {
+                            return;
+                        }
+                        let ux = dir_into.x / len;
+                        let uy = dir_into.y / len;
+                        let nx = -uy;
+                        let ny = ux;
+                        match ds.arrow_type {
+                            DimArrowType::ClosedFilled => {
+                                let hw = arrow_sz * 0.22;
+                                let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
+                                let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
+                                fills.push(FilledPolygon {
+                                    entity_id: e.id,
+                                    color_argb: dim_line_col,
+                                    selected: is_sel,
+                                    outer: vec![
+                                        tip.x as f32, tip.y as f32,
+                                        b1.x as f32, b1.y as f32,
+                                        b2.x as f32, b2.y as f32,
+                                    ],
+                                    holes: Vec::new(),
+                                });
+                            }
+                            DimArrowType::ArchitecturalTick => {
+                                let half = arrow_sz * 0.55;
+                                let tx = (ux - uy) * 0.7071 * half;
+                                let ty = (ux + uy) * 0.7071 * half;
+                                push_seg(
+                                    tip.add(-tx, -ty),
+                                    tip.add(tx, ty),
+                                    dim_line_col,
+                                    (width * 0.95).max(0.18),
+                                    LineTypeKind::Continuous.code(),
+                                    e.id,
+                                    sel_flag,
+                                    segs,
+                                    cols,
+                                    widths,
+                                    lts,
+                                    eids,
+                                    sels,
+                                );
+                            }
+                            DimArrowType::Open30 => {
+                                let hw = arrow_sz * 0.268; // tan(15°)
+                                let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
+                                let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
+                                for bpt in [b1, b2] {
+                                    push_seg(
+                                        tip,
+                                        bpt,
+                                        dim_line_col,
+                                        (width * 0.85).max(0.16),
+                                        LineTypeKind::Continuous.code(),
+                                        e.id,
+                                        sel_flag,
+                                        segs,
+                                        cols,
+                                        widths,
+                                        lts,
+                                        eids,
+                                        sels,
+                                    );
+                                }
+                            }
+                            DimArrowType::Dot => {
+                                let r = arrow_sz * 0.25;
+                                let mut outer = Vec::with_capacity(24);
+                                for k in 0..12 {
+                                    let a = std::f64::consts::TAU * (k as f64) / 12.0;
+                                    outer.push((tip.x + r * a.cos()) as f32);
+                                    outer.push((tip.y + r * a.sin()) as f32);
+                                }
+                                fills.push(FilledPolygon {
+                                    entity_id: e.id,
+                                    color_argb: dim_line_col,
+                                    selected: is_sel,
+                                    outer,
+                                    holes: Vec::new(),
+                                });
+                            }
+                            DimArrowType::None => {}
+                        }
+                    };
+
                     if let Some(cache) = block_cache {
                         // Emit the imported *D... block visual cache tagged with the parent Dimension's ID
                         // so selecting any part selects the entire dimension and never duplicates labels.
@@ -3082,25 +3477,23 @@ impl CadDocument2D {
                                 y: lbl.position.y as f32,
                                 height: lbl.height as f32,
                                 rotation_rad: lbl.rotation_rad as f32,
-                                color_argb: lbl.color_override.unwrap_or(color),
+                                color_argb: lbl.color_override.unwrap_or(dim_text_col),
                                 content: lbl.content.clone(),
                                 selected: is_sel,
                                 h_align: lbl.h_align,
                                 v_align: lbl.v_align,
                                 wrap_width: lbl.wrap_width as f32,
+                                font_name: dts.font_name.clone(),
+                                is_bold: dts.is_bold,
+                                is_italic: dts.is_italic,
+                                width_factor: dts.width_factor as f32,
+                                oblique_angle_deg: dts.oblique_angle_deg as f32,
                             });
                         }
                     } else if let Some(ang) = angular {
-                        let ext_off = if self.dim_style_explicit {
-                            self.dim_ext_offset
-                        } else {
-                            *text_height * 0.25
-                        };
-                        let arrow_sz = if self.dim_style_explicit {
-                            self.dim_arrow_size
-                        } else {
-                            *text_height * 0.7
-                        };
+                        let eff_h = ds.eff_text_height().max(0.001);
+                        let ext_off = ds.eff_ext_offset();
+                        let arrow_sz = ds.eff_arrow_size();
                         if let Some(comp) = geometry::compute_angular_dim(
                             ang.vertex,
                             ang.arm1,
@@ -3109,15 +3502,32 @@ impl CadDocument2D {
                             ang.two_line,
                             ext_off,
                             arrow_sz,
-                            *text_height,
-                            text_override.as_deref(),
+                            eff_h,
+                            None,
                         ) {
                             let dim_w = (width * 0.7).max(0.13);
-                            for (a, b) in [comp.ext1, comp.ext2] {
+                            if !ds.suppress_ext_1 {
                                 push_seg(
-                                    a,
-                                    b,
-                                    color,
+                                    comp.ext1.0,
+                                    comp.ext1.1,
+                                    ext_line_col,
+                                    dim_w,
+                                    LineTypeKind::Continuous.code(),
+                                    e.id,
+                                    sel_flag,
+                                    &mut segments,
+                                    &mut segment_colors,
+                                    &mut segment_widths,
+                                    &mut segment_linetypes,
+                                    &mut segment_entity_ids,
+                                    &mut segment_selected,
+                                );
+                            }
+                            if !ds.suppress_ext_2 {
+                                push_seg(
+                                    comp.ext2.0,
+                                    comp.ext2.1,
+                                    ext_line_col,
                                     dim_w,
                                     LineTypeKind::Continuous.code(),
                                     e.id,
@@ -3148,7 +3558,7 @@ impl CadDocument2D {
                                 push_seg(
                                     Point2D::new(chunk[0] as f64, chunk[1] as f64),
                                     Point2D::new(chunk[2] as f64, chunk[3] as f64),
-                                    color,
+                                    dim_line_col,
                                     dim_w,
                                     LineTypeKind::Continuous.code(),
                                     e.id,
@@ -3161,62 +3571,117 @@ impl CadDocument2D {
                                     &mut segment_selected,
                                 );
                             }
-                            for (a, b) in comp.arrow_segments {
-                                push_seg(
-                                    a,
-                                    b,
-                                    color,
-                                    (width * 0.85).max(0.16),
-                                    LineTypeKind::Continuous.code(),
-                                    e.id,
-                                    sel_flag,
-                                    &mut segments,
-                                    &mut segment_colors,
-                                    &mut segment_widths,
-                                    &mut segment_linetypes,
-                                    &mut segment_entity_ids,
-                                    &mut segment_selected,
-                                );
-                            }
+                            let eff_arrow = arrow_sz.min((comp.radius * comp.sweep_angle * 0.35).max(0.0));
+                            let end_a = comp.start_angle + comp.sweep_angle;
+                            let ps = Point2D::new(
+                                comp.vertex.x + comp.radius * comp.start_angle.cos(),
+                                comp.vertex.y + comp.radius * comp.start_angle.sin(),
+                            );
+                            let pe = Point2D::new(
+                                comp.vertex.x + comp.radius * end_a.cos(),
+                                comp.vertex.y + comp.radius * end_a.sin(),
+                            );
+                            emit_arrow(
+                                ps,
+                                Point2D::new(-comp.start_angle.sin(), comp.start_angle.cos()),
+                                eff_arrow,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                                &mut filled_polygons,
+                            );
+                            emit_arrow(
+                                pe,
+                                Point2D::new(end_a.sin(), -end_a.cos()),
+                                eff_arrow,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                                &mut filled_polygons,
+                            );
+                            let formatted_ang = styles::format_dim_angular(comp.angle_deg, &ds);
+                            let label = match text_override {
+                                Some(ov) if !ov.trim().is_empty() => {
+                                    let replaced = ov.replace("<>", &formatted_ang);
+                                    mtext::parse_mtext(&replaced, eff_h).text
+                                }
+                                _ => formatted_ang,
+                            };
+                            let mid_a = comp.start_angle + 0.5 * comp.sweep_angle;
+                            let gap = ds.eff_text_gap();
+                            let lbl_r = match ds.text_placement_v {
+                                DimTextVertical::Above => comp.radius + gap + eff_h * 0.35,
+                                DimTextVertical::Centered => comp.radius,
+                            };
+                            let lbl_pos = Point2D::new(
+                                comp.vertex.x + lbl_r * mid_a.cos(),
+                                comp.vertex.y + lbl_r * mid_a.sin(),
+                            );
+                            let lbl_rot = if ds.text_aligned {
+                                comp.label_rot_rad as f32
+                            } else {
+                                0.0f32
+                            };
                             texts.push(TextPrimitive {
                                 entity_id: e.id,
-                                x: comp.label_pos.x as f32,
-                                y: comp.label_pos.y as f32,
-                                height: *text_height as f32,
-                                rotation_rad: comp.label_rot_rad as f32,
-                                color_argb: color,
-                                content: comp.label,
+                                x: lbl_pos.x as f32,
+                                y: lbl_pos.y as f32,
+                                height: eff_h as f32,
+                                rotation_rad: lbl_rot,
+                                color_argb: dim_text_col,
+                                content: label,
                                 selected: is_sel,
                                 h_align: 1,
-                                v_align: 0,
+                                v_align: if ds.text_placement_v == DimTextVertical::Centered { 1 } else { 0 },
                                 wrap_width: 0.0,
+                                font_name: dts.font_name.clone(),
+                                is_bold: dts.is_bold,
+                                is_italic: dts.is_italic,
+                                width_factor: dts.width_factor as f32,
+                                oblique_angle_deg: dts.oblique_angle_deg as f32,
                             });
                         }
                     } else {
+                        let eff_h = if self.dim_styles.contains_key(dim_style_name) {
+                            ds.eff_text_height()
+                        } else {
+                            *text_height
+                        };
                         let (d1, d2) =
                             geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
-                        let ext_off = if self.dim_style_explicit {
-                            self.dim_ext_offset
-                        } else {
-                            *text_height * 0.25
-                        };
-                        let offset_start = |base: Point2D, target: Point2D| -> Point2D {
+                        let ext_off = ds.eff_ext_offset();
+                        let ext_exe = ds.eff_ext_extend();
+                        let offset_ext = |base: Point2D, target: Point2D| -> (Point2D, Point2D) {
                             let v = target.sub(base);
                             let l = v.len();
-                            if ext_off > 0.0 && l > ext_off * 1.5 {
-                                base.add(v.x / l * ext_off, v.y / l * ext_off)
+                            if l <= geometry::EPS {
+                                return (base, target);
+                            }
+                            let ux = v.x / l;
+                            let uy = v.y / l;
+                            let s = if ext_off > 0.0 && l > ext_off * 1.2 {
+                                base.add(ux * ext_off, uy * ext_off)
                             } else {
                                 base
-                            }
+                            };
+                            let end = target.add(ux * ext_exe, uy * ext_exe);
+                            (s, end)
                         };
-                        let e1 = offset_start(*p1, d1);
-                        let e2 = offset_start(*p2, d2);
-                        for (a, b) in [(e1, d1), (e2, d2), (d1, d2)] {
+                        let (e1s, e1e) = offset_ext(*p1, d1);
+                        let (e2s, e2e) = offset_ext(*p2, d2);
+                        let dim_w = (width * 0.7).max(0.13);
+                        if !ds.suppress_ext_1 {
                             push_seg(
-                                a,
-                                b,
-                                color,
-                                (width * 0.7).max(0.13),
+                                e1s,
+                                e1e,
+                                ext_line_col,
+                                dim_w,
                                 LineTypeKind::Continuous.code(),
                                 e.id,
                                 sel_flag,
@@ -3228,36 +3693,68 @@ impl CadDocument2D {
                                 &mut segment_selected,
                             );
                         }
+                        if !ds.suppress_ext_2 {
+                            push_seg(
+                                e2s,
+                                e2e,
+                                ext_line_col,
+                                dim_w,
+                                LineTypeKind::Continuous.code(),
+                                e.id,
+                                sel_flag,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                            );
+                        }
+                        push_seg(
+                            d1,
+                            d2,
+                            dim_line_col,
+                            dim_w,
+                            LineTypeKind::Continuous.code(),
+                            e.id,
+                            sel_flag,
+                            &mut segments,
+                            &mut segment_colors,
+                            &mut segment_widths,
+                            &mut segment_linetypes,
+                            &mut segment_entity_ids,
+                            &mut segment_selected,
+                        );
                         let dir = d2.sub(d1);
                         let len = dir.len();
                         if len > geometry::EPS {
-                            let base_tick = if self.dim_style_explicit {
-                                self.dim_arrow_size * 0.7
-                            } else {
-                                *text_height * 0.35
-                            };
-                            let tick = base_tick.max(world_per_px * 2.5).min(len * 0.25);
+                            let arrow_sz = ds.eff_arrow_size().min(len * 0.35);
                             let ux = dir.x / len;
                             let uy = dir.y / len;
-                            let tx = (ux - uy) * 0.7071 * tick;
-                            let ty = (ux + uy) * 0.7071 * tick;
-                            for d in [d1, d2] {
-                                push_seg(
-                                    d.add(-tx, -ty),
-                                    d.add(tx, ty),
-                                    color,
-                                    (width * 0.9).max(0.18),
-                                    LineTypeKind::Continuous.code(),
-                                    e.id,
-                                    sel_flag,
-                                    &mut segments,
-                                    &mut segment_colors,
-                                    &mut segment_widths,
-                                    &mut segment_linetypes,
-                                    &mut segment_entity_ids,
-                                    &mut segment_selected,
-                                );
-                            }
+                            emit_arrow(
+                                d1,
+                                Point2D::new(ux, uy),
+                                arrow_sz,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                                &mut filled_polygons,
+                            );
+                            emit_arrow(
+                                d2,
+                                Point2D::new(-ux, -uy),
+                                arrow_sz,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                                &mut filled_polygons,
+                            );
                             let mut rot = uy.atan2(ux);
                             if rot > std::f64::consts::FRAC_PI_2 {
                                 rot -= std::f64::consts::PI;
@@ -3266,14 +3763,18 @@ impl CadDocument2D {
                             }
                             let nx = -rot.sin();
                             let ny = rot.cos();
-                            let mid = d1
-                                .midpoint(d2)
-                                .add(nx * (*text_height * 0.35), ny * (*text_height * 0.35));
-                            let formatted_len = mtext::format_dimension_value(len);
+                            let gap = ds.eff_text_gap();
+                            let mid = match ds.text_placement_v {
+                                DimTextVertical::Above => d1
+                                    .midpoint(d2)
+                                    .add(nx * (gap + eff_h * 0.25), ny * (gap + eff_h * 0.25)),
+                                DimTextVertical::Centered => d1.midpoint(d2),
+                            };
+                            let formatted_len = styles::format_dim_linear(len, &ds);
                             let label = match text_override {
                                 Some(ov) if !ov.trim().is_empty() => {
                                     let replaced = ov.replace("<>", &formatted_len);
-                                    mtext::parse_mtext(&replaced, *text_height).text
+                                    mtext::parse_mtext(&replaced, eff_h).text
                                 }
                                 _ => formatted_len,
                             };
@@ -3281,14 +3782,19 @@ impl CadDocument2D {
                                 entity_id: e.id,
                                 x: mid.x as f32,
                                 y: mid.y as f32,
-                                height: *text_height as f32,
-                                rotation_rad: rot as f32,
-                                color_argb: color,
+                                height: eff_h as f32,
+                                rotation_rad: if ds.text_aligned { rot as f32 } else { 0.0f32 },
+                                color_argb: dim_text_col,
                                 content: label,
                                 selected: is_sel,
                                 h_align: 1,
-                                v_align: 0,
+                                v_align: if ds.text_placement_v == DimTextVertical::Centered { 1 } else { 0 },
                                 wrap_width: 0.0,
+                                font_name: dts.font_name.clone(),
+                                is_bold: dts.is_bold,
+                                is_italic: dts.is_italic,
+                                width_factor: dts.width_factor as f32,
+                                oblique_angle_deg: dts.oblique_angle_deg as f32,
                             });
                         }
                     }
@@ -3555,7 +4061,9 @@ impl CadDocument2D {
                                 h_align,
                                 v_align,
                                 wrap_width,
+                                style_name,
                             } => {
+                                let ts = self.resolve_text_style(style_name);
                                 texts.push(TextPrimitive {
                                     entity_id: e.id,
                                     x: position.x as f32,
@@ -3568,6 +4076,11 @@ impl CadDocument2D {
                                     h_align: *h_align,
                                     v_align: *v_align,
                                     wrap_width: *wrap_width as f32,
+                                    font_name: ts.font_name,
+                                    is_bold: ts.is_bold,
+                                    is_italic: ts.is_italic,
+                                    width_factor: ts.width_factor as f32,
+                                    oblique_angle_deg: ts.oblique_angle_deg as f32,
                                 });
                             }
                             EntityGeometry::Point { position } => {
@@ -3660,7 +4173,9 @@ impl CadDocument2D {
                                     }
                                 }
                             }
-                            EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, text_override, text_height, block_cache, angular } => {
+                            EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, text_override, text_height, block_cache, angular, dim_style_name } => {
+                                let ds = self.resolve_dim_style(dim_style_name);
+                                let dts = self.resolve_text_style(&ds.text_style);
                                 if let Some(cache) = block_cache {
                                     for seg in &cache.segments {
                                         push_seg(
@@ -3692,6 +4207,11 @@ impl CadDocument2D {
                                             h_align: lbl.h_align,
                                             v_align: lbl.v_align,
                                             wrap_width: lbl.wrap_width as f32,
+                                            font_name: dts.font_name.clone(),
+                                            is_bold: dts.is_bold,
+                                            is_italic: dts.is_italic,
+                                            width_factor: dts.width_factor as f32,
+                                            oblique_angle_deg: dts.oblique_angle_deg as f32,
                                         });
                                     }
                                 } else if let Some(ang) = angular {
@@ -3701,9 +4221,9 @@ impl CadDocument2D {
                                         ang.arm2,
                                         ang.arc_point,
                                         ang.two_line,
-                                        *text_height * 0.25,
-                                        *text_height * 0.7,
-                                        *text_height,
+                                        ds.eff_ext_offset(),
+                                        ds.eff_arrow_size(),
+                                        ds.eff_text_height(),
                                         text_override.as_deref(),
                                     ) {
                                         let dim_w = (c_w * 0.7).max(0.13);
@@ -3731,6 +4251,11 @@ impl CadDocument2D {
                                             h_align: 1,
                                             v_align: 0,
                                             wrap_width: 0.0,
+                                            font_name: dts.font_name.clone(),
+                                            is_bold: dts.is_bold,
+                                            is_italic: dts.is_italic,
+                                            width_factor: dts.width_factor as f32,
+                                            oblique_angle_deg: dts.oblique_angle_deg as f32,
                                         });
                                     }
                                 } else {
@@ -3754,7 +4279,7 @@ impl CadDocument2D {
                                     }
                                     let len = d1.dist(d2);
                                     if len > geometry::EPS {
-                                        let label = text_override.clone().unwrap_or_else(|| mtext::format_dimension_value(len));
+                                        let label = text_override.clone().unwrap_or_else(|| styles::format_dim_linear(len, &ds));
                                         texts.push(TextPrimitive {
                                             entity_id: e.id,
                                             x: d1.midpoint(d2).x as f32,
@@ -3767,6 +4292,11 @@ impl CadDocument2D {
                                             h_align: 1,
                                             v_align: 0,
                                             wrap_width: 0.0,
+                                            font_name: dts.font_name.clone(),
+                                            is_bold: dts.is_bold,
+                                            is_italic: dts.is_italic,
+                                            width_factor: dts.width_factor as f32,
+                                            oblique_angle_deg: dts.oblique_angle_deg as f32,
                                         });
                                     }
                                 }
@@ -3819,11 +4349,28 @@ impl CadDocument2D {
     // ---- File I/O ----
 
     pub fn load_file(&mut self, path: &str) -> Result<FileIoSummary, CadError> {
-        let (layers, entities, blocks, summary, dim_defaults) = io_acad::read_cad_file(path)?;
+        let (layers, entities, blocks, text_styles, dim_styles, summary, dim_defaults) =
+            io_acad::read_cad_file(path)?;
         self.layers.clear();
         self.layer_order.clear();
         self.entities.clear();
         self.blocks = blocks;
+        self.text_styles = if text_styles.is_empty() {
+            styles::seed_default_text_styles()
+        } else {
+            let mut m = text_styles;
+            m.entry("Standard".to_string()).or_insert_with(CadTextStyle::standard);
+            m
+        };
+        self.active_text_style = "Standard".to_string();
+        self.dim_styles = if dim_styles.is_empty() {
+            styles::seed_default_dim_styles()
+        } else {
+            let mut m = dim_styles;
+            m.entry("Standard".to_string()).or_insert_with(CadDimStyle::standard);
+            m
+        };
+        self.active_dim_style = "Standard".to_string();
         self.selected_ids.clear();
         self.undo_stack.clear();
 
@@ -3846,6 +4393,18 @@ impl CadDocument2D {
         self.dim_arrow_size = dim_defaults.arrow_size;
         self.dim_ext_offset = dim_defaults.ext_offset;
         self.dim_style_explicit = true;
+        if let Some(ds) = self.dim_styles.get_mut(&self.active_dim_style) {
+            let sc = ds.eff_scale();
+            if dim_defaults.text_height.is_finite() && dim_defaults.text_height > 0.0 {
+                ds.text_height = dim_defaults.text_height / sc;
+            }
+            if dim_defaults.arrow_size.is_finite() && dim_defaults.arrow_size > 0.0 {
+                ds.arrow_size = dim_defaults.arrow_size / sc;
+            }
+            if dim_defaults.ext_offset.is_finite() && dim_defaults.ext_offset >= 0.0 {
+                ds.ext_line_offset = dim_defaults.ext_offset / sc;
+            }
+        }
 
         let mut max_eid = 0u64;
         let mut spatial_items = Vec::with_capacity(entities.len());
@@ -3873,7 +4432,16 @@ impl CadDocument2D {
         let layers = self.list_layers();
         let mut entities: Vec<Entity2D> = self.entities.values().cloned().collect();
         entities.sort_by_key(|e| e.id);
-        let summary = io_acad::write_cad_file(path, &layers, &entities, &self.blocks, version, force_dxf)?;
+        let summary = io_acad::write_cad_file(
+            path,
+            &layers,
+            &entities,
+            &self.blocks,
+            &self.text_styles,
+            &self.dim_styles,
+            version,
+            force_dxf,
+        )?;
         self.dirty = false;
         Ok(summary)
     }

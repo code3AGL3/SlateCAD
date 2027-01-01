@@ -174,6 +174,8 @@ fun CadDraftingScreen(
             state.isHatchPreviewMode -> vm.returnFromHatchPreview()
             state.showHatchDialog -> vm.cancelHatch()
             state.showBlockDialog -> vm.dismissBlockDialog()
+            state.showTextStyleDialog -> vm.setTextStyleDialogOpen(false)
+            state.showDimStyleDialog -> vm.setDimStyleDialogOpen(false)
             state.pendingExternalUri != null -> vm.clearPendingExternal()
             showUnsavedExitDialog -> showUnsavedExitDialog = false
             state.showSettingsDialog -> vm.setSettingsDialogOpen(false)
@@ -190,6 +192,10 @@ fun CadDraftingScreen(
                 }
             }
         }
+    }
+
+    LaunchedEffect(Unit) {
+        com.s25cad.ui.viewport.CadFontManager.init(context)
     }
 
     // Surface non-placeholder engine status messages through the compact snackbar
@@ -232,6 +238,8 @@ fun CadDraftingScreen(
                     onSelectTool = vm::selectTool,
                     onOpenBlockDialog = vm::openBlockDialog,
                     onOpenLayers = { vm.setLayersSheetOpen(true) },
+                    onOpenTextStyles = { vm.setTextStyleDialogOpen(true) },
+                    onOpenDimStyles = { vm.setDimStyleDialogOpen(true) },
                     onOpenSettings = { vm.setSettingsDialogOpen(true) },
                     onComingSoon = showComingSoon,
                     dismissMenuSignal = dismissMenuSignal,
@@ -307,6 +315,7 @@ fun CadDraftingScreen(
                         acquiredSnapPoints = state.acquiredSnapPoints,
                         activeTrackRays = state.activeTrackRays,
                         otrackIntersection = state.otrackIntersection,
+                        otrackIntersectionLabel = state.otrackIntersectionLabel,
                         canDrawWithFinger = canDrawWithFinger,
                         onDwellOtrackPoint = vm::acquireOtrackPoint,
                         onStylusActivityDetected = onStylusActivityDetected,
@@ -461,13 +470,42 @@ fun CadDraftingScreen(
         PropertiesSheet(
             props = props,
             layers = state.layers,
+            textStyles = state.textStyles,
+            dimStyles = state.dimStyles,
             onUpdateStyle = vm::updateEntityStyle,
             onUpdateGeometry = vm::updateEntityGeometry,
+            onSetTextStyle = vm::setEntityTextStyle,
+            onSetDimStyle = vm::setEntityDimStyle,
             onUpdateHatch = vm::updateHatchProperties,
             onUpdateBlock = vm::updateBlockReference,
             onExplode = vm::explodeEntityById,
             onErase = vm::eraseSelectedEntity,
             onDismiss = { vm.setPropertiesSheetOpen(false) },
+        )
+    }
+
+    // Text Style Manager dialog (STYLE / ST)
+    if (state.showTextStyleDialog) {
+        com.s25cad.ui.controls.TextStyleDialog(
+            styles = state.textStyles,
+            activeStyleName = state.activeTextStyle,
+            onUpsertStyle = vm::upsertTextStyle,
+            onSetActiveStyle = vm::setActiveTextStyle,
+            onDeleteStyle = vm::deleteTextStyle,
+            onDismiss = { vm.setTextStyleDialogOpen(false) },
+        )
+    }
+
+    // Dimension Style Manager dialog (DIMSTYLE / D)
+    if (state.showDimStyleDialog) {
+        com.s25cad.ui.controls.DimStyleDialog(
+            dimStyles = state.dimStyles,
+            activeDimStyleName = state.activeDimStyle,
+            textStyles = state.textStyles,
+            onUpsertDimStyle = vm::upsertDimStyle,
+            onSetActiveDimStyle = vm::setActiveDimStyle,
+            onDeleteDimStyle = vm::deleteDimStyle,
+            onDismiss = { vm.setDimStyleDialogOpen(false) },
         )
     }
 

@@ -264,7 +264,7 @@ fn imported_dimension_with_d_block_has_single_label() {
         let buf = loaded.build_render_buffer(Bounds2D::new(-10.0, -10.0, 50.0, 20.0), 0.1);
         let labels: Vec<&str> = buf.texts.iter().map(|t| t.content.as_str()).collect();
         let count_185 = labels.iter().filter(|&&l| l == "1.85").count();
-        let count_20 = labels.iter().filter(|&&l| l == "20").count();
+        let count_20 = labels.iter().filter(|&&l| l == "20" || l == "20.0000").count();
         assert_eq!(
             count_185, 1,
             "expected exactly one '1.85' label from *D1 in {path}, got labels={labels:?}"
@@ -1160,6 +1160,200 @@ fn angular_dimension_2ln_3pt_arc_explode_transforms_and_round_trip() {
     assert!(doc.undo());
     assert!(doc.entities.contains_key(&d_acute));
 }
+
+#[test]
+fn otrack_tangent_angles_line_and_arc_endpoint() {
+    let mut doc = CadDocument2D::new();
+    // Slanted line at ~33.9°
+    let angle_deg = 33.9_f64;
+    let rad = angle_deg.to_radians();
+    let end = Point2D::new(50.0 * rad.cos(), 50.0 * rad.sin());
+    doc.add_line(Point2D::new(0.0, 0.0), end).unwrap();
+
+    let snap_line = doc
+        .query_snap(Point2D::new(end.x + 0.5, end.y - 0.5), 5.0, None)
+        .expect("should snap to slanted line endpoint");
+    assert_eq!(snap_line.kind, SnapKind::Endpoint);
+    assert!(!snap_line.tangent_angles_rad.is_empty());
+    let got_deg = snap_line.tangent_angles_rad[0].to_degrees();
+    assert!((got_deg - angle_deg).abs() < 0.01, "expected {angle_deg}°, got {got_deg}°");
+
+    // Quarter arc centered at (100, 0), radius 20, start_angle = 0 -> tangent at (120, 0) is 90° (PI/2).
+    doc.add_arc(Point2D::new(100.0, 0.0), 20.0, 0.0, std::f64::consts::FRAC_PI_2)
+        .unwrap();
+    let snap_arc = doc
+        .query_snap(Point2D::new(120.2, 0.1), 5.0, None)
+        .expect("should snap to arc start endpoint");
+    assert_eq!(snap_arc.kind, SnapKind::Endpoint);
+    assert!(!snap_arc.tangent_angles_rad.is_empty());
+    assert!(
+        (snap_arc.tangent_angles_rad[0] - std::f64::consts::FRAC_PI_2).abs() < 1e-3,
+        "expected PI/2 tangent, got {}",
+        snap_arc.tangent_angles_rad[0]
+    );
+}
+
+#[test]
+fn text_style_crud_propagation_and_round_trip() {
+    use cad_core::CadTextStyle;
+
+    let mut doc = CadDocument2D::new();
+    // Standard is seeded with OSIFont and protected from deletion.
+    assert!(doc.text_styles.contains_key("Standard"));
+    assert_eq!(doc.text_styles["Standard"].font_name, "OSIFont");
+    assert!(doc.delete_text_style("Standard".into()).is_err());
+
+    let custom = CadTextStyle {
+        name: "TITLE".into(),
+        font_name: "Liberation Sans".into(),
+        is_bold: true,
+        is_italic: true,
+        fixed_height: 0.0,
+        width_factor: 1.25,
+        oblique_angle_deg: 12.0,
+    };
+    doc.upsert_text_style(custom.clone()).unwrap();
+    doc.set_active_text_style("TITLE".into()).unwrap();
+
+    let tid = doc
+        .add_text(Point2D::new(10.0, 10.0), "PLAN VIEW".into(), 5.0, 0.0)
+        .unwrap();
+    let props = doc.entities.get(&tid).unwrap().to_properties();
+    assert_eq!(props.text_style_name.as_deref(), Some("TITLE"));
+
+    let buf = doc.build_render_buffer(Bounds2D::new(0.0, 0.0, 100.0, 100.0), 0.25);
+    assert_eq!(buf.texts.len(), 1);
+    let tp = &buf.texts[0];
+    assert_eq!(tp.font_name, "Liberation Sans");
+    assert!(tp.is_bold);
+    assert!(tp.is_italic);
+    assert!((tp.width_factor - 1.25).abs() < 1e-3);
+    assert!((tp.oblique_angle_deg - 12.0).abs() < 1e-3);
+
+    // Editing style updates rendered text immediately.
+    let mut updated = custom.clone();
+    updated.font_name = "Roboto".into();
+    updated.width_factor = 0.85;
+    doc.upsert_text_style(updated).unwrap();
+    let buf2 = doc.build_render_buffer(Bounds2D::new(0.0, 0.0, 100.0, 100.0), 0.25);
+    assert_eq!(buf2.texts[0].font_name, "Roboto");
+    assert!((buf2.texts[0].width_factor - 0.85).abs() < 1e-3);
+
+    // DXF & DWG round-trip preserves text style definition and entity link.
+    for (path, force_dxf) in [
+        ("/tmp/s25cad_tstyle_rt.dxf", true),
+        ("/tmp/s25cad_tstyle_rt.dwg", false),
+    ] {
+        doc.save_file(path, CadFileVersion::R2018, force_dxf).unwrap();
+        let mut loaded = CadDocument2D::new();
+        loaded.load_file(path).unwrap();
+        let ts = loaded.text_styles.get("TITLE").expect("missing TITLE style");
+        assert_eq!(ts.font_name, "Roboto");
+        assert!((ts.width_factor - 0.85).abs() < 1e-3);
+        assert!((ts.oblique_angle_deg - 12.0).abs() < 1e-2);
+        let _ = std::fs::remove_file(path);
+    }
+
+    // Deleting TITLE reassigns Text back to Standard.
+    let reassigned = doc.delete_text_style("TITLE".into()).unwrap();
+    assert_eq!(reassigned, 1);
+    assert_eq!(
+        doc.entities.get(&tid).unwrap().to_properties().text_style_name.as_deref(),
+        Some("Standard")
+    );
+}
+
+#[test]
+fn dim_style_crud_scale_arrows_units_and_round_trip() {
+    use cad_core::{CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical};
+
+    let mut doc = CadDocument2D::new();
+    assert!(doc.dim_styles.contains_key("Standard"));
+    assert!(doc.dim_styles.contains_key("ISO-25"));
+    assert!(doc.delete_dim_style("Standard".into()).is_err());
+
+    doc.upsert_text_style(CadTextStyle {
+        name: "DIMFONT".into(),
+        font_name: "Liberation Mono".into(),
+        is_bold: false,
+        is_italic: false,
+        fixed_height: 0.0,
+        width_factor: 1.0,
+        oblique_angle_deg: 0.0,
+    })
+    .unwrap();
+
+    let arch = CadDimStyle {
+        name: "ARCH_MM".into(),
+        dim_line_color: Some(0xFF00FF00),
+        ext_line_color: Some(0xFFFF0000),
+        ext_line_extend: 1.0,
+        ext_line_offset: 0.5,
+        suppress_ext_1: false,
+        suppress_ext_2: false,
+        arrow_type: DimArrowType::ClosedFilled,
+        arrow_size: 1.5,
+        text_style: "DIMFONT".into(),
+        text_color: Some(0xFFFFFF00),
+        text_height: 2.0,
+        text_placement_v: DimTextVertical::Above,
+        text_aligned: true,
+        text_gap: 0.5,
+        overall_scale: 2.0,
+        precision: 2,
+        prefix: "W=".into(),
+        suffix: " mm".into(),
+        scale_factor: 1.0,
+        suppress_trailing_zeros: false,
+        angular_precision: 1,
+    };
+    doc.upsert_dim_style(arch.clone()).unwrap();
+    doc.set_active_dim_style("ARCH_MM".into()).unwrap();
+
+    let did = doc
+        .add_dimension(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(100.0, 0.0),
+            Point2D::new(50.0, 20.0),
+            false,
+            0.0,
+        )
+        .unwrap();
+
+    let buf = doc.build_render_buffer(Bounds2D::new(-50.0, -50.0, 150.0, 100.0), 0.25);
+    assert_eq!(buf.texts.len(), 1);
+    assert_eq!(buf.texts[0].content, "W=100.00 mm");
+    assert_eq!(buf.texts[0].font_name, "Liberation Mono");
+    assert!((buf.texts[0].height - 4.0).abs() < 1e-3, "overall_scale 2.0 * text_height 2.0 = 4.0");
+    // ClosedFilled emits 2 filled triangle arrowheads!
+    assert_eq!(buf.filled_polygons.len(), 2);
+
+    // DXF & DWG round-trip preserves DimStyle settings.
+    for (path, force_dxf) in [
+        ("/tmp/s25cad_dstyle_rt.dxf", true),
+        ("/tmp/s25cad_dstyle_rt.dwg", false),
+    ] {
+        doc.save_file(path, CadFileVersion::R2018, force_dxf).unwrap();
+        let mut loaded = CadDocument2D::new();
+        loaded.load_file(path).unwrap();
+        let ds = loaded.dim_styles.get("ARCH_MM").expect("missing ARCH_MM dimstyle");
+        assert!((ds.overall_scale - 2.0).abs() < 1e-3);
+        assert_eq!(ds.prefix, "W=");
+        assert_eq!(ds.suffix, " mm");
+        assert_eq!(ds.precision, 2);
+        assert_eq!(ds.text_style, "DIMFONT");
+        let _ = std::fs::remove_file(path);
+    }
+
+    // Deleting ARCH_MM reassigns dimension back to Standard.
+    let reassigned = doc.delete_dim_style("ARCH_MM".into()).unwrap();
+    assert_eq!(reassigned, 1);
+    assert_eq!(
+        doc.entities.get(&did).unwrap().to_properties().dim_style_name.as_deref(),
+        Some("Standard")
+    );
+}
+
 
 
 

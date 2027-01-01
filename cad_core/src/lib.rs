@@ -10,6 +10,7 @@ pub mod modify;
 pub mod mtext;
 pub mod osnap;
 pub mod spatial;
+pub mod styles;
 pub mod types;
 pub mod undo;
 
@@ -23,6 +24,7 @@ pub use ffi::CadEngine;
 pub use hatch::{FilledPolygon, HatchBoundary, HatchPattern, HatchPreview};
 pub use io_acad::FileIoSummary;
 pub use layer::{Layer, LineTypeKind};
+pub use styles::{CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical};
 pub use types::{
     snap_flags, Bounds2D, CadError, CadFileVersion, Point2D, SnapKind, SnapResult, UnitSystem,
 };

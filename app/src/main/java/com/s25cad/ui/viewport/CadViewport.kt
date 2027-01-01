@@ -69,6 +69,11 @@ private data class TextWrapKey(
     val content: String,
     val height: Float,
     val wrapWidth: Float,
+    val fontName: String,
+    val isBold: Boolean,
+    val isItalic: Boolean,
+    val widthFactor: Float,
+    val obliqueAngleDeg: Float,
 )
 
 private data class FingerGestureState(
@@ -171,11 +176,12 @@ fun CadViewport(
     dynInputEnabled: Boolean = true,
     polarSnapAngleDeg: Double? = null,
     otrackEnabled: Boolean = false,
-    acquiredSnapPoints: List<Point2D> = emptyList(),
-    activeTrackRays: List<Pair<Point2D, Point2D>> = emptyList(),
+    acquiredSnapPoints: List<com.s25cad.state.AcquiredOtrackPoint> = emptyList(),
+    activeTrackRays: List<com.s25cad.state.ActiveTrackRay> = emptyList(),
     otrackIntersection: Point2D? = null,
+    otrackIntersectionLabel: String? = null,
     canDrawWithFinger: Boolean = false,
-    onDwellOtrackPoint: (Point2D) -> Unit = {},
+    onDwellOtrackPoint: (Point2D, List<Double>) -> Unit = { _, _ -> },
     onStylusActivityDetected: () -> Unit = {},
     onViewportSized: (Float, Float) -> Unit,
     onPanBy: (Float, Float) -> Unit,
@@ -191,6 +197,8 @@ fun CadViewport(
     onHoverExit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    remember(context) { CadFontManager.init(context) }
     val currentViewport by rememberUpdatedState(viewport)
     val currentCommand by rememberUpdatedState(command)
     val currentSelectedCount by rememberUpdatedState(selectedCount)
@@ -219,7 +227,7 @@ fun CadViewport(
         if (!otrackEnabled || acquirableSnap == null) return@LaunchedEffect
         val dwellMs = if (canDrawWithFinger) 350L else 300L
         delay(dwellMs)
-        currentOnDwellOtrack(acquirableSnap.point)
+        currentOnDwellOtrack(acquirableSnap.point, acquirableSnap.tangentAnglesRad)
     }
 
     // Live Blue Window / Green Crossing drag-box state (works for S Pen and 1-finger draw mode)
@@ -665,7 +673,19 @@ fun CadViewport(
                         continue
                     }
 
-                    val wrapKey = TextWrapKey(txt.content, txt.height, txt.wrapWidth)
+                    entityTextPaint.typeface = CadFontManager.getTypeface(txt.fontName, txt.isBold, txt.isItalic)
+                    entityTextPaint.textScaleX = txt.widthFactor.coerceIn(0.1f, 10f)
+                    entityTextPaint.textSkewX = -kotlin.math.tan(txt.obliqueAngleDeg.toDouble() * PI / 180.0).toFloat()
+                    val wrapKey = TextWrapKey(
+                        txt.content,
+                        txt.height,
+                        txt.wrapWidth,
+                        txt.fontName,
+                        txt.isBold,
+                        txt.isItalic,
+                        txt.widthFactor,
+                        txt.obliqueAngleDeg,
+                    )
                     val lines = textWrapCache.getOrPut(wrapKey) {
                         val canonicalMaxWidth = if (
                             txt.wrapWidth.isFinite() && txt.wrapWidth > 0f &&
@@ -688,14 +708,15 @@ fun CadViewport(
                         else -> Paint.Align.LEFT
                     }
 
+                    val fm = entityTextPaint.fontMetrics ?: canonicalFontMetrics
                     val startY = when (txt.vAlign.toInt()) {
                         1 -> { // Middle
                             val totalH = (lines.size - 1) * lineStepCanonical +
-                                (canonicalFontMetrics.descent - canonicalFontMetrics.ascent)
-                            -totalH * 0.5f - canonicalFontMetrics.ascent
+                                (fm.descent - fm.ascent)
+                            -totalH * 0.5f - fm.ascent
                         }
                         2 -> { // Top
-                            -canonicalFontMetrics.ascent
+                            -fm.ascent
                         }
                         else -> { // Baseline / Bottom
                             -((lines.size - 1) * lineStepCanonical)
@@ -768,6 +789,7 @@ fun CadViewport(
                     acquiredPoints = acquiredSnapPoints,
                     activeRays = activeTrackRays,
                     intersection = otrackIntersection,
+                    intersectionLabel = otrackIntersectionLabel,
                 )
             }
 

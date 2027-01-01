@@ -41,6 +41,7 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             h_align,
             v_align,
             wrap_width,
+            style_name,
         } => EntityGeometry::Text {
             position: position.add(dx, dy),
             content: content.clone(),
@@ -49,6 +50,7 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             h_align: *h_align,
             v_align: *v_align,
             wrap_width: *wrap_width,
+            style_name: style_name.clone(),
         },
         EntityGeometry::Dimension {
             p1,
@@ -59,6 +61,7 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             text_height,
             block_cache,
             angular,
+            dim_style_name,
         } => EntityGeometry::Dimension {
             p1: p1.add(dx, dy),
             p2: p2.add(dx, dy),
@@ -74,6 +77,7 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
                 arc_point: a.arc_point.add(dx, dy),
                 two_line: a.two_line,
             }),
+            dim_style_name: dim_style_name.clone(),
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: origin.add(dx, dy),
@@ -184,6 +188,7 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             h_align,
             v_align,
             wrap_width,
+            style_name,
         } => EntityGeometry::Text {
             position: geometry::rotate_point(*position, center, angle_rad),
             content: content.clone(),
@@ -192,6 +197,7 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             h_align: *h_align,
             v_align: *v_align,
             wrap_width: *wrap_width,
+            style_name: style_name.clone(),
         },
         EntityGeometry::Dimension {
             p1,
@@ -202,6 +208,7 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             text_height,
             block_cache,
             angular,
+            dim_style_name,
         } => EntityGeometry::Dimension {
             p1: geometry::rotate_point(*p1, center, angle_rad),
             p2: geometry::rotate_point(*p2, center, angle_rad),
@@ -219,6 +226,7 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
                 arc_point: geometry::rotate_point(a.arc_point, center, angle_rad),
                 two_line: a.two_line,
             }),
+            dim_style_name: dim_style_name.clone(),
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: geometry::rotate_point(*origin, center, angle_rad),
@@ -339,6 +347,7 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             h_align,
             v_align,
             wrap_width,
+            style_name,
         } => EntityGeometry::Text {
             position: geometry::mirror_point(*position, a, b),
             content: content.clone(),
@@ -347,6 +356,7 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             h_align: *h_align,
             v_align: *v_align,
             wrap_width: *wrap_width,
+            style_name: style_name.clone(),
         },
         EntityGeometry::Dimension {
             p1,
@@ -357,6 +367,7 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             text_height,
             block_cache,
             angular,
+            dim_style_name,
         } => EntityGeometry::Dimension {
             p1: geometry::mirror_point(*p1, a, b),
             p2: geometry::mirror_point(*p2, a, b),
@@ -372,6 +383,7 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
                 arc_point: geometry::mirror_point(ang.arc_point, a, b),
                 two_line: ang.two_line,
             }),
+            dim_style_name: dim_style_name.clone(),
         },
         EntityGeometry::XLine { origin, direction } => {
             let p2 = origin.add(direction.x, direction.y);
@@ -1111,6 +1123,7 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             h_align,
             v_align,
             wrap_width,
+            style_name,
         } => EntityGeometry::Text {
             position: scale_point(*position, base, f),
             content: content.clone(),
@@ -1119,6 +1132,7 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             h_align: *h_align,
             v_align: *v_align,
             wrap_width: *wrap_width * f,
+            style_name: style_name.clone(),
         },
         EntityGeometry::Dimension {
             p1,
@@ -1128,6 +1142,7 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             text_override,
             text_height,
             angular,
+            dim_style_name,
             ..
         } => EntityGeometry::Dimension {
             p1: scale_point(*p1, base, f),
@@ -1144,6 +1159,7 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
                 arc_point: scale_point(a.arc_point, base, f),
                 two_line: a.two_line,
             }),
+            dim_style_name: dim_style_name.clone(),
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: scale_point(*origin, base, f),
@@ -1322,6 +1338,7 @@ pub fn stretch_entity(
             h_align,
             v_align,
             wrap_width,
+            style_name,
         } => {
             let (np, m) = stretch_pt(*position, crossing, dx, dy);
             moved_any = m;
@@ -1333,6 +1350,7 @@ pub fn stretch_entity(
                 h_align: *h_align,
                 v_align: *v_align,
                 wrap_width: *wrap_width,
+                style_name: style_name.clone(),
             }
         }
         EntityGeometry::Dimension {
@@ -1344,6 +1362,7 @@ pub fn stretch_entity(
             text_height,
             block_cache,
             angular,
+            dim_style_name,
         } => {
             if let Some(ang) = angular {
                 let (nv, mv) = stretch_pt(ang.vertex, crossing, dx, dy);
@@ -1374,6 +1393,7 @@ pub fn stretch_entity(
                         arc_point: narc,
                         two_line: ang.two_line,
                     }),
+                    dim_style_name: dim_style_name.clone(),
                 }
             } else {
                 let (np1, m1) = stretch_pt(*p1, crossing, dx, dy);
@@ -1396,6 +1416,7 @@ pub fn stretch_entity(
                     text_height: *text_height,
                     block_cache: new_cache,
                     angular: None,
+                    dim_style_name: dim_style_name.clone(),
                 }
             }
         }
@@ -1964,6 +1985,7 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
             text_height,
             block_cache,
             angular,
+            ..
         } => {
             let mut out = Vec::new();
             if let Some(cache) = block_cache {
@@ -1982,6 +2004,7 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                         h_align: lbl.h_align,
                         v_align: lbl.v_align,
                         wrap_width: lbl.wrap_width,
+                        style_name: "Standard".to_string(),
                     });
                 }
             } else if let Some(ang) = angular {
@@ -2021,6 +2044,7 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                         h_align: 1,
                         v_align: 0,
                         wrap_width: 0.0,
+                        style_name: "Standard".to_string(),
                     });
                 }
             } else {
@@ -2058,6 +2082,7 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                         h_align: 1,
                         v_align: 0,
                         wrap_width: 0.0,
+                        style_name: "Standard".to_string(),
                     });
                 }
             }

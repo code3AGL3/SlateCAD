@@ -165,6 +165,7 @@ pub fn transform_block_child(
             h_align,
             v_align,
             wrap_width,
+            style_name,
         } => EntityGeometry::Text {
             position: pt(*position),
             content: content.clone(),
@@ -173,6 +174,7 @@ pub fn transform_block_child(
             h_align: *h_align,
             v_align: *v_align,
             wrap_width: *wrap_width * sx.abs(),
+            style_name: style_name.clone(),
         },
         EntityGeometry::Dimension {
             p1,
@@ -182,6 +184,7 @@ pub fn transform_block_child(
             text_override,
             text_height,
             angular,
+            dim_style_name,
             ..
         } => EntityGeometry::Dimension {
             p1: pt(*p1),
@@ -198,6 +201,7 @@ pub fn transform_block_child(
                 arc_point: pt(a.arc_point),
                 two_line: a.two_line,
             }),
+            dim_style_name: dim_style_name.clone(),
         },
         EntityGeometry::XLine { origin, direction } => {
             let dir = geometry::normalize_dir(transform_block_vec(*direction, sx, sy, rotation_rad))

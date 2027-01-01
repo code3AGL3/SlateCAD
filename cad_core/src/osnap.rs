@@ -29,6 +29,71 @@ fn entity_segments(entity: &Entity2D) -> Vec<(Point2D, Point2D)> {
     }
 }
 
+/// Normalize a direction angle into `[0, π)` radians.
+#[inline]
+fn norm_tangent_rad(angle: f64) -> f64 {
+    let pi = std::f64::consts::PI;
+    let mut r = angle % pi;
+    if r < 0.0 {
+        r += pi;
+    }
+    if (pi - r).abs() < 1e-9 || r.abs() < 1e-9 {
+        0.0
+    } else {
+        r
+    }
+}
+
+#[inline]
+fn seg_angle_opt(a: Point2D, b: Point2D) -> Option<f64> {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    if dx.hypot(dy) <= geometry::EPS {
+        None
+    } else {
+        Some(norm_tangent_rad(dy.atan2(dx)))
+    }
+}
+
+fn push_unique_tangent(out: &mut Vec<f64>, ang: f64) {
+    let pi = std::f64::consts::PI;
+    let n = norm_tangent_rad(ang);
+    let exists = out.iter().any(|&x| {
+        let d = (x - n).abs();
+        d < 1e-4 || (pi - d).abs() < 1e-4
+    });
+    if !exists {
+        out.push(n);
+    }
+}
+
+fn polyline_vertex_tangents(points: &[Point2D], idx: usize, closed: bool) -> Vec<f64> {
+    let n = points.len();
+    let mut out = Vec::with_capacity(2);
+    if n < 2 {
+        return out;
+    }
+    if idx > 0 {
+        if let Some(a) = seg_angle_opt(points[idx - 1], points[idx]) {
+            push_unique_tangent(&mut out, a);
+        }
+    } else if closed {
+        if let Some(a) = seg_angle_opt(points[n - 1], points[0]) {
+            push_unique_tangent(&mut out, a);
+        }
+    }
+    if idx + 1 < n {
+        if let Some(a) = seg_angle_opt(points[idx], points[idx + 1]) {
+            push_unique_tangent(&mut out, a);
+        }
+    } else if closed {
+        if let Some(a) = seg_angle_opt(points[n - 1], points[0]) {
+            push_unique_tangent(&mut out, a);
+        }
+    }
+    out
+}
+
 /// Real-time Object Snap query backed by the R*-tree spatial index.
 #[allow(clippy::too_many_arguments)]
 pub fn find_snap(
@@ -80,28 +145,34 @@ pub fn find_snap(
     }
 
     let mut best: Option<(f64, u8, SnapResult)> = None;
-    let mut consider = |pt: Point2D, kind: SnapKind, entity_id: EntityId, priority: u8| {
+    let mut consider_t = |pt: Point2D, kind: SnapKind, entity_id: EntityId, priority: u8, tangents: Vec<f64>| {
         if !pt.is_finite() {
             return;
         }
         let d = cursor.dist(pt);
         if d <= tolerance_world {
-            let replace = match best {
+            let replace = match &best {
                 None => true,
                 Some((bd, bp, _)) => {
                     // Nearest (priority 6) is always strictly a fallback when no exact snap is within tolerance.
                     let is_nearest = priority == 6;
-                    let best_is_nearest = bp == 6;
+                    let best_is_nearest = *bp == 6;
                     if best_is_nearest && !is_nearest {
                         true
                     } else if is_nearest && !best_is_nearest {
                         false
                     } else {
-                        d + 1e-6 < bd || ((d - bd).abs() <= 1e-6 && priority < bp)
+                        d + 1e-6 < *bd || ((d - *bd).abs() <= 1e-6 && priority < *bp)
                     }
                 }
             };
             if replace {
+                let mut clean_t = Vec::with_capacity(tangents.len());
+                for t in tangents {
+                    if t.is_finite() {
+                        push_unique_tangent(&mut clean_t, t);
+                    }
+                }
                 best = Some((
                     d,
                     priority,
@@ -109,8 +180,19 @@ pub fn find_snap(
                         point: pt,
                         kind,
                         entity_id,
+                        tangent_angles_rad: clean_t,
                     },
                 ));
+            } else if let Some((bd, bp, ref mut cur)) = best {
+                // If another snap sits at virtually the exact same point (e.g. shared endpoint vertex),
+                // merge its tangent angle(s) so OTRACK knows every attached edge direction!
+                if d + 1e-5 >= bd && (d - bd).abs() <= 1e-5 && priority == bp && cur.point.dist(pt) <= 1e-4 {
+                    for t in tangents {
+                        if t.is_finite() {
+                            push_unique_tangent(&mut cur.tangent_angles_rad, t);
+                        }
+                    }
+                }
             }
         }
     };
@@ -118,12 +200,13 @@ pub fn find_snap(
     for e in &candidates {
         match &e.geometry {
             EntityGeometry::Line { start, end } => {
+                let tvec = seg_angle_opt(*start, *end).into_iter().collect::<Vec<_>>();
                 if snap_mask & snap_flags::ENDPOINT != 0 {
-                    consider(*start, SnapKind::Endpoint, e.id, 1);
-                    consider(*end, SnapKind::Endpoint, e.id, 1);
+                    consider_t(*start, SnapKind::Endpoint, e.id, 1, tvec.clone());
+                    consider_t(*end, SnapKind::Endpoint, e.id, 1, tvec.clone());
                 }
                 if snap_mask & snap_flags::MIDPOINT != 0 {
-                    consider(start.midpoint(*end), SnapKind::Midpoint, e.id, 2);
+                    consider_t(start.midpoint(*end), SnapKind::Midpoint, e.id, 2, tvec.clone());
                 }
                 if snap_mask & snap_flags::PERPENDICULAR != 0 {
                     if let Some(ref_pt) = base_point {
@@ -131,33 +214,38 @@ pub fn find_snap(
                             geometry::project_point_onto_line(ref_pt, *start, *end)
                         {
                             if (0.0..=1.0).contains(&t) {
-                                consider(proj, SnapKind::Perpendicular, e.id, 4);
+                                consider_t(proj, SnapKind::Perpendicular, e.id, 4, tvec.clone());
                             }
                         }
                     }
                 }
                 if snap_mask & snap_flags::NEAREST != 0 {
                     let (cp, _) = geometry::closest_point_on_segment(cursor, *start, *end);
-                    consider(cp, SnapKind::Nearest, e.id, 6);
+                    consider_t(cp, SnapKind::Nearest, e.id, 6, tvec);
                 }
             }
             EntityGeometry::Polyline { points, closed } => {
                 if snap_mask & snap_flags::ENDPOINT != 0 {
-                    for p in points {
-                        consider(*p, SnapKind::Endpoint, e.id, 1);
+                    for (idx, p) in points.iter().enumerate() {
+                        consider_t(
+                            *p,
+                            SnapKind::Endpoint,
+                            e.id,
+                            1,
+                            polyline_vertex_tangents(points, idx, *closed),
+                        );
                     }
                 }
                 if snap_mask & snap_flags::MIDPOINT != 0 {
                     for w in points.windows(2) {
-                        consider(w[0].midpoint(w[1]), SnapKind::Midpoint, e.id, 2);
+                        let tvec = seg_angle_opt(w[0], w[1]).into_iter().collect::<Vec<_>>();
+                        consider_t(w[0].midpoint(w[1]), SnapKind::Midpoint, e.id, 2, tvec);
                     }
                     if *closed && points.len() >= 2 {
-                        consider(
-                            points.last().unwrap().midpoint(points[0]),
-                            SnapKind::Midpoint,
-                            e.id,
-                            2,
-                        );
+                        let a = *points.last().unwrap();
+                        let b = points[0];
+                        let tvec = seg_angle_opt(a, b).into_iter().collect::<Vec<_>>();
+                        consider_t(a.midpoint(b), SnapKind::Midpoint, e.id, 2, tvec);
                     }
                 }
                 if snap_mask & snap_flags::PERPENDICULAR != 0 {
@@ -166,10 +254,18 @@ pub fn find_snap(
                             if let Some((proj, t)) = geometry::project_point_onto_line(ref_pt, a, b)
                             {
                                 if (0.0..=1.0).contains(&t) {
-                                    consider(proj, SnapKind::Perpendicular, e.id, 4);
+                                    let tvec = seg_angle_opt(a, b).into_iter().collect::<Vec<_>>();
+                                    consider_t(proj, SnapKind::Perpendicular, e.id, 4, tvec);
                                 }
                             }
                         }
+                    }
+                }
+                if snap_mask & snap_flags::NEAREST != 0 {
+                    for (a, b) in entity_segments(e) {
+                        let (cp, _) = geometry::closest_point_on_segment(cursor, a, b);
+                        let tvec = seg_angle_opt(a, b).into_iter().collect::<Vec<_>>();
+                        consider_t(cp, SnapKind::Nearest, e.id, 6, tvec);
                     }
                 }
             }
@@ -177,34 +273,54 @@ pub fn find_snap(
                 let c = geometry::rect_corners(*p1, *p2);
                 if snap_mask & snap_flags::ENDPOINT != 0 {
                     for pt in c {
-                        consider(pt, SnapKind::Endpoint, e.id, 1);
+                        consider_t(
+                            pt,
+                            SnapKind::Endpoint,
+                            e.id,
+                            1,
+                            vec![0.0, std::f64::consts::FRAC_PI_2],
+                        );
                     }
                 }
                 if snap_mask & snap_flags::MIDPOINT != 0 {
                     for i in 0..4 {
-                        consider(c[i].midpoint(c[(i + 1) % 4]), SnapKind::Midpoint, e.id, 2);
+                        let a = c[i];
+                        let b = c[(i + 1) % 4];
+                        let tvec = seg_angle_opt(a, b).into_iter().collect::<Vec<_>>();
+                        consider_t(a.midpoint(b), SnapKind::Midpoint, e.id, 2, tvec);
                     }
                 }
                 if snap_mask & snap_flags::CENTER != 0 {
-                    consider(c[0].midpoint(c[2]), SnapKind::Center, e.id, 3);
+                    consider_t(c[0].midpoint(c[2]), SnapKind::Center, e.id, 3, Vec::new());
                 }
                 if snap_mask & snap_flags::PERPENDICULAR != 0 {
                     if let Some(ref_pt) = base_point {
                         for i in 0..4 {
-                            if let Some((proj, t)) =
-                                geometry::project_point_onto_line(ref_pt, c[i], c[(i + 1) % 4])
+                            let a = c[i];
+                            let b = c[(i + 1) % 4];
+                            if let Some((proj, t)) = geometry::project_point_onto_line(ref_pt, a, b)
                             {
                                 if (0.0..=1.0).contains(&t) {
-                                    consider(proj, SnapKind::Perpendicular, e.id, 4);
+                                    let tvec = seg_angle_opt(a, b).into_iter().collect::<Vec<_>>();
+                                    consider_t(proj, SnapKind::Perpendicular, e.id, 4, tvec);
                                 }
                             }
                         }
                     }
                 }
+                if snap_mask & snap_flags::NEAREST != 0 {
+                    for i in 0..4 {
+                        let a = c[i];
+                        let b = c[(i + 1) % 4];
+                        let (cp, _) = geometry::closest_point_on_segment(cursor, a, b);
+                        let tvec = seg_angle_opt(a, b).into_iter().collect::<Vec<_>>();
+                        consider_t(cp, SnapKind::Nearest, e.id, 6, tvec);
+                    }
+                }
             }
             EntityGeometry::Circle { center, radius } => {
                 if snap_mask & snap_flags::CENTER != 0 {
-                    consider(*center, SnapKind::Center, e.id, 2);
+                    consider_t(*center, SnapKind::Center, e.id, 2, Vec::new());
                 }
                 if snap_mask & snap_flags::QUADRANT != 0 {
                     for q in [
@@ -213,7 +329,7 @@ pub fn find_snap(
                         center.add(-*radius, 0.0),
                         center.add(0.0, -*radius),
                     ] {
-                        consider(q, SnapKind::Quadrant, e.id, 3);
+                        consider_t(q, SnapKind::Quadrant, e.id, 3, Vec::new());
                     }
                 }
                 if snap_mask & snap_flags::PERPENDICULAR != 0 {
@@ -224,7 +340,7 @@ pub fn find_snap(
                                 center.x + (ref_pt.x - center.x) * (radius / d),
                                 center.y + (ref_pt.y - center.y) * (radius / d),
                             );
-                            consider(pt, SnapKind::Perpendicular, e.id, 4);
+                            consider_t(pt, SnapKind::Perpendicular, e.id, 4, Vec::new());
                         }
                     }
                 }
@@ -236,7 +352,7 @@ pub fn find_snap(
                 end_angle,
             } => {
                 if snap_mask & snap_flags::CENTER != 0 {
-                    consider(*center, SnapKind::Center, e.id, 2);
+                    consider_t(*center, SnapKind::Center, e.id, 2, Vec::new());
                 }
                 if snap_mask & snap_flags::ENDPOINT != 0 {
                     let ps = Point2D::new(
@@ -247,8 +363,10 @@ pub fn find_snap(
                         center.x + radius * end_angle.cos(),
                         center.y + radius * end_angle.sin(),
                     );
-                    consider(ps, SnapKind::Endpoint, e.id, 1);
-                    consider(pe, SnapKind::Endpoint, e.id, 1);
+                    let ts = norm_tangent_rad(start_angle + std::f64::consts::FRAC_PI_2);
+                    let te = norm_tangent_rad(end_angle + std::f64::consts::FRAC_PI_2);
+                    consider_t(ps, SnapKind::Endpoint, e.id, 1, vec![ts]);
+                    consider_t(pe, SnapKind::Endpoint, e.id, 1, vec![te]);
                 }
                 if snap_mask & snap_flags::MIDPOINT != 0 {
                     let mid_a = start_angle + 0.5 * geometry::ccw_sweep(*start_angle, *end_angle);
@@ -256,44 +374,46 @@ pub fn find_snap(
                         center.x + radius * mid_a.cos(),
                         center.y + radius * mid_a.sin(),
                     );
-                    consider(pm, SnapKind::Midpoint, e.id, 2);
+                    let tm = norm_tangent_rad(mid_a + std::f64::consts::FRAC_PI_2);
+                    consider_t(pm, SnapKind::Midpoint, e.id, 2, vec![tm]);
                 }
             }
             EntityGeometry::Text { position, .. } => {
                 if snap_mask & snap_flags::ENDPOINT != 0 {
-                    consider(*position, SnapKind::Endpoint, e.id, 3);
+                    consider_t(*position, SnapKind::Endpoint, e.id, 3, Vec::new());
                 }
             }
             EntityGeometry::Dimension { p1, p2, angular, .. } => {
                 if snap_mask & snap_flags::ENDPOINT != 0 {
                     if let Some(a) = angular {
-                        consider(a.vertex, SnapKind::Endpoint, e.id, 3);
-                        consider(a.arm1, SnapKind::Endpoint, e.id, 3);
-                        consider(a.arm2, SnapKind::Endpoint, e.id, 3);
+                        consider_t(a.vertex, SnapKind::Endpoint, e.id, 3, Vec::new());
+                        consider_t(a.arm1, SnapKind::Endpoint, e.id, 3, Vec::new());
+                        consider_t(a.arm2, SnapKind::Endpoint, e.id, 3, Vec::new());
                     } else {
-                        consider(*p1, SnapKind::Endpoint, e.id, 3);
-                        consider(*p2, SnapKind::Endpoint, e.id, 3);
+                        consider_t(*p1, SnapKind::Endpoint, e.id, 3, Vec::new());
+                        consider_t(*p2, SnapKind::Endpoint, e.id, 3, Vec::new());
                     }
                 }
             }
             EntityGeometry::XLine { origin, direction } => {
                 let b = origin.add(direction.x, direction.y);
+                let tvec = seg_angle_opt(*origin, b).into_iter().collect::<Vec<_>>();
                 if snap_mask & snap_flags::PERPENDICULAR != 0 {
                     if let Some(ref_pt) = base_point {
                         if let Some((proj, _)) = geometry::project_point_onto_line(ref_pt, *origin, b) {
-                            consider(proj, SnapKind::Perpendicular, e.id, 4);
+                            consider_t(proj, SnapKind::Perpendicular, e.id, 4, tvec.clone());
                         }
                     }
                 }
                 if snap_mask & snap_flags::NEAREST != 0 {
                     if let Some((proj, _)) = geometry::project_point_onto_line(cursor, *origin, b) {
-                        consider(proj, SnapKind::Nearest, e.id, 6);
+                        consider_t(proj, SnapKind::Nearest, e.id, 6, tvec);
                     }
                 }
             }
             EntityGeometry::Point { position } => {
                 if snap_mask & snap_flags::NODE != 0 {
-                    consider(*position, SnapKind::Node, e.id, 1);
+                    consider_t(*position, SnapKind::Node, e.id, 1, Vec::new());
                 }
             }
             EntityGeometry::Ellipse {
@@ -303,55 +423,61 @@ pub fn find_snap(
                 ..
             } => {
                 if snap_mask & snap_flags::CENTER != 0 {
-                    consider(*center, SnapKind::Center, e.id, 2);
+                    consider_t(*center, SnapKind::Center, e.id, 2, Vec::new());
                 }
                 if snap_mask & snap_flags::QUADRANT != 0 {
                     for q in geometry::ellipse_quadrants(*center, *major_axis_vec, *minor_ratio) {
-                        consider(q, SnapKind::Quadrant, e.id, 3);
+                        consider_t(q, SnapKind::Quadrant, e.id, 3, Vec::new());
                     }
                 }
             }
             EntityGeometry::Spline { fit_points, .. } => {
                 if snap_mask & snap_flags::ENDPOINT != 0 {
                     for fp in fit_points {
-                        consider(*fp, SnapKind::Endpoint, e.id, 1);
+                        consider_t(*fp, SnapKind::Endpoint, e.id, 1, Vec::new());
                     }
                 }
             }
             EntityGeometry::Hatch { .. } => {}
             EntityGeometry::BlockReference { insert, .. } => {
                 if snap_mask & snap_flags::INSERTION != 0 {
-                    consider(*insert, SnapKind::Insertion, e.id, 1);
+                    consider_t(*insert, SnapKind::Insertion, e.id, 1, Vec::new());
                 }
                 let children = block::expand_block_reference(e, blocks);
                 for ch in &children {
                     match &ch.geometry {
                         EntityGeometry::Line { start, end } => {
+                            let tvec = seg_angle_opt(*start, *end).into_iter().collect::<Vec<_>>();
                             if snap_mask & snap_flags::ENDPOINT != 0 {
-                                consider(*start, SnapKind::Endpoint, e.id, 1);
-                                consider(*end, SnapKind::Endpoint, e.id, 1);
+                                consider_t(*start, SnapKind::Endpoint, e.id, 1, tvec.clone());
+                                consider_t(*end, SnapKind::Endpoint, e.id, 1, tvec.clone());
                             }
                             if snap_mask & snap_flags::MIDPOINT != 0 {
-                                consider(start.midpoint(*end), SnapKind::Midpoint, e.id, 2);
+                                consider_t(start.midpoint(*end), SnapKind::Midpoint, e.id, 2, tvec);
                             }
                         }
                         EntityGeometry::Polyline { points, closed } => {
                             if snap_mask & snap_flags::ENDPOINT != 0 {
-                                for p in points {
-                                    consider(*p, SnapKind::Endpoint, e.id, 1);
+                                for (idx, p) in points.iter().enumerate() {
+                                    consider_t(
+                                        *p,
+                                        SnapKind::Endpoint,
+                                        e.id,
+                                        1,
+                                        polyline_vertex_tangents(points, idx, *closed),
+                                    );
                                 }
                             }
                             if snap_mask & snap_flags::MIDPOINT != 0 {
                                 for w in points.windows(2) {
-                                    consider(w[0].midpoint(w[1]), SnapKind::Midpoint, e.id, 2);
+                                    let tvec = seg_angle_opt(w[0], w[1]).into_iter().collect::<Vec<_>>();
+                                    consider_t(w[0].midpoint(w[1]), SnapKind::Midpoint, e.id, 2, tvec);
                                 }
                                 if *closed && points.len() >= 2 {
-                                    consider(
-                                        points.last().unwrap().midpoint(points[0]),
-                                        SnapKind::Midpoint,
-                                        e.id,
-                                        2,
-                                    );
+                                    let a = *points.last().unwrap();
+                                    let b = points[0];
+                                    let tvec = seg_angle_opt(a, b).into_iter().collect::<Vec<_>>();
+                                    consider_t(a.midpoint(b), SnapKind::Midpoint, e.id, 2, tvec);
                                 }
                             }
                         }
@@ -359,26 +485,30 @@ pub fn find_snap(
                             let c = geometry::rect_corners(*p1, *p2);
                             if snap_mask & snap_flags::ENDPOINT != 0 {
                                 for pt in c {
-                                    consider(pt, SnapKind::Endpoint, e.id, 1);
+                                    consider_t(
+                                        pt,
+                                        SnapKind::Endpoint,
+                                        e.id,
+                                        1,
+                                        vec![0.0, std::f64::consts::FRAC_PI_2],
+                                    );
                                 }
                             }
                             if snap_mask & snap_flags::MIDPOINT != 0 {
                                 for i in 0..4 {
-                                    consider(
-                                        c[i].midpoint(c[(i + 1) % 4]),
-                                        SnapKind::Midpoint,
-                                        e.id,
-                                        2,
-                                    );
+                                    let a = c[i];
+                                    let b = c[(i + 1) % 4];
+                                    let tvec = seg_angle_opt(a, b).into_iter().collect::<Vec<_>>();
+                                    consider_t(a.midpoint(b), SnapKind::Midpoint, e.id, 2, tvec);
                                 }
                             }
                             if snap_mask & snap_flags::CENTER != 0 {
-                                consider(c[0].midpoint(c[2]), SnapKind::Center, e.id, 3);
+                                consider_t(c[0].midpoint(c[2]), SnapKind::Center, e.id, 3, Vec::new());
                             }
                         }
                         EntityGeometry::Circle { center, radius } => {
                             if snap_mask & snap_flags::CENTER != 0 {
-                                consider(*center, SnapKind::Center, e.id, 2);
+                                consider_t(*center, SnapKind::Center, e.id, 2, Vec::new());
                             }
                             if snap_mask & snap_flags::QUADRANT != 0 {
                                 for q in [
@@ -387,7 +517,7 @@ pub fn find_snap(
                                     center.add(-*radius, 0.0),
                                     center.add(0.0, -*radius),
                                 ] {
-                                    consider(q, SnapKind::Quadrant, e.id, 3);
+                                    consider_t(q, SnapKind::Quadrant, e.id, 3, Vec::new());
                                 }
                             }
                         }
@@ -398,10 +528,12 @@ pub fn find_snap(
                             end_angle,
                         } => {
                             if snap_mask & snap_flags::CENTER != 0 {
-                                consider(*center, SnapKind::Center, e.id, 2);
+                                consider_t(*center, SnapKind::Center, e.id, 2, Vec::new());
                             }
                             if snap_mask & snap_flags::ENDPOINT != 0 {
-                                consider(
+                                let ts = norm_tangent_rad(start_angle + std::f64::consts::FRAC_PI_2);
+                                let te = norm_tangent_rad(end_angle + std::f64::consts::FRAC_PI_2);
+                                consider_t(
                                     Point2D::new(
                                         center.x + radius * start_angle.cos(),
                                         center.y + radius * start_angle.sin(),
@@ -409,8 +541,9 @@ pub fn find_snap(
                                     SnapKind::Endpoint,
                                     e.id,
                                     1,
+                                    vec![ts],
                                 );
-                                consider(
+                                consider_t(
                                     Point2D::new(
                                         center.x + radius * end_angle.cos(),
                                         center.y + radius * end_angle.sin(),
@@ -418,12 +551,13 @@ pub fn find_snap(
                                     SnapKind::Endpoint,
                                     e.id,
                                     1,
+                                    vec![te],
                                 );
                             }
                         }
                         EntityGeometry::Point { position } => {
                             if snap_mask & snap_flags::NODE != 0 {
-                                consider(*position, SnapKind::Node, e.id, 1);
+                                consider_t(*position, SnapKind::Node, e.id, 1, Vec::new());
                             }
                         }
                         _ => {}
@@ -447,7 +581,10 @@ pub fn find_snap(
                     for (b1, b2) in &segs_b {
                         if let Some(ip) = geometry::segment_segment_intersection(*a1, *a2, *b1, *b2)
                         {
-                            consider(ip, SnapKind::Intersection, a.id, 1);
+                            let mut tvec = Vec::with_capacity(2);
+                            if let Some(ang) = seg_angle_opt(*a1, *a2) { tvec.push(ang); }
+                            if let Some(ang) = seg_angle_opt(*b1, *b2) { tvec.push(ang); }
+                            consider_t(ip, SnapKind::Intersection, a.id, 1, tvec);
                         }
                     }
                 }
@@ -469,23 +606,30 @@ pub fn find_snap(
                             *o2,
                             o2.add(d2.x, d2.y),
                         ) {
-                            consider(ip, SnapKind::Intersection, a.id, 1);
+                            let mut tvec = Vec::with_capacity(2);
+                            if let Some(ang) = seg_angle_opt(*o1, o1.add(d1.x, d1.y)) { tvec.push(ang); }
+                            if let Some(ang) = seg_angle_opt(*o2, o2.add(d2.x, d2.y)) { tvec.push(ang); }
+                            consider_t(ip, SnapKind::Intersection, a.id, 1, tvec);
                         }
                     }
                     (EntityGeometry::XLine { origin, direction }, _) => {
                         let o2 = origin.add(direction.x, direction.y);
+                        let x_ang = seg_angle_opt(*origin, o2);
                         for (s1, s2) in &segs_b {
                             if let Some((ip, _, u)) =
                                 geometry::line_line_intersection_infinite(*origin, o2, *s1, *s2)
                             {
                                 if (-1e-7..=1.0 + 1e-7).contains(&u) {
-                                    consider(ip, SnapKind::Intersection, a.id, 1);
+                                    let mut tvec = Vec::with_capacity(2);
+                                    if let Some(ang) = x_ang { tvec.push(ang); }
+                                    if let Some(ang) = seg_angle_opt(*s1, *s2) { tvec.push(ang); }
+                                    consider_t(ip, SnapKind::Intersection, a.id, 1, tvec);
                                 }
                             }
                         }
                         if let EntityGeometry::Circle { center, radius } = b.geometry {
                             for (ip, _) in geometry::line_circle_intersections(*origin, o2, center, radius) {
-                                consider(ip, SnapKind::Intersection, a.id, 1);
+                                consider_t(ip, SnapKind::Intersection, a.id, 1, x_ang.into_iter().collect());
                             }
                         } else if let EntityGeometry::Arc {
                             center,
@@ -497,25 +641,31 @@ pub fn find_snap(
                             for (ip, _) in geometry::line_circle_intersections(*origin, o2, center, radius) {
                                 let ang = (ip.y - center.y).atan2(ip.x - center.x);
                                 if geometry::angle_on_ccw_arc(ang, start_angle, end_angle) {
-                                    consider(ip, SnapKind::Intersection, a.id, 1);
+                                    let mut tvec: Vec<f64> = x_ang.into_iter().collect();
+                                    tvec.push(norm_tangent_rad(ang + std::f64::consts::FRAC_PI_2));
+                                    consider_t(ip, SnapKind::Intersection, a.id, 1, tvec);
                                 }
                             }
                         }
                     }
                     (_, EntityGeometry::XLine { origin, direction }) => {
                         let o2 = origin.add(direction.x, direction.y);
+                        let x_ang = seg_angle_opt(*origin, o2);
                         for (s1, s2) in &segs_a {
                             if let Some((ip, _, u)) =
                                 geometry::line_line_intersection_infinite(*origin, o2, *s1, *s2)
                             {
                                 if (-1e-7..=1.0 + 1e-7).contains(&u) {
-                                    consider(ip, SnapKind::Intersection, b.id, 1);
+                                    let mut tvec = Vec::with_capacity(2);
+                                    if let Some(ang) = x_ang { tvec.push(ang); }
+                                    if let Some(ang) = seg_angle_opt(*s1, *s2) { tvec.push(ang); }
+                                    consider_t(ip, SnapKind::Intersection, b.id, 1, tvec);
                                 }
                             }
                         }
                         if let EntityGeometry::Circle { center, radius } = a.geometry {
                             for (ip, _) in geometry::line_circle_intersections(*origin, o2, center, radius) {
-                                consider(ip, SnapKind::Intersection, b.id, 1);
+                                consider_t(ip, SnapKind::Intersection, b.id, 1, x_ang.into_iter().collect());
                             }
                         } else if let EntityGeometry::Arc {
                             center,
@@ -527,7 +677,9 @@ pub fn find_snap(
                             for (ip, _) in geometry::line_circle_intersections(*origin, o2, center, radius) {
                                 let ang = (ip.y - center.y).atan2(ip.x - center.x);
                                 if geometry::angle_on_ccw_arc(ang, start_angle, end_angle) {
-                                    consider(ip, SnapKind::Intersection, b.id, 1);
+                                    let mut tvec: Vec<f64> = x_ang.into_iter().collect();
+                                    tvec.push(norm_tangent_rad(ang + std::f64::consts::FRAC_PI_2));
+                                    consider_t(ip, SnapKind::Intersection, b.id, 1, tvec);
                                 }
                             }
                         }
@@ -540,7 +692,7 @@ pub fn find_snap(
                         for (s1, s2) in &segs_b {
                             for (ip, t) in geometry::line_circle_intersections(*s1, *s2, *center, *radius) {
                                 if (-1e-7..=1.0 + 1e-7).contains(&t) {
-                                    consider(ip, SnapKind::Intersection, a.id, 1);
+                                    consider_t(ip, SnapKind::Intersection, a.id, 1, seg_angle_opt(*s1, *s2).into_iter().collect());
                                 }
                             }
                         }
@@ -549,7 +701,7 @@ pub fn find_snap(
                         for (s1, s2) in &segs_a {
                             for (ip, t) in geometry::line_circle_intersections(*s1, *s2, *center, *radius) {
                                 if (-1e-7..=1.0 + 1e-7).contains(&t) {
-                                    consider(ip, SnapKind::Intersection, b.id, 1);
+                                    consider_t(ip, SnapKind::Intersection, b.id, 1, seg_angle_opt(*s1, *s2).into_iter().collect());
                                 }
                             }
                         }
@@ -569,7 +721,9 @@ pub fn find_snap(
                                 if (-1e-7..=1.0 + 1e-7).contains(&t)
                                     && geometry::angle_on_ccw_arc(ang, *start_angle, *end_angle)
                                 {
-                                    consider(ip, SnapKind::Intersection, a.id, 1);
+                                    let mut tvec: Vec<f64> = seg_angle_opt(*s1, *s2).into_iter().collect();
+                                    tvec.push(norm_tangent_rad(ang + std::f64::consts::FRAC_PI_2));
+                                    consider_t(ip, SnapKind::Intersection, a.id, 1, tvec);
                                 }
                             }
                         }
@@ -589,7 +743,9 @@ pub fn find_snap(
                                 if (-1e-7..=1.0 + 1e-7).contains(&t)
                                     && geometry::angle_on_ccw_arc(ang, *start_angle, *end_angle)
                                 {
-                                    consider(ip, SnapKind::Intersection, b.id, 1);
+                                    let mut tvec: Vec<f64> = seg_angle_opt(*s1, *s2).into_iter().collect();
+                                    tvec.push(norm_tangent_rad(ang + std::f64::consts::FRAC_PI_2));
+                                    consider_t(ip, SnapKind::Intersection, b.id, 1, tvec);
                                 }
                             }
                         }
@@ -609,7 +765,7 @@ pub fn find_snap(
                 ) = (&a.geometry, &b.geometry)
                 {
                     for ip in geometry::circle_circle_intersections(*c1, *r1, *c2, *r2) {
-                        consider(ip, SnapKind::Intersection, a.id, 1);
+                        consider_t(ip, SnapKind::Intersection, a.id, 1, Vec::new());
                     }
                 }
             }

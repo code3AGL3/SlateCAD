@@ -193,11 +193,14 @@ pub mod snap_flags {
 }
 
 /// Result of a real-time OSNAP query.
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SnapResult {
     pub point: Point2D,
     pub kind: SnapKind,
     pub entity_id: u64,
+    /// Direction angle(s) in `[0, π)` radians of segment(s)/tangent(s) attached to the snapped point.
+    /// Used by off-angle OTRACK for Extension, Perpendicular, and Parallel tracking rays.
+    pub tangent_angles_rad: Vec<f64>,
 }
 
 /// DWG/DXF target format version for exports.
