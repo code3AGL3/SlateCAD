@@ -198,6 +198,18 @@ impl CadEngine {
             .query_snap(cursor, tolerance_world, base_point)
     }
 
+    pub fn query_track_ray_intersection(
+        &self,
+        cursor: Point2D,
+        tolerance_world: f64,
+        rays: Vec<crate::types::TrackRay>,
+    ) -> Option<crate::types::TrackRayHit> {
+        self.doc
+            .lock()
+            .unwrap()
+            .query_track_ray_intersection(cursor, tolerance_world, &rays)
+    }
+
     pub fn select_at(
         &self,
         world_pt: Point2D,

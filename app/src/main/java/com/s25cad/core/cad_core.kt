@@ -869,6 +869,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_query_snap(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_query_track_ray_intersection(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_redo(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_remove_layer(
@@ -1111,6 +1113,8 @@ internal object UniffiLib {
     external fun uniffi_cad_core_fn_method_cadengine_preview_leader(`ptr`: Long,`points`: RustBuffer.ByValue,`landingLength`: Double,`text`: RustBuffer.ByValue,`textHeight`: Double,`arrowType`: RustBuffer.ByValue,`arrowSize`: Double,`textPlacement`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_query_snap(`ptr`: Long,`cursor`: RustBuffer.ByValue,`toleranceWorld`: Double,`basePoint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_cad_core_fn_method_cadengine_query_track_ray_intersection(`ptr`: Long,`cursor`: RustBuffer.ByValue,`toleranceWorld`: Double,`rays`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_redo(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
@@ -1511,6 +1515,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_query_snap() and 0xFFFF) != 55563) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_query_track_ray_intersection() and 0xFFFF) != 373) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_redo() and 0xFFFF) != 39635) {
@@ -2267,6 +2274,8 @@ public interface CadEngineInterface {
     fun `previewLeader`(`points`: List<Point2D>, `landingLength`: kotlin.Double, `text`: kotlin.String, `textHeight`: kotlin.Double, `arrowType`: DimArrowType?, `arrowSize`: kotlin.Double, `textPlacement`: LeaderTextPlacement): RenderBuffer
     
     fun `querySnap`(`cursor`: Point2D, `toleranceWorld`: kotlin.Double, `basePoint`: Point2D?): SnapResult?
+    
+    fun `queryTrackRayIntersection`(`cursor`: Point2D, `toleranceWorld`: kotlin.Double, `rays`: List<TrackRay>): TrackRayHit?
     
     fun `redo`(): kotlin.Boolean
     
@@ -3565,6 +3574,22 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         FfiConverterTypePoint2D.lower(`cursor`),
         FfiConverterDouble.lower(`toleranceWorld`),
         FfiConverterOptionalTypePoint2D.lower(`basePoint`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `queryTrackRayIntersection`(`cursor`: Point2D, `toleranceWorld`: kotlin.Double, `rays`: List<TrackRay>): TrackRayHit? {
+            return FfiConverterOptionalTypeTrackRayHit.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_query_track_ray_intersection(
+        it,
+        
+        FfiConverterTypePoint2D.lower(`cursor`),
+        FfiConverterDouble.lower(`toleranceWorld`),
+        FfiConverterSequenceTypeTrackRay.lower(`rays`),_status)
 }
     }
     )
@@ -6026,6 +6051,114 @@ public object FfiConverterTypeTextPrimitive: FfiConverterRustBuffer<TextPrimitiv
 
 
 /**
+ * Active OTRACK/Ext/Polar/Perp/Par infinite tracking ray passed from Android to Rust for exact entity intersection queries.
+ */
+data class TrackRay (
+    val `origin`: Point2D
+    , 
+    val `angleRad`: kotlin.Double
+    , 
+    /**
+     * `"Ortho"`, `"Polar"`, `"Ext"`, `"Perp"`, or `"Par"`.
+     */
+    val `kind`: kotlin.String
+    , 
+    val `label`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTrackRay: FfiConverterRustBuffer<TrackRay> {
+    override fun read(buf: ByteBuffer): TrackRay {
+        return TrackRay(
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TrackRay) = (
+            FfiConverterTypePoint2D.allocationSize(value.`origin`) +
+            FfiConverterDouble.allocationSize(value.`angleRad`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`label`)
+    )
+
+    override fun write(value: TrackRay, buf: ByteBuffer) {
+            FfiConverterTypePoint2D.write(value.`origin`, buf)
+            FfiConverterDouble.write(value.`angleRad`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterString.write(value.`label`, buf)
+    }
+}
+
+
+
+/**
+ * Exact analytic intersection between an active tracking ray and a CAD entity.
+ */
+data class TrackRayHit (
+    val `point`: Point2D
+    , 
+    val `rayIndex`: kotlin.UInt
+    , 
+    val `entityId`: kotlin.ULong
+    , 
+    /**
+     * Display badge such as `"Ext × Int"` or `"Track × Int"`.
+     */
+    val `label`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTrackRayHit: FfiConverterRustBuffer<TrackRayHit> {
+    override fun read(buf: ByteBuffer): TrackRayHit {
+        return TrackRayHit(
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TrackRayHit) = (
+            FfiConverterTypePoint2D.allocationSize(value.`point`) +
+            FfiConverterUInt.allocationSize(value.`rayIndex`) +
+            FfiConverterULong.allocationSize(value.`entityId`) +
+            FfiConverterString.allocationSize(value.`label`)
+    )
+
+    override fun write(value: TrackRayHit, buf: ByteBuffer) {
+            FfiConverterTypePoint2D.write(value.`point`, buf)
+            FfiConverterUInt.write(value.`rayIndex`, buf)
+            FfiConverterULong.write(value.`entityId`, buf)
+            FfiConverterString.write(value.`label`, buf)
+    }
+}
+
+
+
+/**
  * Action taken on source entities when creating a new block definition.
  */
 
@@ -7176,6 +7309,38 @@ public object FfiConverterOptionalTypeSnapResult: FfiConverterRustBuffer<SnapRes
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeTrackRayHit: FfiConverterRustBuffer<TrackRayHit?> {
+    override fun read(buf: ByteBuffer): TrackRayHit? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeTrackRayHit.read(buf)
+    }
+
+    override fun allocationSize(value: TrackRayHit?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeTrackRayHit.allocationSize(value)
+        }
+    }
+
+    override fun write(value: TrackRayHit?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeTrackRayHit.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeDimArrowType: FfiConverterRustBuffer<DimArrowType?> {
     override fun read(buf: ByteBuffer): DimArrowType? {
         if (buf.get().toInt() == 0) {
@@ -7718,6 +7883,34 @@ public object FfiConverterSequenceTypeTextPrimitive: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeTextPrimitive.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTrackRay: FfiConverterRustBuffer<List<TrackRay>> {
+    override fun read(buf: ByteBuffer): List<TrackRay> {
+        val len = buf.getInt()
+        return List<TrackRay>(len) {
+            FfiConverterTypeTrackRay.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TrackRay>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTrackRay.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TrackRay>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTrackRay.write(it, buf)
         }
     }
 }

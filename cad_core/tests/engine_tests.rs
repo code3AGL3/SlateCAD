@@ -3050,6 +3050,133 @@ fn raster_image_crud_hit_osnap_transforms_order_and_roundtrip() {
     }
 }
 
+#[test]
+fn otrack_ray_entity_intersections_video_scenarios() {
+    use cad_core::{snap_flags, SnapKind, TrackRay};
+
+    let mut doc = CadDocument2D::new();
+    doc.osnap_enabled = true;
+    doc.osnap_mask = snap_flags::ALL;
+
+    // Scenario 1 (video_1.mp4 0:01-0:03):
+    // Acquired ENDPOINT at (6.94, -80.73) casting vertical OTRACK ray (90 deg)
+    // intersecting a slanted Line passing through (6.94, -63.60).
+    let slanted1 = doc
+        .add_line(Point2D::new(-5.0, -58.60), Point2D::new(25.0, -71.10))
+        .unwrap();
+    let vert_ray = TrackRay {
+        origin: Point2D::new(6.94, -80.73),
+        angle_rad: std::f64::consts::FRAC_PI_2,
+        kind: "Ortho".into(),
+        label: String::new(),
+    };
+    let cursor1 = Point2D::new(7.10, -63.55);
+    let expected1_y = -58.60 + (6.94 + 5.0) * (-71.10 - (-58.60)) / 30.0;
+    let hit1 = doc
+        .query_track_ray_intersection(cursor1, 1.5, &[vert_ray])
+        .expect("Vertical OTRACK ray must intersect slanted Line");
+    assert_eq!(hit1.entity_id, slanted1);
+    assert_eq!(hit1.label, "Track × Int");
+    assert!((hit1.point.x - 6.94).abs() < 1e-5);
+    assert!((hit1.point.y - expected1_y).abs() < 1e-4);
+
+    // Confirm NEAREST would otherwise have been returned near the cursor (proving ray x object must outrank NEAREST).
+    let raw_snap1 = doc.query_snap(cursor1, 1.5, None).expect("NEAREST snap expected");
+    assert_eq!(raw_snap1.kind, SnapKind::Nearest);
+    assert!(raw_snap1.point.dist(hit1.point) > 0.05);
+
+    // Scenario 2 (video_1.mp4 0:05-0:10):
+    // Acquired ENDPOINT at (-11.51, -42.28) casting Ext: 136.5° ray up-left across another slanted Line.
+    let ext_rad = 136.5_f64.to_radians();
+    let origin2 = Point2D::new(-11.51, -42.28);
+    let ip2_exact = Point2D::new(
+        origin2.x + 12.0 * ext_rad.cos(),
+        origin2.y + 12.0 * ext_rad.sin(),
+    );
+    let line2 = doc
+        .add_line(
+            Point2D::new(ip2_exact.x - 4.0, ip2_exact.y - 6.0),
+            Point2D::new(ip2_exact.x + 4.0, ip2_exact.y + 6.0),
+        )
+        .unwrap();
+    let ext_ray = TrackRay {
+        origin: origin2,
+        angle_rad: ext_rad,
+        kind: "Ext".into(),
+        label: "Ext: 136.5°".into(),
+    };
+    let cursor2 = Point2D::new(ip2_exact.x + 0.12, ip2_exact.y - 0.08);
+    let hit2 = doc
+        .query_track_ray_intersection(cursor2, 1.2, &[ext_ray.clone()])
+        .expect("Ext 136.5° ray must intersect slanted Line");
+    assert_eq!(hit2.entity_id, line2);
+    assert_eq!(hit2.label, "Ext × Int");
+    assert!(hit2.point.dist(ip2_exact) < 1e-5);
+
+    // Backward direction along the SAME Ext ray also intersects an entity behind origin2.
+    let ip2_back = Point2D::new(
+        origin2.x - 8.0 * ext_rad.cos(),
+        origin2.y - 8.0 * ext_rad.sin(),
+    );
+    doc.add_line(
+        Point2D::new(ip2_back.x - 3.0, ip2_back.y),
+        Point2D::new(ip2_back.x + 3.0, ip2_back.y),
+    )
+    .unwrap();
+    let hit2_back = doc
+        .query_track_ray_intersection(ip2_back.add(0.05, 0.05), 1.0, &[ext_ray])
+        .expect("Backward Ext ray must intersect horizontal Line");
+    assert!(hit2_back.point.dist(ip2_back) < 1e-5);
+
+    // Scenario 3: Polyline segment, Circle, and Arc intersections.
+    let pl = doc
+        .add_polyline(
+            vec![
+                Point2D::new(0.0, 10.0),
+                Point2D::new(10.0, 15.0),
+                Point2D::new(20.0, 10.0),
+            ],
+            false,
+        )
+        .unwrap();
+    let hray = TrackRay {
+        origin: Point2D::new(-5.0, 12.5),
+        angle_rad: 0.0,
+        kind: "Ortho".into(),
+        label: String::new(),
+    };
+    let hit_pl = doc
+        .query_track_ray_intersection(Point2D::new(5.1, 12.6), 1.0, &[hray.clone()])
+        .expect("Track ray must intersect Polyline segment");
+    assert_eq!(hit_pl.entity_id, pl);
+    assert!(hit_pl.point.dist(Point2D::new(5.0, 12.5)) < 1e-5);
+
+    let circ = doc.add_circle(Point2D::new(30.0, 12.5), 5.0).unwrap();
+    let hit_c = doc
+        .query_track_ray_intersection(Point2D::new(25.1, 12.4), 1.0, &[hray.clone()])
+        .expect("Track ray must intersect Circle");
+    assert_eq!(hit_c.entity_id, circ);
+    assert!(hit_c.point.dist(Point2D::new(25.0, 12.5)) < 1e-5);
+
+    // Upper semicircle centered at (50, 12.5), radius 5.0 -> horizontal ray at y=15.5 hits x = 50 + 4 = 54.0.
+    let arc = doc
+        .add_arc(Point2D::new(50.0, 12.5), 5.0, 0.0, std::f64::consts::PI)
+        .unwrap();
+    let arc_ray = TrackRay {
+        origin: Point2D::new(40.0, 15.5),
+        angle_rad: 0.0,
+        kind: "Ext".into(),
+        label: "Ext: 0.0°".into(),
+    };
+    let hit_a = doc
+        .query_track_ray_intersection(Point2D::new(54.1, 15.4), 1.0, &[arc_ray])
+        .expect("Ext ray must intersect Arc");
+    assert_eq!(hit_a.entity_id, arc);
+    assert_eq!(hit_a.label, "Ext × Int");
+    assert!(hit_a.point.dist(Point2D::new(54.0, 15.5)) < 1e-4);
+}
+
+
 
 
 

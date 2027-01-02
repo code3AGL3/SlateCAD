@@ -53,6 +53,15 @@ enum class BlockDialogTab {
     INSERT,
 }
 
+enum class ScaleRefStage {
+    NONE,
+    REF_P1,
+    REF_P2,
+    REF_NEW,
+    NEW_P1,
+    NEW_P2,
+}
+
 enum class DraftingTool(
     val label: String,
     val group: ToolGroup,
@@ -160,7 +169,11 @@ data class ActiveCommandState(
     val breakAtSinglePoint: Boolean = false,
     val scaleFactor: Double = 1.5,
     val scaleReferenceMode: Boolean = false,
+    val scaleRefStage: ScaleRefStage = ScaleRefStage.NONE,
+    val scaleRefP1: Point2D? = null,
+    val scaleRefP2: Point2D? = null,
     val scaleRefLength: Double? = null,
+    val scaleNewP1: Point2D? = null,
     val stretchCorner1: Point2D? = null,
     val stretchCorner2: Point2D? = null,
     val arrayMode: ArrayMode = ArrayMode.RECTANGULAR,

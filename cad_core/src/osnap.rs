@@ -848,3 +848,252 @@ pub fn find_snap(
 
     best.map(|(_, _, r)| r)
 }
+
+/// Find the closest exact analytic intersection between any active infinite tracking ray
+/// (Ortho, Polar, Ext, Perp, Par — extending in BOTH forward and backward directions) and
+/// any visible entity crossing within `tolerance_world` of `cursor`.
+#[allow(clippy::too_many_arguments)]
+pub fn find_track_ray_entity_intersection(
+    cursor: Point2D,
+    tolerance_world: f64,
+    rays: &[crate::types::TrackRay],
+    entities: &HashMap<EntityId, Entity2D>,
+    layers: &HashMap<u32, Layer>,
+    spatial: &SpatialIndex,
+    blocks: &BTreeMap<String, crate::block::BlockDefinition>,
+) -> Option<crate::types::TrackRayHit> {
+    if rays.is_empty() || !tolerance_world.is_finite() || tolerance_world <= 0.0 {
+        return None;
+    }
+
+    let query_bounds = Bounds2D::new(
+        cursor.x - tolerance_world,
+        cursor.y - tolerance_world,
+        cursor.x + tolerance_world,
+        cursor.y + tolerance_world,
+    );
+    let mut candidate_ids = spatial.query_bounds(query_bounds);
+    for e in entities.values() {
+        if matches!(e.geometry, EntityGeometry::XLine { .. }) {
+            candidate_ids.push(e.id);
+        }
+    }
+
+    let mut best: Option<(f64, crate::types::TrackRayHit)> = None;
+    let mut seen = HashSet::with_capacity(candidate_ids.len());
+
+    let mut test_entity = |ent: &Entity2D, owner_id: u64| {
+        for (ri, ray) in rays.iter().enumerate() {
+            let ux = ray.angle_rad.cos();
+            let uy = ray.angle_rad.sin();
+            if !ux.is_finite() || !uy.is_finite() || (ux == 0.0 && uy == 0.0) {
+                continue;
+            }
+            let r1 = ray.origin;
+            let r2 = ray.origin.add(ux, uy);
+
+            let badge = || match ray.kind.as_str() {
+                "Ext" => "Ext × Int".to_string(),
+                "Perp" => "Perp × Int".to_string(),
+                "Par" => "Par × Int".to_string(),
+                _ => "Track × Int".to_string(),
+            };
+
+            let mut consider_ip = |ip: Point2D| {
+                if !ip.is_finite() {
+                    return;
+                }
+                let d = cursor.dist(ip);
+                if d <= tolerance_world && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
+                    best = Some((
+                        d,
+                        crate::types::TrackRayHit {
+                            point: ip,
+                            ray_index: ri as u32,
+                            entity_id: owner_id,
+                            label: badge(),
+                        },
+                    ));
+                }
+            };
+
+            let test_seg = |a: Point2D, b: Point2D, consider_ip: &mut dyn FnMut(Point2D)| {
+                let d_ab = b.sub(a);
+                let len = d_ab.len();
+                if len <= geometry::EPS {
+                    return;
+                }
+                // Infinite ray (r1 -> r2) vs finite segment (a -> b)
+                if let Some((ip, _t_ray, t_seg)) =
+                    geometry::line_line_intersection_infinite(r1, r2, a, b)
+                {
+                    if (-1e-7..=1.0 + 1e-7).contains(&t_seg) {
+                        consider_ip(ip);
+                    }
+                }
+            };
+
+            match &ent.geometry {
+                EntityGeometry::Line { start, end } => test_seg(*start, *end, &mut consider_ip),
+                EntityGeometry::Polyline { points, closed } => {
+                    for w in points.windows(2) {
+                        test_seg(w[0], w[1], &mut consider_ip);
+                    }
+                    if *closed && points.len() >= 2 {
+                        test_seg(*points.last().unwrap(), points[0], &mut consider_ip);
+                    }
+                }
+                EntityGeometry::Rectangle { p1, p2 } => {
+                    let c = geometry::rect_corners(*p1, *p2);
+                    for i in 0..4 {
+                        test_seg(c[i], c[(i + 1) % 4], &mut consider_ip);
+                    }
+                }
+                EntityGeometry::RasterImage {
+                    insertion,
+                    u_vec,
+                    v_vec,
+                    ..
+                } => {
+                    let c = crate::entity::raster_image_corners(*insertion, *u_vec, *v_vec);
+                    for i in 0..4 {
+                        test_seg(c[i], c[(i + 1) % 4], &mut consider_ip);
+                    }
+                }
+                EntityGeometry::Circle { center, radius } => {
+                    for (ip, _) in geometry::line_circle_intersections(r1, r2, *center, *radius) {
+                        consider_ip(ip);
+                    }
+                }
+                EntityGeometry::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                } => {
+                    for (ip, _) in geometry::line_circle_intersections(r1, r2, *center, *radius) {
+                        let ang = (ip.y - center.y).atan2(ip.x - center.x);
+                        if geometry::angle_on_ccw_arc(ang, *start_angle, *end_angle) {
+                            consider_ip(ip);
+                        }
+                    }
+                }
+                EntityGeometry::XLine { origin, direction } => {
+                    let p2 = origin.add(direction.x, direction.y);
+                    if let Some((ip, _, _)) =
+                        geometry::line_line_intersection_infinite(r1, r2, *origin, p2)
+                    {
+                        consider_ip(ip);
+                    }
+                }
+                EntityGeometry::Leader {
+                    points,
+                    landing_length,
+                    text,
+                    text_height,
+                    text_placement,
+                    text_anchor_override,
+                    text_h_align_override,
+                    text_v_align_override,
+                    ..
+                } => {
+                    for w in points.windows(2) {
+                        test_seg(w[0], w[1], &mut consider_ip);
+                    }
+                    if let Some((dogleg_end, _, _, _)) = crate::entity::leader_resolved_layout(
+                        points,
+                        *landing_length,
+                        text,
+                        *text_height,
+                        *text_placement,
+                        *text_anchor_override,
+                        *text_h_align_override,
+                        *text_v_align_override,
+                    ) {
+                        let last = *points.last().unwrap();
+                        if last.dist(dogleg_end) > geometry::EPS {
+                            test_seg(last, dogleg_end, &mut consider_ip);
+                        }
+                    }
+                }
+                EntityGeometry::Dimension {
+                    p1,
+                    p2,
+                    dim_line_point,
+                    aligned,
+                    block_cache,
+                    ..
+                } => {
+                    if let Some(cache) = block_cache {
+                        for seg in &cache.segments {
+                            test_seg(seg.start, seg.end, &mut consider_ip);
+                        }
+                    } else {
+                        let (d1, d2) =
+                            geometry::dimension_line_endpoints(*p1, *p2, *dim_line_point, *aligned);
+                        test_seg(d1, d2, &mut consider_ip);
+                        test_seg(*p1, d1, &mut consider_ip);
+                        test_seg(*p2, d2, &mut consider_ip);
+                    }
+                }
+                EntityGeometry::Ellipse {
+                    center,
+                    major_axis_vec,
+                    minor_ratio,
+                    start_angle,
+                    end_angle,
+                } => {
+                    let steps = 48usize;
+                    let sweep = if geometry::is_full_ellipse(*start_angle, *end_angle) {
+                        std::f64::consts::TAU
+                    } else {
+                        geometry::ccw_sweep(*start_angle, *end_angle)
+                    };
+                    let mut prev_pt = geometry::ellipse_point(*center, *major_axis_vec, *minor_ratio, *start_angle);
+                    for i in 1..=steps {
+                        let t = *start_angle + sweep * (i as f64 / steps as f64);
+                        let cur_pt = geometry::ellipse_point(*center, *major_axis_vec, *minor_ratio, t);
+                        test_seg(prev_pt, cur_pt, &mut consider_ip);
+                        prev_pt = cur_pt;
+                    }
+                }
+                EntityGeometry::Spline { fit_points, closed } => {
+                    let pts = geometry::tessellate_catmull_rom_spline(fit_points, *closed, 16);
+                    for w in pts.windows(2) {
+                        test_seg(w[0], w[1], &mut consider_ip);
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+
+    for id in candidate_ids {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(ent) = entities.get(&id) else {
+            continue;
+        };
+        if let Some(layer) = layers.get(&ent.layer_id) {
+            if !layer.visible {
+                continue;
+            }
+        }
+        if matches!(ent.geometry, EntityGeometry::BlockReference { .. }) {
+            let children = crate::block::expand_block_reference(ent, blocks);
+            for ch in &children {
+                if let Some(cl) = layers.get(&ch.layer_id) {
+                    if !cl.visible {
+                        continue;
+                    }
+                }
+                test_entity(ch, ent.id);
+            }
+        } else {
+            test_entity(ent, ent.id);
+        }
+    }
+
+    best.map(|(_, hit)| hit)
+}

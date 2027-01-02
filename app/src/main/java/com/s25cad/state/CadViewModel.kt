@@ -33,6 +33,7 @@ import com.s25cad.core.PlotOrientation
 import com.s25cad.core.PlotStyle
 import com.s25cad.core.Point2D
 import com.s25cad.core.RenderBuffer
+import com.s25cad.core.SnapKind
 import com.s25cad.core.SnapResult
 import com.s25cad.core.UnitSystem
 import com.s25cad.plot.CadPlotMath
@@ -528,15 +529,17 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     fun resolveDraftingPoint(rawWorld: Point2D): Pair<Point2D, SnapResult?> {
         val state = _uiState.value
         val tolWorld = 24.0 * state.viewport.worldPerPx
-        val snap = engine.querySnap(rawWorld, tolWorld, state.command.basePoint)
-        var pt = snap?.point ?: rawWorld
+        val rawSnap = engine.querySnap(rawWorld, tolWorld, state.command.basePoint)
+        var snap: SnapResult? = rawSnap
+        val isExactSnap = rawSnap != null && rawSnap.kind != SnapKind.NEAREST
+        var pt = rawSnap?.point ?: rawWorld
         val base = state.command.basePoint
         var polarAngle: Double? = null
         var trackRays: List<ActiveTrackRay> = emptyList()
         var trackIntersection: Point2D? = null
         var trackIntersectionLabel: String? = null
 
-        if (snap == null) {
+        if (!isExactSnap) {
             // 1. OTRACK alignment rays (Ortho/Polar + exact off-angle Extension, Perpendicular & Parallel)
             //    and ray-ray intersection snapping (~12.dp screen aperture)
             if (state.otrackEnabled && state.stats.osnapEnabled && state.acquiredSnapPoints.isNotEmpty()) {
@@ -645,22 +648,53 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                if (bestInter != null) {
+                // Also test EVERY active tracking ray (Ortho/Polar/Ext/Perp/Par) analytically against CAD objects
+                // so OTRACK / Ext x Object intersections beat NEAREST and never disappear when crossing entities.
+                val rustRayHit = if (hits.isNotEmpty()) {
+                    val rustRays = hits.map { h ->
+                        com.s25cad.core.TrackRay(
+                            origin = h.origin,
+                            angleRad = h.angleDeg * PI / 180.0,
+                            kind = h.kind,
+                            label = h.label,
+                        )
+                    }
+                    engine.queryTrackRayIntersection(rawWorld, trackTol * 1.45, rustRays)
+                } else {
+                    null
+                }
+                val objInterDist = rustRayHit?.let { hypot(rawWorld.x - it.point.x, rawWorld.y - it.point.y) }
+                    ?: Double.MAX_VALUE
+
+                if (rustRayHit != null && (bestInter == null || objInterDist <= bestInterDist)) {
+                    val srcRay = hits[rustRayHit.rayIndex.toInt()]
+                    pt = rustRayHit.point
+                    snap = null // Ext x Int / Track x Int must override NEAREST
+                    trackIntersection = rustRayHit.point
+                    trackRays = listOf(ActiveTrackRay(srcRay.origin, rustRayHit.point, srcRay.label))
+                    trackIntersectionLabel = rustRayHit.label
+                } else if (bestInter != null) {
                     pt = bestInter.first
+                    snap = null // OTRACK x OTRACK must override NEAREST
                     trackIntersection = bestInter.first
                     trackRays = bestInter.second
                     trackIntersectionLabel = bestInter.third
                 } else {
                     val closest = hits.minByOrNull { it.dist }
                     if (closest != null) {
+                        // Single-axis OTRACK / Ext ray projection outranks NEAREST.
                         pt = closest.proj
+                        snap = null
                         trackRays = listOf(ActiveTrackRay(closest.origin, closest.proj, closest.label))
+                    } else if (rawSnap != null) {
+                        // Fallback to NEAREST only when no OTRACK ray or intersection matched.
+                        pt = rawSnap.point
                     }
                 }
             }
 
             // 2. Ortho / Polar Tracking / numeric polar lock relative to base point
-            if (base != null && trackIntersection == null) {
+            if (snap == null && base != null && trackIntersection == null) {
                 if (state.stats.orthoEnabled && trackRays.isEmpty()) {
                     pt = engine.applyOrthoPoint(base, pt)
                 } else if (state.polarEnabled && trackRays.isEmpty()) {
@@ -691,7 +725,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // 3. Grid Snap quantization (only when no OSNAP hit and not locked onto OTRACK intersection)
-            if (state.gridSnapEnabled && trackIntersection == null && trackRays.isEmpty() && polarAngle == null) {
+            if (snap == null && state.gridSnapEnabled && trackIntersection == null && trackRays.isEmpty() && polarAngle == null) {
                 val step = state.gridSnapSpacing.coerceAtLeast(0.01)
                 pt = Point2D(
                     x = (pt.x / step).roundToInt() * step,
@@ -1464,20 +1498,75 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             command = cmd.copy(
                                 points = listOf(pt),
-                                statusPrompt = if (cmd.scaleReferenceMode) "Tap reference end point" else "Tap new scale point or tap Factor",
+                                statusPrompt = if (cmd.scaleReferenceMode) {
+                                    "SCALE · Ref pt 1 (or type length)"
+                                } else {
+                                    "Tap new scale point or Ref (R) / Factor"
+                                },
+                                scaleRefStage = if (cmd.scaleReferenceMode) ScaleRefStage.REF_P1 else ScaleRefStage.NONE,
                             ),
                         )
                     }
-                    cmd.scaleReferenceMode && cmd.scaleRefLength == null -> {
-                        val base = cmd.points.first()
-                        val refLen = hypot(pt.x - base.x, pt.y - base.y)
-                        if (refLen > 1e-4) {
+                    cmd.scaleRefStage == ScaleRefStage.REF_P1 -> _uiState.update {
+                        it.copy(
+                            command = cmd.copy(
+                                scaleRefP1 = pt,
+                                scaleRefP2 = null,
+                                scaleRefStage = ScaleRefStage.REF_P2,
+                                statusPrompt = "SCALE · Ref pt 2",
+                            ),
+                        )
+                    }
+                    cmd.scaleRefStage == ScaleRefStage.REF_P2 -> {
+                        val rp1 = cmd.scaleRefP1 ?: pt
+                        val refLen = hypot(pt.x - rp1.x, pt.y - rp1.y)
+                        if (refLen < 1e-6) {
+                            _uiState.update { it.copy(statusMessage = "Reference length cannot be zero") }
+                        } else {
                             _uiState.update {
                                 it.copy(
-                                    command = cmd.copy(scaleRefLength = refLen, statusPrompt = "Enter new reference length"),
-                                    numericDialogMode = NumericInputMode.SCALE_REF_LEN,
+                                    command = cmd.copy(
+                                        scaleRefP2 = pt,
+                                        scaleRefLength = refLen,
+                                        scaleRefStage = ScaleRefStage.REF_NEW,
+                                        statusPrompt = "SCALE · New length (or tap P / Points)",
+                                    ),
                                 )
                             }
+                        }
+                    }
+                    cmd.scaleRefStage == ScaleRefStage.REF_NEW -> {
+                        val refLen = cmd.scaleRefLength
+                        val base = cmd.points.first()
+                        val targetLen = hypot(pt.x - base.x, pt.y - base.y)
+                        if (refLen != null && refLen >= 1e-6 && targetLen >= 1e-6) {
+                            applyScaleFactor(targetLen / refLen)
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    numericDialogMode = NumericInputMode.SCALE_REF_LEN,
+                                    statusMessage = "Type new length or tap Points (P)",
+                                )
+                            }
+                        }
+                    }
+                    cmd.scaleRefStage == ScaleRefStage.NEW_P1 -> _uiState.update {
+                        it.copy(
+                            command = cmd.copy(
+                                scaleNewP1 = pt,
+                                scaleRefStage = ScaleRefStage.NEW_P2,
+                                statusPrompt = "SCALE · New pt 2",
+                            ),
+                        )
+                    }
+                    cmd.scaleRefStage == ScaleRefStage.NEW_P2 -> {
+                        val np1 = cmd.scaleNewP1 ?: pt
+                        val refLen = cmd.scaleRefLength
+                        val newLen = hypot(pt.x - np1.x, pt.y - np1.y)
+                        if (newLen < 1e-6) {
+                            _uiState.update { it.copy(statusMessage = "New length cannot be zero") }
+                        } else if (refLen != null && refLen >= 1e-6) {
+                            applyScaleFactor(newLen / refLen)
                         }
                     }
                     else -> applyScale()
@@ -1769,6 +1858,8 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyNumericInput(mode: NumericInputMode, value: Double) {
+        val prevCmd = _uiState.value.command
+        var pendingScaleFactor: Double? = null
         _uiState.update { state ->
             val cmd = state.command
             when (mode) {
@@ -1912,13 +2003,48 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     statusMessage = "Scale factor: ${value}×",
                 )
                 NumericInputMode.SCALE_REF_LEN -> {
-                    val refLen = cmd.scaleRefLength
-                    val factor = if (refLen != null && refLen > 1e-4 && value > 0.0) value / refLen else 1.0
-                    state.copy(
-                        command = cmd.copy(scaleFactor = factor, scaleReferenceMode = false, scaleRefLength = null),
-                        numericDialogMode = null,
-                        statusMessage = "Reference scale: ${"%.3f".format(factor)}× · Tap Apply",
-                    )
+                    if (cmd.scaleRefStage == ScaleRefStage.REF_P1) {
+                        if (value <= 0.0) {
+                            state.copy(numericDialogMode = null, statusMessage = "Reference length must be > 0")
+                        } else {
+                            state.copy(
+                                command = cmd.copy(
+                                    scaleRefP1 = null,
+                                    scaleRefP2 = null,
+                                    scaleRefLength = value,
+                                    scaleRefStage = ScaleRefStage.REF_NEW,
+                                    statusPrompt = "SCALE · New length (or tap P / Points)",
+                                ),
+                                numericDialogMode = null,
+                                statusMessage = "Reference length: ${"%.3f".format(value)}",
+                            )
+                        }
+                    } else {
+                        val refLen = cmd.scaleRefLength
+                        if (refLen == null || refLen < 1e-6 || value <= 0.0) {
+                            state.copy(numericDialogMode = null, statusMessage = "New length must be > 0")
+                        } else {
+                            val factor = value / refLen
+                            if (cmd.points.isNotEmpty()) {
+                                pendingScaleFactor = factor
+                                state.copy(numericDialogMode = null)
+                            } else {
+                                state.copy(
+                                    command = cmd.copy(
+                                        scaleFactor = factor,
+                                        scaleReferenceMode = false,
+                                        scaleRefStage = ScaleRefStage.NONE,
+                                        scaleRefLength = null,
+                                        scaleRefP1 = null,
+                                        scaleRefP2 = null,
+                                        scaleNewP1 = null,
+                                    ),
+                                    numericDialogMode = null,
+                                    statusMessage = "Reference scale: ${"%.3f".format(factor)}×",
+                                )
+                            }
+                        }
+                    }
                 }
                 NumericInputMode.HATCH_SCALE -> {
                     val s = value.coerceAtLeast(0.01)
@@ -1967,6 +2093,12 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                     numericDialogMode = null,
                 )
             }
+        }
+        if (mode == NumericInputMode.SCALE_REF_LEN &&
+            prevCmd.scaleRefStage != ScaleRefStage.REF_P1 &&
+            pendingScaleFactor != null
+        ) {
+            applyScaleFactor(pendingScaleFactor!!)
         }
     }
 
@@ -2351,28 +2483,110 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleScaleRefMode() {
         _uiState.update {
-            val next = !it.command.scaleReferenceMode
+            val cmd = it.command
+            val entering = cmd.scaleRefStage == ScaleRefStage.NONE
+            if (entering) {
+                val hasBase = cmd.points.isNotEmpty()
+                it.copy(
+                    command = cmd.copy(
+                        scaleReferenceMode = true,
+                        scaleRefStage = if (hasBase) ScaleRefStage.REF_P1 else ScaleRefStage.NONE,
+                        scaleRefP1 = null,
+                        scaleRefP2 = null,
+                        scaleRefLength = null,
+                        scaleNewP1 = null,
+                        statusPrompt = if (hasBase) "SCALE · Ref pt 1 (or type length)" else "SCALE · Pick base point (Reference)",
+                    ),
+                )
+            } else {
+                it.copy(
+                    command = cmd.copy(
+                        scaleReferenceMode = false,
+                        scaleRefStage = ScaleRefStage.NONE,
+                        scaleRefP1 = null,
+                        scaleRefP2 = null,
+                        scaleRefLength = null,
+                        scaleNewP1 = null,
+                        statusPrompt = if (cmd.points.isNotEmpty()) "Tap new scale point or Ref (R) / Factor" else DraftingTool.SCALE.shortHint,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun enterScaleRefPointsMode() {
+        _uiState.update {
+            val cmd = it.command
+            if (cmd.tool != DraftingTool.SCALE || cmd.scaleRefLength == null) return@update it
+            it.copy(
+                command = cmd.copy(
+                    scaleRefStage = ScaleRefStage.NEW_P1,
+                    scaleNewP1 = null,
+                    statusPrompt = "SCALE · New pt 1",
+                ),
+            )
+        }
+    }
+
+    fun scaleRefUndoPoint() {
+        _uiState.update {
+            val cmd = it.command
+            when (cmd.scaleRefStage) {
+                ScaleRefStage.REF_P2 -> it.copy(
+                    command = cmd.copy(
+                        scaleRefP1 = null,
+                        scaleRefStage = ScaleRefStage.REF_P1,
+                        statusPrompt = "SCALE · Ref pt 1 (or type length)",
+                    ),
+                )
+                ScaleRefStage.NEW_P2 -> it.copy(
+                    command = cmd.copy(
+                        scaleNewP1 = null,
+                        scaleRefStage = ScaleRefStage.NEW_P1,
+                        statusPrompt = "SCALE · New pt 1",
+                    ),
+                )
+                else -> it
+            }
+        }
+    }
+
+    fun scaleRefBack() {
+        _uiState.update {
             it.copy(
                 command = it.command.copy(
-                    scaleReferenceMode = next,
+                    scaleRefStage = ScaleRefStage.REF_P1,
+                    scaleRefP1 = null,
+                    scaleRefP2 = null,
                     scaleRefLength = null,
-                    statusPrompt = if (next) "Reference mode: tap base then ref end" else "Tap base point & Apply",
+                    scaleNewP1 = null,
+                    statusPrompt = "SCALE · Ref pt 1 (or type length)",
+                ),
+            )
+        }
+    }
+
+    fun applyScaleFactor(factor: Double) {
+        val cmd = _uiState.value.command
+        val sel = engine.getSelectedIds()
+        val base = cmd.points.firstOrNull() ?: return
+        if (sel.isEmpty() || !factor.isFinite() || factor <= 0.0) return
+        runEngineOp("Scaled ${"%.3f".format(factor)}×") {
+            engine.scaleEntities(sel, base, factor)
+        }
+        _uiState.update {
+            it.copy(
+                command = ActiveCommandState(
+                    tool = DraftingTool.SCALE,
+                    scaleFactor = factor,
+                    statusPrompt = DraftingTool.SCALE.shortHint,
                 ),
             )
         }
     }
 
     fun applyScale() {
-        val cmd = _uiState.value.command
-        val sel = engine.getSelectedIds()
-        val base = cmd.points.firstOrNull() ?: return
-        if (sel.isEmpty()) return
-        runEngineOp("Scaled ${"%.2f".format(cmd.scaleFactor)}×") {
-            engine.scaleEntities(sel, base, cmd.scaleFactor)
-        }
-        _uiState.update {
-            it.copy(command = ActiveCommandState(tool = DraftingTool.SCALE, scaleFactor = cmd.scaleFactor, statusPrompt = DraftingTool.SCALE.shortHint))
-        }
+        applyScaleFactor(_uiState.value.command.scaleFactor)
     }
 
     fun clearStretchBox() {
@@ -2671,9 +2885,54 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        if (lower == "r" && state.command.tool == DraftingTool.SCALE) {
-            toggleScaleRefMode()
-            return
+        if (state.command.tool == DraftingTool.SCALE) {
+            if (lower == "r") {
+                toggleScaleRefMode()
+                return
+            }
+            if ((lower == "p" || lower == "points") && state.command.scaleRefStage == ScaleRefStage.REF_NEW) {
+                enterScaleRefPointsMode()
+                return
+            }
+            val directNum = text.toDoubleOrNull()
+            if (directNum != null && directNum.isFinite()) {
+                when (state.command.scaleRefStage) {
+                    ScaleRefStage.REF_P1 -> {
+                        if (directNum <= 0.0) {
+                            _uiState.update { it.copy(statusMessage = "Reference length must be > 0") }
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    command = it.command.copy(
+                                        scaleRefP1 = null,
+                                        scaleRefP2 = null,
+                                        scaleRefLength = directNum,
+                                        scaleRefStage = ScaleRefStage.REF_NEW,
+                                        statusPrompt = "SCALE · New length (or tap P / Points)",
+                                    ),
+                                )
+                            }
+                        }
+                        return
+                    }
+                    ScaleRefStage.REF_NEW -> {
+                        val refLen = state.command.scaleRefLength
+                        if (directNum <= 0.0 || refLen == null || refLen < 1e-6) {
+                            _uiState.update { it.copy(statusMessage = "New length must be > 0") }
+                        } else {
+                            applyScaleFactor(directNum / refLen)
+                        }
+                        return
+                    }
+                    ScaleRefStage.NONE -> {
+                        if (state.command.points.isNotEmpty() && directNum > 0.0) {
+                            applyScaleFactor(directNum)
+                            return
+                        }
+                    }
+                    else -> {}
+                }
+            }
         }
         if (lower == "c" && (state.command.tool == DraftingTool.POLYLINE || state.command.tool == DraftingTool.SPLINE) && state.command.points.size >= 3) {
             closePolyline()

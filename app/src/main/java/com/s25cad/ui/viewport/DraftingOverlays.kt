@@ -582,8 +582,39 @@ object DraftingOverlays {
                 }
                 drawContext.canvas.nativeCanvas.drawText("NOTE", nx, ny, noteHintPaint)
             }
-            DraftingTool.MOVE, DraftingTool.COPY, DraftingTool.MIRROR, DraftingTool.ROTATE, DraftingTool.SCALE -> {
+            DraftingTool.MOVE, DraftingTool.COPY, DraftingTool.MIRROR, DraftingTool.ROTATE -> {
                 drawWorldDashedLine(vp, pts.first(), cursorWorld, CadColors.AccentAmber)
+            }
+            DraftingTool.SCALE -> {
+                val basePt = pts.first()
+                when (command.scaleRefStage) {
+                    com.s25cad.state.ScaleRefStage.REF_P2 -> {
+                        val rp1 = command.scaleRefP1 ?: basePt
+                        drawScaleCaliper(vp, rp1, cursorWorld, "Ref: %.3f", CadColors.AccentAmber)
+                    }
+                    com.s25cad.state.ScaleRefStage.NEW_P2 -> {
+                        val np1 = command.scaleNewP1 ?: basePt
+                        val refLen = command.scaleRefLength ?: 0.0
+                        val newLen = hypot(cursorWorld.x - np1.x, cursorWorld.y - np1.y)
+                        val ratioStr = if (refLen > 1e-6) " (%.2f×)".format(newLen / refLen) else ""
+                        drawScaleCaliper(vp, np1, cursorWorld, "New: %.3f$ratioStr", CadColors.AccentCyan)
+                    }
+                    com.s25cad.state.ScaleRefStage.REF_NEW, com.s25cad.state.ScaleRefStage.NEW_P1 -> {
+                        val refLen = command.scaleRefLength ?: 0.0
+                        val rp1 = command.scaleRefP1
+                        val rp2 = command.scaleRefP2
+                        if (rp1 != null && rp2 != null) {
+                            drawWorldSolidLine(vp, rp1, rp2, CadColors.AccentAmber.copy(alpha = 0.7f), 2.0f)
+                        }
+                        val liveLen = hypot(cursorWorld.x - basePt.x, cursorWorld.y - basePt.y)
+                        val liveFactor = if (refLen > 1e-6 && liveLen > 1e-6) liveLen / refLen else 1.0
+                        drawWorldDashedLine(vp, basePt, cursorWorld, CadColors.AccentCyan)
+                        drawScaleCaliper(vp, basePt, cursorWorld, "Scale: %.2f×", CadColors.AccentCyan, overrideValue = liveFactor)
+                    }
+                    else -> {
+                        drawWorldDashedLine(vp, basePt, cursorWorld, CadColors.AccentAmber)
+                    }
+                }
             }
             DraftingTool.STRETCH -> {
                 val c1 = command.stretchCorner1
@@ -1144,5 +1175,46 @@ object DraftingOverlays {
             x = base.x + effLen * cos(effAngle),
             y = base.y + effLen * sin(effAngle),
         )
+    }
+
+    private fun DrawScope.drawScaleCaliper(
+        vp: ViewportTransform,
+        a: Point2D,
+        b: Point2D,
+        labelFormat: String,
+        color: Color,
+        overrideValue: Double? = null,
+    ) {
+        val ax = vp.worldToScreenX(a.x)
+        val ay = vp.worldToScreenY(a.y)
+        val bx = vp.worldToScreenX(b.x)
+        val by = vp.worldToScreenY(b.y)
+        drawLine(color, Offset(ax, ay), Offset(bx, by), strokeWidth = 2.4f, pathEffect = dashedEffect)
+        drawCircle(color, 5f, Offset(ax, ay), style = Stroke(width = 2f))
+        drawCircle(color, 5f, Offset(bx, by), style = Stroke(width = 2f))
+        val dx = bx - ax
+        val dy = by - ay
+        val sLen = hypot(dx, dy)
+        if (sLen > 6f) {
+            val nx = -dy / sLen
+            val ny = dx / sLen
+            val tick = 9f
+            drawLine(color, Offset(ax - nx * tick, ay - ny * tick), Offset(ax + nx * tick, ay + ny * tick), strokeWidth = 2f)
+            drawLine(color, Offset(bx - nx * tick, by - ny * tick), Offset(bx + nx * tick, by + ny * tick), strokeWidth = 2f)
+        }
+        val value = overrideValue ?: hypot(b.x - a.x, b.y - a.y)
+        val label = labelFormat.format(value)
+        val nc = drawContext.canvas.nativeCanvas
+        val tw = polarBadgeTextPaint.measureText(label)
+        val padX = 10f
+        val bh = 30f
+        val bw = tw + padX * 2f
+        val mx = (ax + bx) * 0.5f
+        val my = (ay + by) * 0.5f
+        val rx = (mx + 12f).coerceIn(8f, (size.width - bw - 8f).coerceAtLeast(8f))
+        val ry = (my - bh - 12f).coerceIn(8f, (size.height - bh - 8f).coerceAtLeast(8f))
+        nc.drawRoundRect(rx, ry, rx + bw, ry + bh, 6f, 6f, polarBadgeBgPaint)
+        nc.drawRoundRect(rx, ry, rx + bw, ry + bh, 6f, 6f, polarBadgeBorderPaint)
+        nc.drawText(label, rx + padX, ry + 21f, polarBadgeTextPaint)
     }
 }

@@ -3366,6 +3366,23 @@ impl CadDocument2D {
         )
     }
 
+    pub fn query_track_ray_intersection(
+        &self,
+        cursor: Point2D,
+        tolerance_world: f64,
+        rays: &[crate::types::TrackRay],
+    ) -> Option<crate::types::TrackRayHit> {
+        osnap::find_track_ray_entity_intersection(
+            cursor,
+            tolerance_world,
+            rays,
+            &self.entities,
+            &self.layers,
+            &self.spatial,
+            &self.blocks,
+        )
+    }
+
     // ---- Modify Operations ----
 
     pub fn erase_selected(&mut self) -> Result<u32, CadError> {

@@ -31,6 +31,7 @@ import com.s25cad.state.ArrayMode
 import com.s25cad.state.DraftingTool
 import com.s25cad.state.HatchPickMode
 import com.s25cad.state.NumericInputMode
+import com.s25cad.state.ScaleRefStage
 import com.s25cad.state.XLineMode
 import com.s25cad.ui.theme.CadColors
 
@@ -63,6 +64,9 @@ fun NumericInputChipBar(
     onCancelBlockAction: () -> Unit = {},
     onToggleBreakAtSinglePoint: () -> Unit,
     onToggleScaleRefMode: () -> Unit,
+    onScaleRefPointsMode: () -> Unit = {},
+    onScaleRefUndoPoint: () -> Unit = {},
+    onScaleRefBack: () -> Unit = {},
     onApplyScale: () -> Unit,
     onSetArrayMode: (ArrayMode) -> Unit,
     onToggleArrayPolarRotate: () -> Unit,
@@ -280,12 +284,45 @@ fun NumericInputChipBar(
                     )
                 }
                 DraftingTool.SCALE -> {
-                    QuickChip("Factor: ${"%.2f".format(command.scaleFactor)}×") {
-                        onOpenMode(NumericInputMode.SCALE_FACTOR)
-                    }
-                    QuickChip("Ref (R)", selected = command.scaleReferenceMode, onClick = onToggleScaleRefMode)
-                    if (selectedCount > 0u && command.points.isNotEmpty()) {
-                        QuickChip("Apply", selected = true, onClick = onApplyScale)
+                    when (command.scaleRefStage) {
+                        ScaleRefStage.NONE -> {
+                            QuickChip("Factor: ${"%.2f".format(command.scaleFactor)}×") {
+                                onOpenMode(NumericInputMode.SCALE_FACTOR)
+                            }
+                            QuickChip("Ref (R)", selected = false, onClick = onToggleScaleRefMode)
+                            if (selectedCount > 0u && command.points.isNotEmpty()) {
+                                QuickChip("Apply", selected = true, onClick = onApplyScale)
+                            }
+                        }
+                        ScaleRefStage.REF_P1 -> {
+                            QuickChip("Type Len") { onOpenMode(NumericInputMode.SCALE_REF_LEN) }
+                            QuickChip("Cancel Ref", onClick = onToggleScaleRefMode)
+                        }
+                        ScaleRefStage.REF_P2 -> {
+                            QuickChip("Undo Pt", onClick = onScaleRefUndoPoint)
+                            QuickChip("Cancel Ref", onClick = onToggleScaleRefMode)
+                        }
+                        ScaleRefStage.REF_NEW -> {
+                            command.scaleRefLength?.let { rl ->
+                                QuickChip("Ref: ${"%.3f".format(rl)}", onClick = onScaleRefBack)
+                            }
+                            QuickChip("New Len") { onOpenMode(NumericInputMode.SCALE_REF_LEN) }
+                            QuickChip("Points (P)", selected = true, onClick = onScaleRefPointsMode)
+                            QuickChip("Back", onClick = onScaleRefBack)
+                            QuickChip("Cancel", onClick = onToggleScaleRefMode)
+                        }
+                        ScaleRefStage.NEW_P1 -> {
+                            command.scaleRefLength?.let { rl ->
+                                QuickChip("Ref: ${"%.3f".format(rl)}", onClick = onScaleRefBack)
+                            }
+                            QuickChip("Back", onClick = onScaleRefBack)
+                            QuickChip("Cancel", onClick = onToggleScaleRefMode)
+                        }
+                        ScaleRefStage.NEW_P2 -> {
+                            QuickChip("Undo Pt", onClick = onScaleRefUndoPoint)
+                            QuickChip("Back", onClick = onScaleRefBack)
+                            QuickChip("Cancel", onClick = onToggleScaleRefMode)
+                        }
                     }
                 }
                 DraftingTool.STRETCH -> {
@@ -372,14 +409,17 @@ fun NumericInputDialog(
     initialValue: String,
     onConfirm: (Double) -> Unit,
     onDismiss: () -> Unit,
+    labelOverride: String? = null,
+    confirmLabel: String = "Lock",
 ) {
-    var text by remember(mode) { mutableStateOf(initialValue) }
+    var text by remember(mode, labelOverride) { mutableStateOf(initialValue) }
     val parsed = text.toDoubleOrNull()
+    val effectiveLabel = labelOverride ?: mode.label
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CadColors.SurfaceElevated,
-        title = { Text("Enter ${mode.label}", color = CadColors.TextPrimary) },
+        title = { Text("Enter $effectiveLabel", color = CadColors.TextPrimary) },
         text = {
             OutlinedTextField(
                 value = text,
@@ -387,7 +427,7 @@ fun NumericInputDialog(
                 singleLine = true,
                 suffix = { if (mode.unitSuffix.isNotEmpty()) Text(mode.unitSuffix) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                label = { Text(mode.label) },
+                label = { Text(effectiveLabel) },
             )
         },
         confirmButton = {
@@ -395,7 +435,7 @@ fun NumericInputDialog(
                 enabled = parsed != null && parsed.isFinite(),
                 onClick = { parsed?.let(onConfirm) },
             ) {
-                Text("Lock", color = CadColors.AccentCyan)
+                Text(confirmLabel, color = CadColors.AccentCyan)
             }
         },
         dismissButton = {

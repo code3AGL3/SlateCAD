@@ -27,7 +27,8 @@ pub use layer::{Layer, LineTypeKind};
 pub use styles::{CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical, LeaderTextPlacement};
 pub use types::{
     snap_flags, Bounds2D, CadError, CadFileVersion, DrawingUnit, MatchPropFlags, PageSetup,
-    PaperSize, PlotArea, PlotOrientation, PlotStyle, Point2D, SnapKind, SnapResult, UnitSystem,
+    PaperSize, PlotArea, PlotOrientation, PlotStyle, Point2D, SnapKind, SnapResult, TrackRay,
+    TrackRayHit, UnitSystem,
 };
 
 uniffi::setup_scaffolding!();

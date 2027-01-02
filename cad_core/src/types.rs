@@ -347,3 +347,24 @@ impl Default for PageSetup {
         }
     }
 }
+
+/// Active OTRACK/Ext/Polar/Perp/Par infinite tracking ray passed from Android to Rust for exact entity intersection queries.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TrackRay {
+    pub origin: Point2D,
+    pub angle_rad: f64,
+    /// `"Ortho"`, `"Polar"`, `"Ext"`, `"Perp"`, or `"Par"`.
+    pub kind: String,
+    pub label: String,
+}
+
+/// Exact analytic intersection between an active tracking ray and a CAD entity.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TrackRayHit {
+    pub point: Point2D,
+    pub ray_index: u32,
+    pub entity_id: u64,
+    /// Display badge such as `"Ext × Int"` or `"Track × Int"`.
+    pub label: String,
+}
+

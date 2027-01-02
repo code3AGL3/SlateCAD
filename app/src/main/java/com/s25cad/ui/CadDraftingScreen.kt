@@ -467,6 +467,9 @@ fun CadDraftingScreen(
                         onCancelBlockAction = vm::cancelCommand,
                         onToggleBreakAtSinglePoint = vm::toggleBreakAtSinglePoint,
                         onToggleScaleRefMode = vm::toggleScaleRefMode,
+                        onScaleRefPointsMode = vm::enterScaleRefPointsMode,
+                        onScaleRefUndoPoint = vm::scaleRefUndoPoint,
+                        onScaleRefBack = vm::scaleRefBack,
                         onApplyScale = vm::applyScale,
                         onSetArrayMode = vm::setArrayMode,
                         onToggleArrayPolarRotate = vm::toggleArrayPolarRotate,
@@ -810,7 +813,11 @@ fun CadDraftingScreen(
             NumericInputMode.CHAMFER_DIST1 -> state.command.chamferDist1.toString()
             NumericInputMode.CHAMFER_DIST2 -> state.command.chamferDist2.toString()
             NumericInputMode.SCALE_FACTOR -> state.command.scaleFactor.toString()
-            NumericInputMode.SCALE_REF_LEN -> state.command.scaleRefLength?.let { "%.2f".format(it) } ?: ""
+            NumericInputMode.SCALE_REF_LEN -> if (state.command.scaleRefStage == com.s25cad.state.ScaleRefStage.REF_P1) {
+                state.command.scaleRefLength?.let { "%.3f".format(it) } ?: ""
+            } else {
+                ""
+            }
             NumericInputMode.HATCH_SCALE -> state.command.hatchScale.toString()
             NumericInputMode.HATCH_ANGLE -> state.command.hatchAngleDeg.toString()
             NumericInputMode.ARRAY_ROWS -> state.command.arrayRows.toString()
@@ -823,11 +830,29 @@ fun CadDraftingScreen(
             NumericInputMode.MINOR_RADIUS -> ""
             NumericInputMode.REVCLOUD_ARC_LEN -> state.command.revcloudArcLength?.toString() ?: ""
         }
+        val labelOverride = if (numMode == NumericInputMode.SCALE_REF_LEN) {
+            if (state.command.scaleRefStage == com.s25cad.state.ScaleRefStage.REF_P1) {
+                "Reference Length"
+            } else {
+                "New Length"
+            }
+        } else {
+            null
+        }
+        val confirmLabel = if (numMode == NumericInputMode.SCALE_REF_LEN &&
+            state.command.scaleRefStage != com.s25cad.state.ScaleRefStage.REF_P1
+        ) {
+            "Apply"
+        } else {
+            "Lock"
+        }
         NumericInputDialog(
             mode = numMode,
             initialValue = initVal,
             onConfirm = { v -> vm.applyNumericInput(numMode, v) },
             onDismiss = vm::dismissNumericDialog,
+            labelOverride = labelOverride,
+            confirmLabel = confirmLabel,
         )
     }
 

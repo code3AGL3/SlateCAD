@@ -313,7 +313,7 @@ private fun buildMenuActions(
     )
     "Insert" -> listOf(
         MenuAction("Block...", icon = AutoCadIcon.INSERT_BLOCK, onClick = { onOpenBlockDialog(com.s25cad.state.BlockDialogTab.INSERT) }),
-        MenuAction("Raster Image Reference...", icon = AutoCadIcon.IMAGE_ATTACH, onClick = onAttachImage),
+        MenuAction("Image", icon = AutoCadIcon.IMAGE_ATTACH, onClick = onAttachImage),
     )
     "Format" -> listOf(
         MenuAction("Layers...", icon = AutoCadIcon.LAYERS, onClick = onOpenLayers),
