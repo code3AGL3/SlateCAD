@@ -702,8 +702,23 @@ fun CadDraftingScreen(
     if (state.showLeaderDialog) {
         val activeLayer = state.layers.firstOrNull { it.id == state.stats.activeLayerId }
         val activeDim = state.dimStyles.firstOrNull { it.name == state.activeDimStyle }
-        val defH = (activeDim?.let { it.textHeight * it.overallScale } ?: state.stats.dimTextHeight).coerceAtLeast(0.1)
-        val defArrowSz = (activeDim?.let { it.arrowSize * it.overallScale } ?: state.stats.dimArrowSize).coerceAtLeast(0.1)
+        val rawStyleH = activeDim?.let { it.textHeight * it.overallScale }?.takeIf { it.isFinite() && it > 0.0 }
+        val docH = state.stats.dimTextHeight.takeIf { it.isFinite() && it > 0.0 }
+        val defH = when {
+            rawStyleH != null && docH != null && (rawStyleH > docH * 3.0 || rawStyleH < docH / 3.0) -> docH
+            rawStyleH != null -> rawStyleH
+            docH != null -> docH
+            else -> 2.5
+        }.coerceAtLeast(0.01)
+        val rawStyleArrow = activeDim?.let { it.arrowSize * it.overallScale }?.takeIf { it.isFinite() && it > 0.0 }
+        val docArrow = state.stats.dimArrowSize.takeIf { it.isFinite() && it > 0.0 }
+        val defArrowSz = when {
+            rawStyleArrow != null && (rawStyleArrow > defH * 3.0 || rawStyleArrow < defH * 0.05) ->
+                docArrow?.takeIf { it <= defH * 3.0 && it >= defH * 0.05 } ?: (defH * 0.5)
+            rawStyleArrow != null -> rawStyleArrow
+            docArrow != null -> docArrow
+            else -> defH * 0.5
+        }.coerceAtLeast(0.01)
         val lPts = state.pendingLeaderPoints
         val approachFromLeft = if (lPts.size >= 2) lPts.last().x >= lPts[lPts.size - 2].x else true
         com.s25cad.ui.controls.LeaderDialog(

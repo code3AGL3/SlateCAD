@@ -200,7 +200,7 @@ pub fn leader_layout(
     let last = *points.last()?;
     let prev = points[points.len() - 2];
     let dir_x = if last.x >= prev.x { 1.0 } else { -1.0 };
-    let h = text_height.max(0.01);
+    let h = text_height.max(0.001);
     let landing = landing_length.max(0.0);
 
     match text_placement {
@@ -213,7 +213,7 @@ pub fn leader_layout(
         }
         crate::styles::LeaderTextPlacement::Above => {
             let max_chars = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
-            let approx_w = (max_chars as f64) * h * 0.65;
+            let approx_w = (max_chars as f64) * h * 0.62;
             let span = landing.max(approx_w + 0.4 * h);
             let dogleg_end = Point2D::new(last.x + dir_x * span, last.y);
             let pad_x = 0.2 * h;
@@ -224,7 +224,7 @@ pub fn leader_layout(
         }
         crate::styles::LeaderTextPlacement::Below => {
             let max_chars = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
-            let approx_w = (max_chars as f64) * h * 0.65;
+            let approx_w = (max_chars as f64) * h * 0.62;
             let span = landing.max(approx_w + 0.4 * h);
             let dogleg_end = Point2D::new(last.x + dir_x * span, last.y);
             let pad_x = 0.2 * h;
@@ -237,6 +237,8 @@ pub fn leader_layout(
 }
 
 /// Resolve leader layout honoring an imported companion MText/Text anchor override when present.
+/// When `text_anchor_override` is `Some` and `landing_length <= EPS`, returns `dogleg_end = last`
+/// so exact imported vertices are preserved without extending, shortening, or appending any bar.
 #[allow(clippy::too_many_arguments)]
 pub fn leader_resolved_layout(
     points: &[Point2D],
@@ -255,7 +257,11 @@ pub fn leader_resolved_layout(
         let last = *points.last()?;
         let prev = points[points.len() - 2];
         let dir_x = if last.x >= prev.x { 1.0 } else { -1.0 };
-        let dogleg_end = Point2D::new(last.x + dir_x * landing_length.max(0.0), last.y);
+        let dogleg_end = if landing_length <= geometry::EPS {
+            last
+        } else {
+            Point2D::new(last.x + dir_x * landing_length.max(0.0), last.y)
+        };
         let default_h = if dir_x >= 0.0 { 0u8 } else { 2u8 };
         let default_v = match text_placement {
             crate::styles::LeaderTextPlacement::Above => 3u8,

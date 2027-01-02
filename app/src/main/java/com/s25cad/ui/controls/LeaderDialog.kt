@@ -101,6 +101,8 @@ fun LeaderDialog(
     var heightText by remember(initialHeight) { mutableStateOf(formatCleanDim(initialHeight)) }
     var arrowSizeText by remember(initialArrowSize) { mutableStateOf(formatCleanDim(initialArrowSize)) }
     var landingText by remember(initialLandingLength) { mutableStateOf(formatCleanDim(initialLandingLength)) }
+    var arrowManuallyEdited by remember(initialArrowSize) { mutableStateOf(false) }
+    var landingManuallyEdited by remember(initialLandingLength) { mutableStateOf(false) }
     var arrowType by remember(initialArrowType) { mutableStateOf(initialArrowType) }
     var textPlacement by remember(initialTextPlacement) { mutableStateOf(initialTextPlacement) }
     var fontName by remember(initialFontName) { mutableStateOf(initialFontName) }
@@ -305,7 +307,18 @@ fun LeaderDialog(
                     ) {
                         OutlinedTextField(
                             value = heightText,
-                            onValueChange = { heightText = it },
+                            onValueChange = { next ->
+                                heightText = next
+                                val h = next.toDoubleOrNull()
+                                if (h != null && h > 0.0) {
+                                    if (!arrowManuallyEdited) {
+                                        arrowSizeText = formatCleanDim(h * 0.5)
+                                    }
+                                    if (!landingManuallyEdited) {
+                                        landingText = formatCleanDim(h * 1.5)
+                                    }
+                                }
+                            },
                             label = { Text("Text H", fontSize = 10.5.sp) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -314,7 +327,10 @@ fun LeaderDialog(
                         )
                         OutlinedTextField(
                             value = arrowSizeText,
-                            onValueChange = { arrowSizeText = it },
+                            onValueChange = {
+                                arrowManuallyEdited = true
+                                arrowSizeText = it
+                            },
                             label = { Text("Arrow Sz", fontSize = 10.5.sp) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -323,7 +339,10 @@ fun LeaderDialog(
                         )
                         OutlinedTextField(
                             value = landingText,
-                            onValueChange = { landingText = it },
+                            onValueChange = {
+                                landingManuallyEdited = true
+                                landingText = it
+                            },
                             label = { Text("Dogleg", fontSize = 10.5.sp) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -529,5 +548,5 @@ private fun arrowShortLabel(t: DimArrowType): String = when (t) {
 private fun formatCleanDim(v: Double): String {
     if (!v.isFinite()) return "2.5"
     val r = kotlin.math.round(v)
-    return if (kotlin.math.abs(v - r) < 1e-4) r.toInt().toString() else "%.2f".format(v).trimEnd('0').trimEnd('.')
+    return if (kotlin.math.abs(v - r) < 1e-4) r.toInt().toString() else "%.3f".format(v).trimEnd('0').trimEnd('.')
 }

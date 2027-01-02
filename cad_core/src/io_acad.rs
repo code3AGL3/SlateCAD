@@ -353,19 +353,25 @@ pub fn read_cad_file(
                     })
                     .unwrap_or(DimArrowType::ClosedFilled);
                 let arrow_size = ds_opt
-                    .map(|d| (d.dimasz * d.dimscale.max(0.01)).max(0.0))
-                    .filter(|v| *v > 0.0)
-                    .unwrap_or((text_h * 0.5).max(0.1));
+                    .map(|d| d.dimasz * d.dimscale.max(0.01))
+                    .filter(|v| {
+                        v.is_finite()
+                            && *v > 0.0
+                            && (text_h <= 0.0 || (*v <= text_h * 3.0 && *v >= text_h * 0.05))
+                    })
+                    .unwrap_or((text_h * 0.5).max(0.01));
                 let last = *pts.last().unwrap();
                 let prev = pts[pts.len() - 2];
                 let last_seg_len = last.dist(prev);
                 let is_last_seg_horiz =
                     last_seg_len > geometry::EPS && (last.y - prev.y).abs() <= last_seg_len * 0.05;
-                // Do not synthesize a second dogleg when the imported leader already ends horizontally.
-                let landing_len = if is_last_seg_horiz {
+                // Never synthesize an extra horizontal bar on imported leaders that already end
+                // horizontally, carry an explicit companion MText/Text anchor override, or have
+                // hookline disabled (acadrust 0.7 strips DXF hookline elbows into vertices).
+                let landing_len = if is_last_seg_horiz || anchor_opt.is_some() || !ld.hookline_enabled {
                     0.0
                 } else {
-                    (arrow_size * 1.5).max(text_h * 1.0)
+                    (arrow_size * 1.5).max(text_h * 1.0).min(text_h * 2.5)
                 };
                 let derived_placement = match (anchor_opt, v_ov) {
                     (Some(pos), va) => {

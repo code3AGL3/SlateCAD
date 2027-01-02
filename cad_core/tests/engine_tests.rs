@@ -2279,6 +2279,195 @@ fn test_dim_text_vertical_all_four_modes_and_override() {
     }
 }
 
+#[test]
+fn test_meter_scale_leader_bar_length_and_imported_roundtrip() {
+    use acadrust::entities::{
+        AttachmentPoint, EntityType, Leader as AcadLeader, LeaderCreationType, LeaderPathType,
+        MText as AcadMText,
+    };
+    use acadrust::types::Vector3;
+    use acadrust::{CadDocument, DxfVersion, DxfWriter};
+    use cad_core::{Bounds2D, CadFileVersion, DimArrowType, EntityGeometry, LeaderTextPlacement};
+
+    let mut doc = CadDocument2D::new();
+    let elbow = Point2D::new(2.0, 3.0);
+    let lid = doc
+        .add_leader(
+            vec![Point2D::new(1.0, 2.0), elbow],
+            0.15,
+            "Ron".into(),
+            0.1,
+            Some(DimArrowType::ClosedFilled),
+            0.05,
+            None,
+            None,
+            None,
+            LeaderTextPlacement::Above,
+        )
+        .unwrap();
+
+    let buf = doc.build_render_buffer(Bounds2D::new(-10.0, -10.0, 10.0, 10.0), 0.01);
+    let mut horiz_len = 0.0f64;
+    for (idx, eid) in buf.segment_entity_ids.iter().enumerate() {
+        if *eid != lid {
+            continue;
+        }
+        let x0 = buf.segments[idx * 4] as f64;
+        let y0 = buf.segments[idx * 4 + 1] as f64;
+        let x1 = buf.segments[idx * 4 + 2] as f64;
+        let y1 = buf.segments[idx * 4 + 3] as f64;
+        if (y1 - y0).abs() < 1e-4 && (x1 - x0).abs() > 1e-4 {
+            horiz_len += (x1 - x0).abs();
+        }
+    }
+    assert!(
+        horiz_len > 0.15 && horiz_len < 0.35,
+        "Expected tight meter-scale landing bar ~0.226 for \"Ron\", got {horiz_len}"
+    );
+    assert!(
+        (horiz_len - 0.226).abs() < 0.01,
+        "Expected exact span 0.186 + 0.04 = 0.226, got {horiz_len}"
+    );
+
+    let txt = buf.texts.iter().find(|t| t.entity_id == lid).expect("Ron text missing");
+    assert_eq!(txt.h_align, 0, "Right-extending Above leader must left-align text");
+    assert_eq!(txt.v_align, 3, "Above leader must bottom-align text");
+    let expected_x = elbow.x + 0.2 * 0.1;
+    assert!(
+        (txt.x as f64 - expected_x).abs() < 0.05,
+        "Expected text_x near {expected_x}, got {}",
+        txt.x
+    );
+
+    // Imported horizontal leader on meter drawing with oversized Standard dimstyle (dimasz=2.5, text_h=0.1).
+    let mut acad_doc = CadDocument::new();
+    if let Some(std_ds) = acad_doc.dim_styles.get_mut("Standard") {
+        std_ds.dimasz = 2.5;
+        std_ds.dimscale = 1.0;
+        std_ds.dimtxt = 2.5;
+    }
+
+    let mut mt1 = AcadMText::new();
+    mt1.value = "RCC 1:1.5:3".into();
+    mt1.insertion_point = Vector3::new(1.05, 2.02, 0.0);
+    mt1.height = 0.1;
+    mt1.attachment_point = AttachmentPoint::BottomLeft;
+    let h1 = acad_doc.add_entity(EntityType::MText(Box::new(mt1))).unwrap();
+
+    let mut ld1 = AcadLeader::new();
+    ld1.path_type = LeaderPathType::StraightLine;
+    ld1.creation_type = LeaderCreationType::WithText;
+    ld1.hookline_enabled = true;
+    ld1.vertices = vec![
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 2.0, 0.0),
+        Vector3::new(1.9, 2.0, 0.0), // exact 0.9m imported bar
+    ];
+    ld1.annotation_handle = h1;
+    ld1.text_height = 0.1;
+    acad_doc.add_entity(EntityType::Leader(ld1)).unwrap();
+
+    // 2-point imported leader with companion MText (acadrust 0.7 strips hookline elbow).
+    let mut mt2 = AcadMText::new();
+    mt2.value = "12mm Ø at 150mm c/c".into();
+    mt2.insertion_point = Vector3::new(3.05, 2.02, 0.0);
+    mt2.height = 0.1;
+    mt2.attachment_point = AttachmentPoint::BottomLeft;
+    let h2 = acad_doc.add_entity(EntityType::MText(Box::new(mt2))).unwrap();
+
+    let mut ld2 = AcadLeader::new();
+    ld2.path_type = LeaderPathType::StraightLine;
+    ld2.creation_type = LeaderCreationType::WithText;
+    ld2.hookline_enabled = true;
+    ld2.vertices = vec![
+        Vector3::new(2.5, 1.0, 0.0),
+        Vector3::new(3.0, 2.0, 0.0),
+    ];
+    ld2.annotation_handle = h2;
+    ld2.text_height = 0.1;
+    acad_doc.add_entity(EntityType::Leader(ld2)).unwrap();
+
+    let path = std::env::temp_dir().join("slatecad_meter_leader_test.dxf");
+    DxfWriter::new(&acad_doc)
+        .with_version(DxfVersion::AC1032)
+        .write_to_file(path.to_str().unwrap())
+        .unwrap();
+
+    let mut imported = CadDocument2D::new();
+    imported.load_file(path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+
+    let rcc = imported
+        .entities
+        .values()
+        .find(|e| matches!(&e.geometry, EntityGeometry::Leader { text, .. } if text == "RCC 1:1.5:3"))
+        .expect("RCC leader missing");
+    let rcc_buf = imported.build_render_buffer(Bounds2D::new(-10.0, -10.0, 10.0, 10.0), 0.01);
+    let mut rcc_horiz = 0.0f64;
+    for (idx, eid) in rcc_buf.segment_entity_ids.iter().enumerate() {
+        if *eid != rcc.id {
+            continue;
+        }
+        let x0 = rcc_buf.segments[idx * 4] as f64;
+        let y0 = rcc_buf.segments[idx * 4 + 1] as f64;
+        let x1 = rcc_buf.segments[idx * 4 + 2] as f64;
+        let y1 = rcc_buf.segments[idx * 4 + 3] as f64;
+        if (y1 - y0).abs() < 1e-4 && (x1 - x0).abs() > 1e-4 {
+            rcc_horiz += (x1 - x0).abs();
+        }
+    }
+    assert!(
+        (rcc_horiz - 0.9).abs() < 1e-3,
+        "Imported horizontal leader must emit zero extra landing bar beyond 0.9m, got {rcc_horiz}"
+    );
+
+    // 2-point leader must NOT synthesize a giant 3.75m bar from Standard dimasz=2.5.
+    let rebar = imported
+        .entities
+        .values()
+        .find(|e| matches!(&e.geometry, EntityGeometry::Leader { text, .. } if text.contains("12mm")))
+        .expect("rebar leader missing");
+    if let EntityGeometry::Leader {
+        landing_length,
+        arrow_size,
+        ..
+    } = &rebar.geometry
+    {
+        assert!(*landing_length == 0.0, "2-pt imported leader with anchor must not add synthetic bar, got {landing_length}");
+        assert!(*arrow_size <= 0.15, "arrow_size must be clamped vs text_h=0.1, got {arrow_size}");
+    }
+
+    // DXF round-trip preserves exact 0.9m bar length on RCC leader.
+    let rt_path = std::env::temp_dir().join("slatecad_meter_leader_rt.dxf");
+    imported.save_file(rt_path.to_str().unwrap(), CadFileVersion::R2018, true).unwrap();
+    let mut reloaded = CadDocument2D::new();
+    reloaded.load_file(rt_path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&rt_path);
+    let rcc_rt = reloaded
+        .entities
+        .values()
+        .find(|e| matches!(&e.geometry, EntityGeometry::Leader { text, .. } if text == "RCC 1:1.5:3"))
+        .expect("RCC leader missing after round-trip");
+    let rt_buf = reloaded.build_render_buffer(Bounds2D::new(-10.0, -10.0, 10.0, 10.0), 0.01);
+    let mut rt_horiz = 0.0f64;
+    for (idx, eid) in rt_buf.segment_entity_ids.iter().enumerate() {
+        if *eid != rcc_rt.id {
+            continue;
+        }
+        let x0 = rt_buf.segments[idx * 4] as f64;
+        let y0 = rt_buf.segments[idx * 4 + 1] as f64;
+        let x1 = rt_buf.segments[idx * 4 + 2] as f64;
+        let y1 = rt_buf.segments[idx * 4 + 3] as f64;
+        if (y1 - y0).abs() < 1e-4 && (x1 - x0).abs() > 1e-4 {
+            rt_horiz += (x1 - x0).abs();
+        }
+    }
+    assert!(
+        (rt_horiz - 0.9).abs() < 1e-3,
+        "DXF round-trip must preserve exact 0.9m bar length, got {rt_horiz}"
+    );
+}
+
 
 
 

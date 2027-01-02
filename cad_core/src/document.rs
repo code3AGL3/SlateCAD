@@ -1622,14 +1622,30 @@ impl CadDocument2D {
         let eff_h = if text_height.is_finite() && text_height > 0.0 {
             text_height
         } else {
-            ds.eff_text_height().max(self.dim_text_height).max(0.1)
+            let ds_h = ds.eff_text_height();
+            if self.dim_text_height > 0.0
+                && (ds_h > self.dim_text_height * 3.0 || ds_h < self.dim_text_height / 3.0)
+            {
+                self.dim_text_height
+            } else {
+                ds_h.max(0.01)
+            }
         };
         let eff_arrow_sz = if arrow_size.is_finite() && arrow_size > 0.0 {
             arrow_size
         } else {
-            ds.eff_arrow_size().max(self.dim_arrow_size).max(eff_h * 0.5)
+            let ds_a = ds.eff_arrow_size();
+            if ds_a > eff_h * 3.0 || ds_a < eff_h * 0.05 {
+                if self.dim_arrow_size > 0.0 && self.dim_arrow_size <= eff_h * 3.0 {
+                    self.dim_arrow_size
+                } else {
+                    eff_h * 0.5
+                }
+            } else {
+                ds_a.max(0.01)
+            }
         };
-        let eff_landing = if landing_length.is_finite() && landing_length >= 0.0 && landing_length > 0.0 {
+        let eff_landing = if landing_length.is_finite() && landing_length > 0.0 {
             landing_length
         } else {
             eff_h * 1.5
@@ -1755,12 +1771,28 @@ impl CadDocument2D {
             let eff_h = if text_height.is_finite() && text_height > 0.0 {
                 text_height
             } else {
-                ds.eff_text_height().max(self.dim_text_height).max(0.1)
+                let ds_h = ds.eff_text_height();
+                if self.dim_text_height > 0.0
+                    && (ds_h > self.dim_text_height * 3.0 || ds_h < self.dim_text_height / 3.0)
+                {
+                    self.dim_text_height
+                } else {
+                    ds_h.max(0.01)
+                }
             };
             let eff_arrow_sz = if arrow_size.is_finite() && arrow_size > 0.0 {
                 arrow_size
             } else {
-                ds.eff_arrow_size().max(self.dim_arrow_size).max(eff_h * 0.5)
+                let ds_a = ds.eff_arrow_size();
+                if ds_a > eff_h * 3.0 || ds_a < eff_h * 0.05 {
+                    if self.dim_arrow_size > 0.0 && self.dim_arrow_size <= eff_h * 3.0 {
+                        self.dim_arrow_size
+                    } else {
+                        eff_h * 0.5
+                    }
+                } else {
+                    ds_a.max(0.01)
+                }
             };
             let eff_landing = if landing_length.is_finite() && landing_length > 0.0 {
                 landing_length

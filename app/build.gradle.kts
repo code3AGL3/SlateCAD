@@ -85,6 +85,24 @@ android {
     }
 }
 
+val debugVersionCodeEnv = System.getenv("DEBUG_VERSION_CODE")?.trim()?.toIntOrNull()
+val debugVersionNameEnv = System.getenv("DEBUG_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        if (debugVersionCodeEnv != null && debugVersionCodeEnv > 0) {
+            variant.outputs.forEach { output ->
+                output.versionCode.set(debugVersionCodeEnv)
+            }
+        }
+        if (debugVersionNameEnv != null) {
+            variant.outputs.forEach { output ->
+                output.versionName.set(debugVersionNameEnv)
+            }
+        }
+    }
+}
+
 val buildRustCore by tasks.registering(Exec::class) {
     group = "rust"
     description = "Cross-compile cad_core for arm64-v8a via cargo-ndk and generate UniFFI Kotlin bindings"

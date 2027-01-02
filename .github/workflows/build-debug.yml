@@ -108,6 +108,9 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          export DEBUG_VERSION_CODE=$((6 + ${{ github.run_number }}))
+          export DEBUG_VERSION_NAME="0.2.1-dev.${{ github.run_number }}"
+          echo "Building debug APK versionName=$DEBUG_VERSION_NAME (versionCode=$DEBUG_VERSION_CODE)"
           gradle assembleDebug -x buildRustCore
 
       - name: Prepare Debug APK artifact
