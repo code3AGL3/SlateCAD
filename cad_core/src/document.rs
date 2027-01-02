@@ -76,7 +76,7 @@ fn push_dim_arrow(
     let stroke_w = (width * 0.85).max(0.16);
     match arrow_type {
         DimArrowType::ClosedFilled => {
-            let hw = arrow_sz * 0.22;
+            let hw = arrow_sz / 6.0;
             let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
             let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
             fills.push(FilledPolygon {
@@ -92,7 +92,7 @@ fn push_dim_arrow(
             });
         }
         DimArrowType::ClosedBlank => {
-            let hw = arrow_sz * 0.22;
+            let hw = arrow_sz / 6.0;
             let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
             let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
             for (a, b) in [(tip, b1), (b1, b2), (b2, tip)] {

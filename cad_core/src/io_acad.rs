@@ -291,6 +291,22 @@ pub fn read_cad_file(
         }
     }
 
+    // Pre-compute drawing median Text/MText height so unannotated or secondary leader shafts
+    // never inherit an unconfigured Standard dimstyle height (e.g. 2.5m on a 0.08m drawing).
+    let mut all_text_heights: Vec<f64> = source_entities
+        .iter()
+        .filter_map(|ent| match ent {
+            EntityType::MText(mt) => {
+                let parsed = mtext::parse_mtext(&mt.value, mt.height);
+                let h = parsed.height_override.unwrap_or(mt.height);
+                (h.is_finite() && h > 0.0).then_some(h)
+            }
+            EntityType::Text(t) => (t.height.is_finite() && t.height > 0.0).then_some(t.height),
+            _ => None,
+        })
+        .collect();
+    let median_text_h = median(&mut all_text_heights);
+
     for ent in source_entities {
         if consumed_ann_handles.contains(&ent.common().handle) {
             continue;
@@ -302,6 +318,38 @@ pub fn read_cad_file(
                 .map(|v| Point2D::new(v.x, v.y))
                 .collect();
             if pts.len() >= 2 {
+                // Read-only height lookup from the original annotation_handle so secondary shafts
+                // sharing one callout still derive the exact paired MText/Text height for arrow sizing.
+                let paired_h = if !ld.annotation_handle.is_null() {
+                    leader_ann_text
+                        .get(&ld.annotation_handle)
+                        .map(|v| v.1)
+                        .filter(|h| h.is_finite() && *h > 0.0)
+                } else {
+                    None
+                };
+                let ref_h = paired_h
+                    .or_else(|| {
+                        median_text_h.map(|m| {
+                            if ld.text_height.is_finite()
+                                && ld.text_height > 0.0
+                                && ld.text_height >= m * 0.25
+                                && ld.text_height <= m * 4.0
+                            {
+                                ld.text_height
+                            } else {
+                                m
+                            }
+                        })
+                    })
+                    .or_else(|| (ld.text_height.is_finite() && ld.text_height > 0.0).then_some(ld.text_height))
+                    .or_else(|| {
+                        (doc.header.text_height.is_finite() && doc.header.text_height > 0.0)
+                            .then_some(doc.header.text_height)
+                    })
+                    .unwrap_or(2.5)
+                    .max(0.001);
+
                 // Only attach companion MText/Text to the first Leader referencing a shared handle
                 // so multi-shaft rebar/callout leaders never duplicate or drop the shared annotation.
                 let ann_opt = if !ld.annotation_handle.is_null()
@@ -312,14 +360,8 @@ pub fn read_cad_file(
                     None
                 };
                 let (text, text_h, anchor_opt, h_ov, v_ov) = match ann_opt {
-                    Some((t, h, pos, ha, va)) => (t, h, Some(pos), Some(ha), Some(va)),
-                    None => (
-                        String::new(),
-                        if ld.text_height > 0.0 { ld.text_height } else { 2.5 },
-                        None,
-                        None,
-                        None,
-                    ),
+                    Some((t, h, pos, ha, va)) => (t, if h.is_finite() && h > 0.0 { h } else { ref_h }, Some(pos), Some(ha), Some(va)),
+                    None => (String::new(), ref_h, None, None, None),
                 };
                 let ds_opt = if !ld.dimension_style.is_empty() {
                     doc.dim_styles.get(&ld.dimension_style)
@@ -357,18 +399,23 @@ pub fn read_cad_file(
                     .filter(|v| {
                         v.is_finite()
                             && *v > 0.0
-                            && (text_h <= 0.0 || (*v <= text_h * 3.0 && *v >= text_h * 0.05))
+                            && *v <= ref_h * 2.0
+                            && *v >= ref_h * 0.1
                     })
-                    .unwrap_or((text_h * 0.5).max(0.01));
+                    .unwrap_or((ref_h * 0.85).max(0.001));
                 let last = *pts.last().unwrap();
                 let prev = pts[pts.len() - 2];
                 let last_seg_len = last.dist(prev);
                 let is_last_seg_horiz =
                     last_seg_len > geometry::EPS && (last.y - prev.y).abs() <= last_seg_len * 0.05;
                 // Never synthesize an extra horizontal bar on imported leaders that already end
-                // horizontally, carry an explicit companion MText/Text anchor override, or have
+                // horizontally, reference an annotation handle (including secondary shafts), or have
                 // hookline disabled (acadrust 0.7 strips DXF hookline elbows into vertices).
-                let landing_len = if is_last_seg_horiz || anchor_opt.is_some() || !ld.hookline_enabled {
+                let landing_len = if is_last_seg_horiz
+                    || anchor_opt.is_some()
+                    || !ld.annotation_handle.is_null()
+                    || !ld.hookline_enabled
+                {
                     0.0
                 } else {
                     (arrow_size * 1.5).max(text_h * 1.0).min(text_h * 2.5)
@@ -376,7 +423,7 @@ pub fn read_cad_file(
                 let derived_placement = match (anchor_opt, v_ov) {
                     (Some(pos), va) => {
                         let dy = pos.y - last.y;
-                        let tol = text_h.max(0.01) * 0.05;
+                        let tol = text_h.max(0.001) * 0.05;
                         if dy > tol || (va == Some(3) && dy >= -tol) {
                             LeaderTextPlacement::Above
                         } else if dy < -tol || (va == Some(2) && dy <= tol) {
@@ -404,7 +451,7 @@ pub fn read_cad_file(
                         points: pts,
                         landing_length: landing_len,
                         text,
-                        text_height: text_h.max(0.01),
+                        text_height: text_h.max(0.001),
                         arrow_type,
                         arrow_size,
                         font_name: None,
@@ -976,20 +1023,21 @@ pub fn read_cad_file(
     Ok((layers, entities, blocks, text_styles, dim_styles, summary, dim_defaults))
 }
 
+fn median(vals: &mut Vec<f64>) -> Option<f64> {
+    vals.retain(|v| v.is_finite() && *v > 0.0);
+    if vals.is_empty() {
+        return None;
+    }
+    vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mid = vals.len() / 2;
+    if vals.len() % 2 == 1 {
+        Some(vals[mid])
+    } else {
+        Some(0.5 * (vals[mid - 1] + vals[mid]))
+    }
+}
+
 fn compute_imported_dim_defaults(doc: &CadDocument, entities: &[Entity2D]) -> ImportedDimDefaults {
-    let median = |vals: &mut Vec<f64>| -> Option<f64> {
-        vals.retain(|v| v.is_finite() && *v > 0.0);
-        if vals.is_empty() {
-            return None;
-        }
-        vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let mid = vals.len() / 2;
-        if vals.len() % 2 == 1 {
-            Some(vals[mid])
-        } else {
-            Some(0.5 * (vals[mid - 1] + vals[mid]))
-        }
-    };
 
     let mut dim_heights: Vec<f64> = entities
         .iter()

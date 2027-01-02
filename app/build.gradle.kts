@@ -31,7 +31,18 @@ android {
         !releaseKeyPassword.isNullOrBlank() &&
         file(releaseKeystorePath).exists()
 
+    val debugKeystorePath = System.getenv("DEBUG_KEYSTORE_PATH")?.trim()
+    val hasExplicitDebugKeystore = !debugKeystorePath.isNullOrEmpty() && file(debugKeystorePath).exists()
+
     signingConfigs {
+        getByName("debug") {
+            if (hasExplicitDebugKeystore) {
+                storeFile = file(debugKeystorePath!!)
+                storePassword = System.getenv("DEBUG_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() } ?: "android"
+                keyAlias = System.getenv("DEBUG_KEY_ALIAS")?.takeIf { it.isNotEmpty() } ?: "androiddebugkey"
+                keyPassword = System.getenv("DEBUG_KEY_PASSWORD")?.takeIf { it.isNotEmpty() } ?: "android"
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(releaseKeystorePath!!)

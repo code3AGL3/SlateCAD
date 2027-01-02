@@ -2468,6 +2468,134 @@ fn test_meter_scale_leader_bar_length_and_imported_roundtrip() {
     );
 }
 
+#[test]
+fn test_multi_shaft_imported_leader_arrow_sizing() {
+    use acadrust::entities::{
+        AttachmentPoint, EntityType, Leader as AcadLeader, LeaderCreationType, LeaderPathType,
+        MText as AcadMText,
+    };
+    use acadrust::types::Vector3;
+    use acadrust::{CadDocument, DxfVersion, DxfWriter};
+    use cad_core::{Bounds2D, EntityGeometry};
+
+    let mut acad_doc = CadDocument::new();
+    if let Some(std_ds) = acad_doc.dim_styles.get_mut("Standard") {
+        std_ds.dimtxt = 2.5;
+        std_ds.dimasz = 2.5;
+        std_ds.dimscale = 1.0;
+    }
+
+    let mut mt = AcadMText::new();
+    mt.value = "12mm Ø @ 150 c/c".into();
+    mt.insertion_point = Vector3::new(3.05, 2.02, 0.0);
+    mt.height = 0.08;
+    mt.attachment_point = AttachmentPoint::BottomLeft;
+    let shared_handle = acad_doc.add_entity(EntityType::MText(Box::new(mt))).unwrap();
+
+    let shaft_paths = [
+        vec![
+            Vector3::new(0.5, 0.5, 0.0),
+            Vector3::new(2.0, 2.0, 0.0),
+            Vector3::new(3.0, 2.0, 0.0),
+        ],
+        vec![
+            Vector3::new(1.0, 0.5, 0.0),
+            Vector3::new(2.0, 2.0, 0.0),
+        ],
+        vec![
+            Vector3::new(1.5, 0.5, 0.0),
+            Vector3::new(2.0, 2.0, 0.0),
+        ],
+    ];
+    for verts in shaft_paths {
+        let mut ld = AcadLeader::new();
+        ld.path_type = LeaderPathType::StraightLine;
+        ld.creation_type = LeaderCreationType::WithText;
+        ld.hookline_enabled = true;
+        ld.vertices = verts;
+        ld.annotation_handle = shared_handle;
+        ld.text_height = 2.5; // unconfigured Standard dimstyle height
+        acad_doc.add_entity(EntityType::Leader(ld)).unwrap();
+    }
+
+    let path = std::env::temp_dir().join("slatecad_multi_shaft_leader_test.dxf");
+    DxfWriter::new(&acad_doc)
+        .with_version(DxfVersion::AC1032)
+        .write_to_file(path.to_str().unwrap())
+        .unwrap();
+
+    let mut imported = CadDocument2D::new();
+    imported.load_file(path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+
+    let leaders: Vec<_> = imported
+        .entities
+        .values()
+        .filter(|e| matches!(&e.geometry, EntityGeometry::Leader { .. }))
+        .collect();
+    assert_eq!(leaders.len(), 3, "Expected exactly 3 imported Leader shafts");
+
+    let mut text_owners = 0usize;
+    let mut leader_ids = Vec::new();
+    for ent in &leaders {
+        leader_ids.push(ent.id);
+        if let EntityGeometry::Leader {
+            text,
+            arrow_size,
+            landing_length,
+            ..
+        } = &ent.geometry
+        {
+            if !text.is_empty() {
+                text_owners += 1;
+            }
+            assert!(
+                *arrow_size <= 0.15 && *arrow_size >= 0.04,
+                "Expected arrow_size in [0.04, 0.15] derived from paired MText height 0.08, got {arrow_size}"
+            );
+            assert_eq!(
+                *landing_length, 0.0,
+                "Imported multi-shaft leader must not synthesize extra landing bar"
+            );
+        }
+    }
+    assert_eq!(text_owners, 1, "Exactly one leader shaft should own the shared MText");
+
+    let buf = imported.build_render_buffer(Bounds2D::new(-10.0, -10.0, 10.0, 10.0), 0.01);
+    let arrow_fills: Vec<_> = buf
+        .filled_polygons
+        .iter()
+        .filter(|f| leader_ids.contains(&f.entity_id) && f.outer.len() == 6)
+        .collect();
+    assert_eq!(
+        arrow_fills.len(),
+        3,
+        "Expected 3 ClosedFilled arrow triangles (one per shaft)"
+    );
+    for fill in arrow_fills {
+        let tx = fill.outer[0] as f64;
+        let ty = fill.outer[1] as f64;
+        let b1x = fill.outer[2] as f64;
+        let b1y = fill.outer[3] as f64;
+        let b2x = fill.outer[4] as f64;
+        let b2y = fill.outer[5] as f64;
+        let mid_x = 0.5 * (b1x + b2x);
+        let mid_y = 0.5 * (b1y + b2y);
+        let length = ((tx - mid_x).powi(2) + (ty - mid_y).powi(2)).sqrt();
+        let width = ((b1x - b2x).powi(2) + (b1y - b2y).powi(2)).sqrt();
+        assert!(
+            length <= 0.15 && length >= 0.04,
+            "Arrow triangle length out of range: {length}"
+        );
+        let ratio = width / length;
+        assert!(
+            (ratio - 1.0 / 3.0).abs() < 0.02,
+            "Expected AutoCAD ~1:3 width-to-length ratio, got {ratio} (w={width}, l={length})"
+        );
+    }
+}
+
+
 
 
 
