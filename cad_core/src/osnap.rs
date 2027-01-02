@@ -439,6 +439,43 @@ pub fn find_snap(
                 }
             }
             EntityGeometry::Hatch { .. } => {}
+            EntityGeometry::Leader {
+                points,
+                landing_length,
+                text_height,
+                ..
+            } => {
+                for w in points.windows(2) {
+                    let tvec = seg_angle_opt(w[0], w[1]).into_iter().collect::<Vec<_>>();
+                    if snap_mask & snap_flags::ENDPOINT != 0 {
+                        consider_t(w[0], SnapKind::Endpoint, e.id, 1, tvec.clone());
+                        consider_t(w[1], SnapKind::Endpoint, e.id, 1, tvec.clone());
+                    }
+                    if snap_mask & snap_flags::MIDPOINT != 0 {
+                        consider_t(w[0].midpoint(w[1]), SnapKind::Midpoint, e.id, 2, tvec.clone());
+                    }
+                    if snap_mask & snap_flags::NEAREST != 0 {
+                        let (cp, _) = geometry::closest_point_on_segment(cursor, w[0], w[1]);
+                        consider_t(cp, SnapKind::Nearest, e.id, 9, tvec);
+                    }
+                }
+                if let Some((dogleg_end, _, _)) =
+                    crate::entity::leader_layout(points, *landing_length, *text_height)
+                {
+                    let last = *points.last().unwrap();
+                    let tvec = seg_angle_opt(last, dogleg_end).into_iter().collect::<Vec<_>>();
+                    if snap_mask & snap_flags::ENDPOINT != 0 {
+                        consider_t(dogleg_end, SnapKind::Endpoint, e.id, 1, tvec.clone());
+                    }
+                    if snap_mask & snap_flags::MIDPOINT != 0 {
+                        consider_t(last.midpoint(dogleg_end), SnapKind::Midpoint, e.id, 2, tvec.clone());
+                    }
+                    if snap_mask & snap_flags::NEAREST != 0 {
+                        let (cp, _) = geometry::closest_point_on_segment(cursor, last, dogleg_end);
+                        consider_t(cp, SnapKind::Nearest, e.id, 9, tvec);
+                    }
+                }
+            }
             EntityGeometry::BlockReference { insert, .. } => {
                 if snap_mask & snap_flags::INSERTION != 0 {
                     consider_t(*insert, SnapKind::Insertion, e.id, 1, Vec::new());

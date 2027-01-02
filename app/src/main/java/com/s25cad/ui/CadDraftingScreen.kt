@@ -159,6 +159,19 @@ fun CadDraftingScreen(
         if (uri != null) vm.saveDocument(context, uri, forceDxf = false)
     }
 
+    // SAF Import custom .ttf / .otf font (for MS Word / custom CAD fonts)
+    val fontImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val imported = com.s25cad.ui.viewport.CadFontManager.importFontFromUri(context, uri)
+            vm.notifyFontImported(imported)
+        }
+    }
+    val importFontAction = {
+        fontImportLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*"))
+    }
+
     var pendingPlotSetup by remember { mutableStateOf<PageSetup?>(null) }
 
     val sharePdf: (Uri) -> Unit = { pdfUri ->
@@ -234,10 +247,12 @@ fun CadDraftingScreen(
     // Intercept Back button & edge Back gesture: dismiss overlays first, then prompt if dirty or double-back to exit.
     BackHandler(enabled = true) {
         when {
+            state.showWhatsNewDialog -> vm.dismissWhatsNewDialog()
             isMenuOpen -> dismissMenuSignal++
             state.radialMenuCenter != null -> vm.dismissRadialMenu()
             state.numericDialogMode != null -> vm.dismissNumericDialog()
             state.showTextPromptAt != null -> vm.dismissTextPrompt()
+            state.showLeaderDialog -> vm.dismissLeaderDialog()
             state.isHatchPreviewMode -> vm.returnFromHatchPreview()
             state.showHatchDialog -> vm.cancelHatch()
             state.showBlockDialog -> vm.dismissBlockDialog()
@@ -311,6 +326,7 @@ fun CadDraftingScreen(
                     onOpenTextStyles = { vm.setTextStyleDialogOpen(true) },
                     onOpenDimStyles = { vm.setDimStyleDialogOpen(true) },
                     onOpenSettings = { vm.setSettingsDialogOpen(true) },
+                    onOpenWhatsNew = vm::openWhatsNewDialog,
                     onComingSoon = showComingSoon,
                     dismissMenuSignal = dismissMenuSignal,
                     onMenuOpenChanged = { isMenuOpen = it },
@@ -414,7 +430,13 @@ fun CadDraftingScreen(
                         onSetPolygonSides = vm::setPolygonSides,
                         onTogglePolygonCircumscribed = vm::togglePolygonCircumscribed,
                         onSetHatchPickMode = vm::setHatchPickMode,
-                        onUndoHatchPick = vm::undoHatchPick,
+                        onUndoHatchPick = {
+                            if (state.command.tool == com.s25cad.state.DraftingTool.LEADER) {
+                                vm.undoLeaderPoint()
+                            } else {
+                                vm.undoHatchPick()
+                            }
+                        },
                         onOpenHatchDialog = vm::openHatchDialog,
                         onApplyHatch = vm::applyHatch,
                         onCancelHatch = vm::cancelHatch,
@@ -534,6 +556,7 @@ fun CadDraftingScreen(
             onAddLayer = vm::addLayer,
             onEditLayer = vm::editLayerByName,
             onDeleteLayer = vm::deleteLayerByName,
+            onImportFont = importFontAction,
             onDismiss = { vm.setLayersSheetOpen(false) },
         )
     }
@@ -553,6 +576,8 @@ fun CadDraftingScreen(
             onSetDimStyle = vm::setEntityDimStyle,
             onUpdateHatch = vm::updateHatchProperties,
             onUpdateBlock = vm::updateBlockReference,
+            onUpdateLeader = vm::updateLeaderProperties,
+            onImportFont = importFontAction,
             onExplode = vm::explodeEntityById,
             onErase = vm::eraseSelectedEntity,
             onDismiss = { vm.setPropertiesSheetOpen(false) },
@@ -580,6 +605,7 @@ fun CadDraftingScreen(
             onUpsertDimStyle = vm::upsertDimStyle,
             onSetActiveDimStyle = vm::setActiveDimStyle,
             onDeleteDimStyle = vm::deleteDimStyle,
+            onImportFont = importFontAction,
             onDismiss = { vm.setDimStyleDialogOpen(false) },
         )
     }
@@ -658,7 +684,34 @@ fun CadDraftingScreen(
             onToggleOtrack = vm::toggleOtrack,
             onToggleDynInput = vm::toggleDynInput,
             onToggleLineweights = vm::toggleLineweights,
+            onImportFont = importFontAction,
             onDismiss = { vm.setSettingsDialogOpen(false) },
+        )
+    }
+
+    // Launch flash "What's New & Fixed" dialog
+    if (state.showWhatsNewDialog) {
+        com.s25cad.ui.controls.WhatsNewDialog(
+            onDismiss = vm::dismissWhatsNewDialog,
+        )
+    }
+
+    // AutoCAD-style Leader / MultiLeader annotation dialog
+    if (state.showLeaderDialog) {
+        val activeLayer = state.layers.firstOrNull { it.id == state.stats.activeLayerId }
+        val activeDim = state.dimStyles.firstOrNull { it.name == state.activeDimStyle }
+        val defH = (activeDim?.let { it.textHeight * it.overallScale } ?: state.stats.dimTextHeight).coerceAtLeast(0.1)
+        val defArrowSz = (activeDim?.let { it.arrowSize * it.overallScale } ?: state.stats.dimArrowSize).coerceAtLeast(0.1)
+        com.s25cad.ui.controls.LeaderDialog(
+            activeLayer = activeLayer,
+            initialHeight = defH,
+            initialArrowType = activeDim?.arrowType ?: com.s25cad.core.DimArrowType.CLOSED_FILLED,
+            initialArrowSize = defArrowSz,
+            initialLandingLength = defH * 1.5,
+            fontRevision = state.fontRevision,
+            onImportFont = importFontAction,
+            onConfirm = vm::submitLeader,
+            onDismiss = vm::dismissLeaderDialog,
         )
     }
 
@@ -730,6 +783,7 @@ fun CadDraftingScreen(
             onConfirm = { content, height, fontName, isBold, isItalic, widthFactor, obliqueDeg ->
                 vm.submitTextEntity(content, height, fontName, isBold, isItalic, widthFactor, obliqueDeg)
             },
+            onImportFont = importFontAction,
             onDismiss = vm::dismissTextPrompt,
         )
     }

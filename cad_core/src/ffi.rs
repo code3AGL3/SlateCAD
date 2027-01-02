@@ -5,6 +5,7 @@ use crate::entity::EntityProperties;
 use crate::geometry;
 use crate::io_acad::FileIoSummary;
 use crate::layer::Layer;
+use crate::styles::DimArrowType;
 use crate::types::{Bounds2D, CadError, CadFileVersion, Point2D, SnapResult, UnitSystem};
 
 /// Thread-safe UniFFI facade around the strictly-2D Rust CAD engine.
@@ -415,6 +416,78 @@ impl CadEngine {
             .lock()
             .unwrap()
             .add_dimension(p1, p2, dim_line_point, aligned, text_height)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_leader(
+        &self,
+        points: Vec<Point2D>,
+        landing_length: f64,
+        text: String,
+        text_height: f64,
+        arrow_type: Option<DimArrowType>,
+        arrow_size: f64,
+        font_name: Option<String>,
+        is_bold: Option<bool>,
+        is_italic: Option<bool>,
+    ) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_leader(
+            points,
+            landing_length,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+            font_name,
+            is_bold,
+            is_italic,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_leader_properties(
+        &self,
+        id: u64,
+        text: String,
+        text_height: f64,
+        arrow_type: DimArrowType,
+        arrow_size: f64,
+        landing_length: f64,
+        font_name: Option<String>,
+        is_bold: Option<bool>,
+        is_italic: Option<bool>,
+    ) -> Result<(), CadError> {
+        self.doc.lock().unwrap().update_leader_properties(
+            id,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+            landing_length,
+            font_name,
+            is_bold,
+            is_italic,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn preview_leader(
+        &self,
+        points: Vec<Point2D>,
+        landing_length: f64,
+        text: String,
+        text_height: f64,
+        arrow_type: Option<DimArrowType>,
+        arrow_size: f64,
+    ) -> RenderBuffer {
+        self.doc.lock().unwrap().preview_leader(
+            points,
+            landing_length,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+        )
     }
 
     pub fn add_angular_dimension(

@@ -101,7 +101,8 @@ enum class DraftingTool(
     DIM_LINEAR("Dim Lin", ToolGroup.ANNOTATE, "Tap first extension origin"),
     DIM_ALIGNED("Dim Aln", ToolGroup.ANNOTATE, "Tap first extension origin"),
     DIM_ANGULAR("Dim Ang", ToolGroup.ANNOTATE, "Select arc or first line (Enter for 3-Point)"),
-    PLOT_WINDOW("Plot Window", ToolGroup.SELECT, "Tap first corner of plot window"),
+    LEADER("Leader", ToolGroup.ANNOTATE, "Tap arrowhead point"),
+    PLOT_WINDOW("Plot Window", ToolGroup.SELECT, "Pick Window: Tap 1st corner"),
 }
 
 data class MatchPropFilter(

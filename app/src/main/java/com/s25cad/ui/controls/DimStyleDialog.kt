@@ -91,6 +91,7 @@ fun DimStyleDialog(
     onUpsertDimStyle: (CadDimStyle) -> Unit,
     onSetActiveDimStyle: (String) -> Unit,
     onDeleteDimStyle: (String) -> Unit,
+    onImportFont: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var selectedName by remember(dimStyles.map { it.name }) {
@@ -371,6 +372,21 @@ fun DimStyleDialog(
                                         },
                                     )
                                 }
+                                androidx.compose.material3.HorizontalDivider(color = CadColors.Hairline)
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Import Font (.ttf/.otf)...",
+                                            color = CadColors.AccentCyan,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    },
+                                    onClick = {
+                                        showFontDropdown = false
+                                        onImportFont()
+                                    },
+                                )
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

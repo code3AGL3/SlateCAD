@@ -66,6 +66,8 @@ fun PropertiesSheet(
     onSetDimStyle: (ULong, String) -> Unit = { _, _ -> },
     onUpdateHatch: (ULong, HatchPattern, Double, Double) -> Unit = { _, _, _, _ -> },
     onUpdateBlock: (ULong, Point2D, Double, Double, Double) -> Unit = { _, _, _, _, _ -> },
+    onUpdateLeader: (ULong, String, Double, com.s25cad.core.DimArrowType, Double, Double, String?, Boolean?, Boolean?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onImportFont: () -> Unit = {},
     onExplode: (ULong) -> Unit = {},
     onErase: () -> Unit,
     onDismiss: () -> Unit,
@@ -380,6 +382,21 @@ fun PropertiesSheet(
                                 },
                             )
                         }
+                        androidx.compose.material3.HorizontalDivider(color = CadColors.Hairline)
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Import Font (.ttf/.otf)...",
+                                    color = CadColors.AccentCyan,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
+                            onClick = {
+                                showFontDrop = false
+                                onImportFont()
+                            },
+                        )
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -529,6 +546,98 @@ fun PropertiesSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Explode Block (X)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (props.kindName == "Leader") {
+                var ldrText by remember(props.id) { mutableStateOf(props.textContent ?: "") }
+                var ldrHeight by remember(props.id) { mutableStateOf((props.textHeight ?: 2.5).toString()) }
+                var ldrArrowSz by remember(props.id) { mutableStateOf((props.leaderArrowSize ?: 1.25).toString()) }
+                var ldrDogleg by remember(props.id) { mutableStateOf((props.leaderLandingLength ?: 3.75).toString()) }
+                var ldrArrowType by remember(props.id) {
+                    mutableStateOf(props.leaderArrowType ?: com.s25cad.core.DimArrowType.CLOSED_FILLED)
+                }
+                Text("Leader Properties", color = CadColors.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = ldrText,
+                    onValueChange = { ldrText = it },
+                    label = { Text("Note Text") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = ldrHeight,
+                        onValueChange = { ldrHeight = it },
+                        label = { Text("Text H") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = ldrArrowSz,
+                        onValueChange = { ldrArrowSz = it },
+                        label = { Text("Arrow Sz") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = ldrDogleg,
+                        onValueChange = { ldrDogleg = it },
+                        label = { Text("Dogleg") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    com.s25cad.core.DimArrowType.entries.forEach { at ->
+                        FilterChip(
+                            selected = ldrArrowType == at,
+                            onClick = { ldrArrowType = at },
+                            label = {
+                                Text(
+                                    at.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() },
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                )
+                            },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            onUpdateLeader(
+                                props.id,
+                                ldrText,
+                                ldrHeight.toDoubleOrNull()?.takeIf { it > 0.0 } ?: (props.textHeight ?: 2.5),
+                                ldrArrowType,
+                                ldrArrowSz.toDoubleOrNull()?.takeIf { it > 0.0 } ?: (props.leaderArrowSize ?: 1.25),
+                                ldrDogleg.toDoubleOrNull()?.takeIf { it >= 0.0 } ?: (props.leaderLandingLength ?: 3.75),
+                                props.textFontName,
+                                props.textIsBold,
+                                props.textIsItalic,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Apply Leader", fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = { onExplode(props.id) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CadColors.AccentAmber.copy(alpha = 0.2f),
+                            contentColor = CadColors.AccentAmber,
+                        ),
+                    ) {
+                        Text("Explode (X)", fontSize = 12.sp)
+                    }
                 }
             }
 

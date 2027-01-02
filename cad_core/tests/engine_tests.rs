@@ -1828,6 +1828,96 @@ fn plot_buffer_excludes_xlines_hidden_selection_and_tessellates_smoothly() {
     );
 }
 
+#[test]
+fn leader_crud_render_transform_explode_match_and_round_trip() {
+    use cad_core::{Bounds2D, CadFileVersion, DimArrowType, EntityGeometry, MatchPropFlags};
+
+    let mut doc = CadDocument2D::new();
+    let pts = vec![Point2D::new(0.0, 0.0), Point2D::new(10.0, 10.0)];
+    let lid = doc
+        .add_leader(
+            pts,
+            5.0,
+            "BOLT M12\nTYP. 4X".into(),
+            2.5,
+            Some(DimArrowType::ClosedFilled),
+            1.5,
+            Some("Carlito".into()),
+            Some(true),
+            Some(false),
+        )
+        .unwrap();
+
+    // Rendering emits shaft + horizontal dogleg + filled arrowhead polygon + multi-line text.
+    let buf = doc.build_render_buffer(Bounds2D::new(-10.0, -10.0, 40.0, 30.0), 0.1);
+    let segs = buf.segment_entity_ids.iter().filter(|&&id| id == lid).count();
+    assert!(segs >= 2, "expected shaft + dogleg segments, got {segs}");
+    assert!(
+        buf.filled_polygons.iter().any(|p| p.entity_id == lid),
+        "ClosedFilled leader arrowhead should emit filled polygon"
+    );
+    let txt = buf.texts.iter().find(|t| t.entity_id == lid).expect("leader text missing");
+    assert_eq!(txt.content, "BOLT M12\nTYP. 4X");
+    assert_eq!(txt.h_align, 0, "right-extending dogleg should left-align text");
+    assert_eq!(txt.font_name, "Carlito");
+    assert!(txt.is_bold);
+
+    // Move transform shifts tip and elbow cleanly.
+    doc.move_entities(&[lid], 5.0, 2.0).unwrap();
+    let moved_props = doc.entities.get(&lid).unwrap().to_properties();
+    assert!((moved_props.p1.x - 5.0).abs() < 1e-6);
+    assert!((moved_props.p1.y - 2.0).abs() < 1e-6);
+
+    // Match Properties (Leader -> Leader).
+    let l2 = doc
+        .add_leader(
+            vec![Point2D::new(20.0, 0.0), Point2D::new(10.0, 10.0)],
+            1.0,
+            "SECOND".into(),
+            1.0,
+            Some(DimArrowType::Dot),
+            0.8,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    doc.match_properties(lid, &[l2], MatchPropFlags::default()).unwrap();
+    let l2p = doc.entities.get(&l2).unwrap().to_properties();
+    assert_eq!(l2p.leader_arrow_type, Some(DimArrowType::ClosedFilled));
+    assert_eq!(l2p.text_font_name.as_deref(), Some("Carlito"));
+    assert!((l2p.leader_landing_length.unwrap() - 5.0).abs() < 1e-6);
+
+    // Explode emits Polyline shaft + landing Line + arrowhead lines + Text.
+    let exploded = doc.explode_entities(&[l2]).unwrap();
+    assert!(exploded.len() >= 3);
+    assert!(exploded.iter().any(|id| matches!(doc.entities.get(id).unwrap().geometry, EntityGeometry::Polyline { .. })));
+    assert!(exploded.iter().any(|id| matches!(doc.entities.get(id).unwrap().geometry, EntityGeometry::Text { .. })));
+
+    // DXF round-trip preserves Leader + single folded annotation text (no duplicate MText!).
+    let dxf_path = std::env::temp_dir().join("slatecad_leader_test.dxf");
+    doc.save_file(dxf_path.to_str().unwrap(), CadFileVersion::R2018, true).unwrap();
+    let mut loaded = CadDocument2D::new();
+    loaded.load_file(dxf_path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&dxf_path);
+    let leaders: Vec<_> = loaded
+        .entities
+        .values()
+        .filter(|e| matches!(e.geometry, EntityGeometry::Leader { .. }))
+        .collect();
+    assert_eq!(leaders.len(), 1, "expected exactly 1 imported Leader");
+    let dup_texts: Vec<_> = loaded
+        .entities
+        .values()
+        .filter(|e| matches!(&e.geometry, EntityGeometry::Text { content, .. } if content.contains("BOLT M12")))
+        .collect();
+    assert_eq!(dup_texts.len(), 0, "companion MText must fold into Leader without duplicating");
+    if let EntityGeometry::Leader { text, .. } = &leaders[0].geometry {
+        assert!(text.contains("BOLT M12"), "leader text lost on DXF round-trip: {text}");
+    }
+}
+
+
 
 
 

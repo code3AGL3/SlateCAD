@@ -107,6 +107,7 @@ fun LayersSheet(
     onAddLayer: (name: String, colorArgb: UInt, lwMm: Float, lt: LineTypeKind, textFont: String, textBold: Boolean, textItalic: Boolean, textHeight: Double) -> Unit,
     onEditLayer: (oldName: String, newName: String, colorArgb: UInt, lwMm: Float, lt: LineTypeKind, visible: Boolean, locked: Boolean, textFont: String, textBold: Boolean, textItalic: Boolean, textHeight: Double) -> Unit,
     onDeleteLayer: (String) -> Unit,
+    onImportFont: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
@@ -218,6 +219,7 @@ fun LayersSheet(
                 showAddDialog = false
             },
             onDelete = {},
+            onImportFont = onImportFont,
             onDismiss = { showAddDialog = false },
         )
     }
@@ -236,6 +238,7 @@ fun LayersSheet(
                 onDeleteLayer(target.name)
                 editingLayer = null
             },
+            onImportFont = onImportFont,
             onDismiss = { editingLayer = null },
         )
     }
@@ -249,6 +252,7 @@ private fun LayerEditorDialog(
     entityCount: UInt,
     onSave: (String, UInt, Float, LineTypeKind, Boolean, Boolean, String, Boolean, Boolean, Double) -> Unit,
     onDelete: () -> Unit,
+    onImportFont: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val isEdit = initialLayer != null
@@ -437,6 +441,21 @@ private fun LayerEditorDialog(
                                 },
                             )
                         }
+                        androidx.compose.material3.HorizontalDivider(color = CadColors.Hairline)
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Import Font (.ttf/.otf)...",
+                                    color = CadColors.AccentCyan,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
+                            onClick = {
+                                showFontMenu = false
+                                onImportFont()
+                            },
+                        )
                     }
                 }
                 Row(

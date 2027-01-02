@@ -142,6 +142,27 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             scale_y: *scale_y,
             rotation_rad: *rotation_rad,
         },
+        EntityGeometry::Leader {
+            points,
+            landing_length,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+            font_name,
+            is_bold,
+            is_italic,
+        } => EntityGeometry::Leader {
+            points: points.iter().map(|p| p.add(dx, dy)).collect(),
+            landing_length: *landing_length,
+            text: text.clone(),
+            text_height: *text_height,
+            arrow_type: *arrow_type,
+            arrow_size: *arrow_size,
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
+        },
     };
     out
 }
@@ -310,6 +331,30 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             scale_x: *scale_x,
             scale_y: *scale_y,
             rotation_rad: geometry::normalize_angle(rotation_rad + angle_rad),
+        },
+        EntityGeometry::Leader {
+            points,
+            landing_length,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+            font_name,
+            is_bold,
+            is_italic,
+        } => EntityGeometry::Leader {
+            points: points
+                .iter()
+                .map(|p| geometry::rotate_point(*p, center, angle_rad))
+                .collect(),
+            landing_length: *landing_length,
+            text: text.clone(),
+            text_height: *text_height,
+            arrow_type: *arrow_type,
+            arrow_size: *arrow_size,
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
         },
     };
     out
@@ -498,6 +543,30 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
                 rotation_rad: new_rot,
             }
         }
+        EntityGeometry::Leader {
+            points,
+            landing_length,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+            font_name,
+            is_bold,
+            is_italic,
+        } => EntityGeometry::Leader {
+            points: points
+                .iter()
+                .map(|p| geometry::mirror_point(*p, a, b))
+                .collect(),
+            landing_length: *landing_length,
+            text: text.clone(),
+            text_height: *text_height,
+            arrow_type: *arrow_type,
+            arrow_size: *arrow_size,
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
+        },
     };
     out
 }
@@ -1254,6 +1323,27 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             scale_y: scale_y * f,
             rotation_rad: *rotation_rad,
         },
+        EntityGeometry::Leader {
+            points,
+            landing_length,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+            font_name,
+            is_bold,
+            is_italic,
+        } => EntityGeometry::Leader {
+            points: points.iter().map(|p| scale_point(*p, base, f)).collect(),
+            landing_length: (landing_length * f).max(0.0),
+            text: text.clone(),
+            text_height: (text_height * f).max(0.01),
+            arrow_type: *arrow_type,
+            arrow_size: (arrow_size * f).max(0.01),
+            font_name: font_name.clone(),
+            is_bold: *is_bold,
+            is_italic: *is_italic,
+        },
     };
     out
 }
@@ -1570,6 +1660,35 @@ pub fn stretch_entity(
                 scale_x: *scale_x,
                 scale_y: *scale_y,
                 rotation_rad: *rotation_rad,
+            }
+        }
+        EntityGeometry::Leader {
+            points,
+            landing_length,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+            font_name,
+            is_bold,
+            is_italic,
+        } => {
+            let mut np = Vec::with_capacity(points.len());
+            for pt in points {
+                let (p2, m) = stretch_pt(*pt, crossing, dx, dy);
+                moved_any |= m;
+                np.push(p2);
+            }
+            EntityGeometry::Leader {
+                points: np,
+                landing_length: *landing_length,
+                text: text.clone(),
+                text_height: *text_height,
+                arrow_type: *arrow_type,
+                arrow_size: *arrow_size,
+                font_name: font_name.clone(),
+                is_bold: *is_bold,
+                is_italic: *is_italic,
             }
         }
     };
@@ -2184,6 +2303,86 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                     *angle_deg,
                 ) {
                     out.push(EntityGeometry::Line { start: a, end: b });
+                }
+            }
+            (!out.is_empty()).then_some(out)
+        }
+        EntityGeometry::Leader {
+            points,
+            landing_length,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+            font_name,
+            is_bold,
+            is_italic,
+        } => {
+            if points.len() < 2 {
+                return None;
+            }
+            let mut out = Vec::new();
+            out.push(EntityGeometry::Polyline {
+                points: points.clone(),
+                closed: false,
+            });
+            // Arrowhead primitive segments for exploded leader
+            let tip = points[0];
+            let dir_into = points[1].sub(tip);
+            let len = dir_into.len();
+            if len > geometry::EPS && *arrow_size > geometry::EPS
+                && *arrow_type != crate::styles::DimArrowType::None
+            {
+                let ux = dir_into.x / len;
+                let uy = dir_into.y / len;
+                let nx = -uy;
+                let ny = ux;
+                let hw = arrow_size * 0.25;
+                let b1 = tip.add(ux * arrow_size + nx * hw, uy * arrow_size + ny * hw);
+                let b2 = tip.add(ux * arrow_size - nx * hw, uy * arrow_size - ny * hw);
+                match arrow_type {
+                    crate::styles::DimArrowType::ArchitecturalTick
+                    | crate::styles::DimArrowType::Oblique => {
+                        let half = arrow_size * 0.55;
+                        let tx = (ux - uy) * 0.7071 * half;
+                        let ty = (ux + uy) * 0.7071 * half;
+                        out.push(EntityGeometry::Line {
+                            start: tip.add(-tx, -ty),
+                            end: tip.add(tx, ty),
+                        });
+                    }
+                    _ => {
+                        out.push(EntityGeometry::Line { start: tip, end: b1 });
+                        out.push(EntityGeometry::Line { start: tip, end: b2 });
+                    }
+                }
+            }
+            if let Some((dogleg_end, text_pos, h_align)) =
+                crate::entity::leader_layout(points, *landing_length, *text_height)
+            {
+                let last = *points.last().unwrap();
+                if last.dist(dogleg_end) > geometry::EPS {
+                    out.push(EntityGeometry::Line {
+                        start: last,
+                        end: dogleg_end,
+                    });
+                }
+                if !text.trim().is_empty() {
+                    out.push(EntityGeometry::Text {
+                        position: text_pos,
+                        content: text.clone(),
+                        height: (*text_height).max(0.01),
+                        rotation_rad: 0.0,
+                        h_align,
+                        v_align: 1,
+                        wrap_width: 0.0,
+                        style_name: "Standard".to_string(),
+                        font_name: font_name.clone(),
+                        is_bold: *is_bold,
+                        is_italic: *is_italic,
+                        width_factor: 1.0,
+                        oblique_angle_deg: 0.0,
+                    });
                 }
             }
             (!out.is_empty()).then_some(out)

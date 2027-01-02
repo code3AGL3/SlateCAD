@@ -62,6 +62,7 @@ fun SettingsDialog(
     onToggleOtrack: () -> Unit = {},
     onToggleDynInput: () -> Unit = {},
     onToggleLineweights: () -> Unit = {},
+    onImportFont: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -208,6 +209,19 @@ fun SettingsDialog(
                                 fingerDrawEnabled -> "Finger Draw: ON (2-finger pan/zoom)"
                                 else -> "Finger Draw: OFF (S Pen only)"
                             },
+                            fontSize = 11.sp,
+                        )
+                    },
+                )
+
+                Text("Fonts", color = CadColors.TextSecondary, fontSize = 12.sp)
+                FilterChip(
+                    selected = false,
+                    onClick = onImportFont,
+                    label = {
+                        Text(
+                            "Import Font (.ttf/.otf)...",
+                            color = CadColors.AccentCyan,
                             fontSize = 11.sp,
                         )
                     },

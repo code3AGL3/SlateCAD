@@ -84,6 +84,7 @@ fun ClassicTitleAndMenuBar(
     onOpenTextStyles: () -> Unit = {},
     onOpenDimStyles: () -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenWhatsNew: () -> Unit = {},
     onComingSoon: (String) -> Unit,
     modifier: Modifier = Modifier,
     dismissMenuSignal: Int = 0,
@@ -194,6 +195,7 @@ fun ClassicTitleAndMenuBar(
                                 onOpenTextStyles = onOpenTextStyles,
                                 onOpenDimStyles = onOpenDimStyles,
                                 onOpenSettings = onOpenSettings,
+                                onOpenWhatsNew = onOpenWhatsNew,
                                 onComingSoon = onComingSoon,
                             )
                             items.forEach { action ->
@@ -275,6 +277,7 @@ private fun buildMenuActions(
     onOpenTextStyles: () -> Unit,
     onOpenDimStyles: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenWhatsNew: () -> Unit,
     onComingSoon: (String) -> Unit,
 ): List<MenuAction> = when (menuName) {
     "File" -> listOf(
@@ -329,6 +332,7 @@ private fun buildMenuActions(
         MenuAction("Linear Dimension", onClick = { onSelectTool(DraftingTool.DIM_LINEAR) }),
         MenuAction("Aligned Dimension", onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) }),
         MenuAction("Angular (DAN)", onClick = { onSelectTool(DraftingTool.DIM_ANGULAR) }),
+        MenuAction("Leader (LE)", onClick = { onSelectTool(DraftingTool.LEADER) }),
         MenuAction("Dimension Style... (D)", onClick = onOpenDimStyles),
         MenuAction("Radius / Diameter", onClick = { onComingSoon("Radial Dimension") }),
     )
@@ -356,6 +360,7 @@ private fun buildMenuActions(
         MenuAction("Tile / Cascade", onClick = { onComingSoon("Multi-Document Windows") }),
     )
     else -> listOf(
+        MenuAction("What's New...", onClick = onOpenWhatsNew),
         MenuAction("SlateCAD 2D · Rust + Compose", onClick = { onComingSoon("About / Help") }),
     )
 }

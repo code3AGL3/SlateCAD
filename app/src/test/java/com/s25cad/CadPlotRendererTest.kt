@@ -121,4 +121,46 @@ class CadPlotRendererTest {
             1e-5f,
         )
     }
+
+    @Test
+    fun computeWindowClipRect_strictlyBoundsPlotWindowInsideSheetMargins() {
+        // Wide window (200 x 50) on Portrait A4 -> letterboxed vertically with empty top/bottom bands.
+        val portraitFit = PageSetup(
+            paperSize = PaperSize.A4,
+            orientation = PlotOrientation.PORTRAIT,
+            plotArea = PlotArea.WINDOW,
+            windowMin = Point2D(10.0, 20.0),
+            windowMax = Point2D(210.0, 70.0),
+            fitToPaper = true,
+            drawingUnit = DrawingUnit.MILLIMETERS,
+            scaleNumeratorMm = 1.0,
+            scaleDenominatorUnits = 1.0,
+            centerPlot = true,
+            marginMm = 10.0,
+            plotStyle = PlotStyle.MONOCHROME,
+            plotLineweights = true,
+            plotSheetBorder = false,
+        )
+        val tFit = CadPlotMath.computePlotTransform(portraitFit, Bounds2D(-500.0, -500.0, 500.0, 500.0), null)
+        val clipFit = CadPlotMath.computeWindowClipRect(portraitFit, tFit)!!
+        assertTrue(clipFit.left >= tFit.printableLeftPt - 0.05)
+        assertTrue(clipFit.right <= tFit.printableRightPt + 0.05)
+        // Top/bottom must be tightly clipped to the 200x50 aspect window — strictly INSIDE the margins!
+        assertTrue(clipFit.top > tFit.printableTopPt + 20.0)
+        assertTrue(clipFit.bottom < tFit.printableBottomPt - 20.0)
+        assertEquals(4.0, (clipFit.right - clipFit.left) / (clipFit.bottom - clipFit.top), 1e-3)
+
+        // Explicit scale larger than printable area -> clamped strictly to printable margin box.
+        val scaledOverflow = portraitFit.copy(fitToPaper = false, scaleNumeratorMm = 10.0, scaleDenominatorUnits = 1.0)
+        val tOver = CadPlotMath.computePlotTransform(scaledOverflow, null, null)
+        val clipOver = CadPlotMath.computeWindowClipRect(scaledOverflow, tOver)!!
+        assertEquals(tOver.printableLeftPt, clipOver.left, 1e-4)
+        assertEquals(tOver.printableRightPt, clipOver.right, 1e-4)
+        assertEquals(tOver.printableTopPt, clipOver.top, 1e-4)
+        assertEquals(tOver.printableBottomPt, clipOver.bottom, 1e-4)
+
+        // Non-Window modes return null clip rect.
+        val extentsSetup = portraitFit.copy(plotArea = PlotArea.EXTENTS)
+        assertEquals(null, CadPlotMath.computeWindowClipRect(extentsSetup, tFit))
+    }
 }

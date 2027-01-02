@@ -219,6 +219,42 @@ object CadPlotMath {
         )
     }
 
+    data class SheetRect(val left: Double, val top: Double, val right: Double, val bottom: Double)
+
+    /**
+     * When [setup.plotArea] is [PlotArea.WINDOW], compute the exact intersection between
+     * the printable margin box and the plotted window rectangle in PostScript points.
+     * Returns `null` for `EXTENTS` / `DISPLAY` modes.
+     */
+    fun computeWindowClipRect(setup: PageSetup, transform: PlotTransform): SheetRect? {
+        if (setup.plotArea != PlotArea.WINDOW) return null
+        val x1 = min(setup.windowMin.x, setup.windowMax.x)
+        val x2 = max(setup.windowMin.x, setup.windowMax.x)
+        val y1 = min(setup.windowMin.y, setup.windowMax.y)
+        val y2 = max(setup.windowMin.y, setup.windowMax.y)
+        if (x2 - x1 <= 1e-6 || y2 - y1 <= 1e-6) return null
+
+        val wxLeft = transform.worldToSheetX(x1).toDouble()
+        val wxRight = transform.worldToSheetX(x2).toDouble()
+        val wyTop = transform.worldToSheetY(y2).toDouble()
+        val wyBottom = transform.worldToSheetY(y1).toDouble()
+
+        val left = max(transform.printableLeftPt, min(wxLeft, wxRight))
+        val right = min(transform.printableRightPt, max(wxLeft, wxRight))
+        val top = max(transform.printableTopPt, min(wyTop, wyBottom))
+        val bottom = min(transform.printableBottomPt, max(wyTop, wyBottom))
+        return if (right > left && bottom > top) {
+            SheetRect(left, top, right, bottom)
+        } else {
+            SheetRect(
+                transform.printableLeftPt,
+                transform.printableTopPt,
+                transform.printableLeftPt,
+                transform.printableTopPt,
+            )
+        }
+    }
+
     /** Human-readable sheet summary chip text, e.g. `A3 Landscape • 1:50 (m)`. */
     fun formatScaleSummary(setup: PageSetup, transform: PlotTransform): String {
         val paper = "${paperShortLabel(setup.paperSize)} ${orientationLabel(setup.orientation)}"
@@ -343,10 +379,19 @@ object CadPlotRenderer {
             transform.printableBottomPt.toFloat(),
         )
 
-        // 2. Drawing content clipped strictly inside printable margin box
+        // 2. Drawing content clipped strictly inside printable margin box (and exact Window rect if active)
         if (buffer != null) {
             canvas.save()
             canvas.clipRect(marginRect)
+            val winClip = CadPlotMath.computeWindowClipRect(setup, transform)
+            if (winClip != null) {
+                canvas.clipRect(
+                    winClip.left.toFloat(),
+                    winClip.top.toFloat(),
+                    winClip.right.toFloat(),
+                    winClip.bottom.toFloat(),
+                )
+            }
 
             // 2a. Solid-fill Hatch polygons (EVEN_ODD fill handles islands cleanly)
             if (buffer.filledPolygons.isNotEmpty()) {

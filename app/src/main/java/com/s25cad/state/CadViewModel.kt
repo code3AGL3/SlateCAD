@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.s25cad.BuildConfig
 import com.s25cad.core.BlockCreateMode
 import com.s25cad.core.BlockSummary
 import com.s25cad.core.Bounds2D
@@ -14,6 +15,7 @@ import com.s25cad.core.CadEngine
 import com.s25cad.core.CadException
 import com.s25cad.core.CadFileVersion
 import com.s25cad.core.CadTextStyle
+import com.s25cad.core.DimArrowType
 import com.s25cad.core.DocumentStats
 import com.s25cad.core.DrawingUnit
 import com.s25cad.core.EntityProperties
@@ -90,6 +92,10 @@ data class CadUiState(
     val showTextStyleDialog: Boolean = false,
     val showDimStyleDialog: Boolean = false,
     val showPlotDialog: Boolean = false,
+    val showWhatsNewDialog: Boolean = false,
+    val showLeaderDialog: Boolean = false,
+    val pendingLeaderPoints: List<Point2D> = emptyList(),
+    val fontRevision: Int = 0,
     val pageSetup: PageSetup = PageSetup(
         paperSize = PaperSize.A4,
         orientation = PlotOrientation.LANDSCAPE,
@@ -152,6 +158,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
         CadUiState(
+            showWhatsNewDialog = BuildConfig.VERSION_CODE > prefs.getInt("last_seen_version_code", 0),
             fingerDrawEnabled = prefs.getBoolean("finger_draw_enabled", false),
             gridSnapEnabled = prefs.getBoolean("grid_snap_enabled", false),
             gridSnapSpacing = prefs.getFloat("grid_snap_spacing", 1.0f).toDouble().coerceAtLeast(0.01),
@@ -426,6 +433,13 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             DraftingTool.BLOCK_SELECT -> finishBlockSelect()
+            DraftingTool.LEADER -> {
+                if (cmd.points.size >= 2) {
+                    openLeaderDialog()
+                } else {
+                    cancelCommand()
+                }
+            }
             DraftingTool.POLYLINE -> {
                 if (cmd.points.size >= 2) {
                     runEngineOp("Polyline created") {
@@ -1004,7 +1018,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             command = cmd.copy(
                                 points = listOf(pt),
-                                statusPrompt = "Tap opposite corner of plot window",
+                                statusPrompt = "Pick Window: Tap opposite corner",
                             ),
                         )
                     }
@@ -1039,6 +1053,22 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                     }
+                }
+            }
+
+            DraftingTool.LEADER -> {
+                val updated = cmd.points + pt
+                _uiState.update {
+                    it.copy(
+                        command = cmd.copy(
+                            points = updated,
+                            statusPrompt = if (updated.size == 1) {
+                                "Tap elbow / landing point"
+                            } else {
+                                "${updated.size} pts · Tap Done / Add Text or Enter"
+                            },
+                        ),
+                    )
                 }
             }
 
@@ -2718,7 +2748,9 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             "st", "style", "textstyles" -> setTextStyleDialogOpen(true)
             "d", "dimstyle", "ddim", "dimstyles" -> setDimStyleDialogOpen(true)
             "ma", "matchprop", "match" -> selectTool(DraftingTool.MATCH_PROPERTIES)
+            "le", "leader", "mleader" -> selectTool(DraftingTool.LEADER)
             "plot", "print", "pagesetup", "pdf" -> openPlotDialog()
+            "whatsnew" -> openWhatsNewDialog()
             "esc", "cancel" -> cancelCommand()
             else -> _uiState.update {
                 it.copy(
@@ -3158,8 +3190,124 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         val extents = engine.getDocumentBounds()
         val display = getDisplayBounds()
         val transform = CadPlotMath.computePlotTransform(setup, extents, display)
-        val b = transform.plotBounds
+        val b = if (setup.plotArea == PlotArea.WINDOW) {
+            val minX = minOf(setup.windowMin.x, setup.windowMax.x)
+            val maxX = maxOf(setup.windowMin.x, setup.windowMax.x)
+            val minY = minOf(setup.windowMin.y, setup.windowMax.y)
+            val maxY = maxOf(setup.windowMin.y, setup.windowMax.y)
+            if (maxX - minX > 1e-6 && maxY - minY > 1e-6) {
+                Bounds2D(minX, minY, maxX, maxY)
+            } else {
+                transform.plotBounds
+            }
+        } else {
+            transform.plotBounds
+        }
         return engine.buildPlotBuffer(b.minX, b.minY, b.maxX, b.maxY, transform.worldUnitsPerMm)
+    }
+
+    // -------------------------------------------------------------------------
+    // What's New Launch Dialog
+    // -------------------------------------------------------------------------
+
+    fun openWhatsNewDialog() {
+        _uiState.update { it.copy(showWhatsNewDialog = true) }
+    }
+
+    fun dismissWhatsNewDialog() {
+        prefs.edit().putInt("last_seen_version_code", BuildConfig.VERSION_CODE).apply()
+        _uiState.update { it.copy(showWhatsNewDialog = false) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Custom Font Import Notification
+    // -------------------------------------------------------------------------
+
+    fun notifyFontImported(name: String?) {
+        if (name != null) {
+            _uiState.update {
+                it.copy(
+                    fontRevision = it.fontRevision + 1,
+                    statusMessage = "Imported font: $name",
+                )
+            }
+            refreshRenderBuffer()
+        } else {
+            _uiState.update { it.copy(statusMessage = "Failed to import font (use a valid .ttf or .otf file)") }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Leader / MultiLeader (LE)
+    // -------------------------------------------------------------------------
+
+    fun undoLeaderPoint() {
+        _uiState.update { state ->
+            val cmd = state.command
+            if (cmd.tool == DraftingTool.LEADER && cmd.points.isNotEmpty()) {
+                val dropped = cmd.points.dropLast(1)
+                state.copy(
+                    command = cmd.copy(
+                        points = dropped,
+                        statusPrompt = if (dropped.isEmpty()) DraftingTool.LEADER.shortHint else "${dropped.size} pts",
+                    ),
+                )
+            } else {
+                state
+            }
+        }
+    }
+
+    fun openLeaderDialog() {
+        val pts = _uiState.value.command.points
+        if (pts.size < 2) return
+        _uiState.update { it.copy(showLeaderDialog = true, pendingLeaderPoints = pts) }
+    }
+
+    fun dismissLeaderDialog() {
+        _uiState.update { it.copy(showLeaderDialog = false) }
+    }
+
+    fun submitLeader(
+        text: String,
+        height: Double,
+        arrowType: DimArrowType,
+        arrowSize: Double,
+        landingLength: Double,
+        fontName: String?,
+        isBold: Boolean?,
+        isItalic: Boolean?,
+    ) {
+        val pts = _uiState.value.pendingLeaderPoints.ifEmpty { _uiState.value.command.points }
+        if (pts.size >= 2) {
+            runEngineOp("Leader created") {
+                engine.addLeader(pts, landingLength, text, height, arrowType, arrowSize, fontName, isBold, isItalic)
+            }
+        }
+        _uiState.update {
+            it.copy(
+                showLeaderDialog = false,
+                pendingLeaderPoints = emptyList(),
+                lastUsedTextHeight = height.coerceAtLeast(0.01),
+                command = ActiveCommandState(tool = DraftingTool.LEADER, statusPrompt = DraftingTool.LEADER.shortHint),
+            )
+        }
+    }
+
+    fun updateLeaderProperties(
+        id: ULong,
+        text: String,
+        height: Double,
+        arrowType: DimArrowType,
+        arrowSize: Double,
+        landingLength: Double,
+        fontName: String?,
+        isBold: Boolean?,
+        isItalic: Boolean?,
+    ) {
+        runEngineOp("Leader updated") {
+            engine.updateLeaderProperties(id, text, height, arrowType, arrowSize, landingLength, fontName, isBold, isItalic)
+        }
     }
 
     fun setLastExportedPdfUri(uri: Uri?, statusMessage: String?) {

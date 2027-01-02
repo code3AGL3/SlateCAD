@@ -6,9 +6,10 @@ use acadrust::entities::{
     Dimension as AcadDimension, DimensionAligned, DimensionAngular2Ln, DimensionAngular3Pt,
     DimensionBase, DimensionLinear,
     Ellipse as AcadEllipse, EntityCommon, Hatch as AcadHatch, HatchPattern as AcadHatchPattern,
-    HatchPatternLine, HatchPatternType, Insert as AcadInsert, LwVertex, Point as AcadPoint,
-    PolylineEdge, Spline as AcadSpline, TextHorizontalAlignment, TextVerticalAlignment,
-    XLine as AcadXLine,
+    HatchPatternLine, HatchPatternType, HooklineDirection, Insert as AcadInsert,
+    Leader as AcadLeader, LeaderCreationType, LeaderPathType, LwVertex, MText as AcadMText,
+    Point as AcadPoint, PolylineEdge, Spline as AcadSpline, TextHorizontalAlignment,
+    TextVerticalAlignment, XLine as AcadXLine,
 };
 use acadrust::tables::{BlockRecord, DimStyle as AcadDimStyle, LineType, LineTypeElement, TextStyle as AcadTextStyle};
 use acadrust::{
@@ -225,7 +226,119 @@ pub fn read_cad_file(
     let mut skipped = 0usize;
     let identity_xf = Transform2D::identity();
 
+    // Pre-collect annotation handles referenced by Leader entities so their companion
+    // MText/Text is folded into the Leader instead of imported as a duplicate entity.
+    let mut leader_ann_text: HashMap<acadrust::types::Handle, (String, f64)> = HashMap::new();
+    let mut consumed_ann_handles: std::collections::HashSet<acadrust::types::Handle> =
+        std::collections::HashSet::new();
+    for ent in &source_entities {
+        if let EntityType::Leader(ld) = ent {
+            if !ld.annotation_handle.is_null() {
+                consumed_ann_handles.insert(ld.annotation_handle);
+            }
+        }
+    }
+    if !consumed_ann_handles.is_empty() {
+        for ent in &source_entities {
+            let h = ent.common().handle;
+            if !consumed_ann_handles.contains(&h) {
+                continue;
+            }
+            match ent {
+                EntityType::MText(mt) => {
+                    let parsed = mtext::parse_mtext(&mt.value, mt.height);
+                    leader_ann_text.insert(h, (parsed.text, parsed.height_override.unwrap_or(mt.height)));
+                }
+                EntityType::Text(t) => {
+                    leader_ann_text.insert(h, (t.value.clone(), t.height));
+                }
+                _ => {}
+            }
+        }
+    }
+
     for ent in source_entities {
+        if consumed_ann_handles.contains(&ent.common().handle) {
+            continue;
+        }
+        if let EntityType::Leader(ld) = ent {
+            let pts: Vec<Point2D> = ld
+                .vertices
+                .iter()
+                .map(|v| Point2D::new(v.x, v.y))
+                .collect();
+            if pts.len() >= 2 {
+                let (text, text_h) = leader_ann_text
+                    .get(&ld.annotation_handle)
+                    .cloned()
+                    .unwrap_or_else(|| (String::new(), if ld.text_height > 0.0 { ld.text_height } else { 2.5 }));
+                let ds_opt = if !ld.dimension_style.is_empty() {
+                    doc.dim_styles.get(&ld.dimension_style)
+                } else {
+                    doc.dim_styles.get("Standard")
+                };
+                let arrow_type = ds_opt
+                    .map(|d| {
+                        let bl = d.dimblk_name.to_lowercase();
+                        if d.dimtsz > 0.0 || bl.contains("arch") {
+                            DimArrowType::ArchitecturalTick
+                        } else if bl.contains("closedblank") {
+                            DimArrowType::ClosedBlank
+                        } else if bl.contains("open90") {
+                            DimArrowType::Open90
+                        } else if bl.contains("open") {
+                            DimArrowType::Open30
+                        } else if bl.contains("oblique") {
+                            DimArrowType::Oblique
+                        } else if bl.contains("dotblank") {
+                            DimArrowType::DotBlank
+                        } else if bl.contains("origin") {
+                            DimArrowType::OriginIndicator
+                        } else if bl.contains("dot") {
+                            DimArrowType::Dot
+                        } else if bl.contains("none") {
+                            DimArrowType::None
+                        } else {
+                            DimArrowType::ClosedFilled
+                        }
+                    })
+                    .unwrap_or(DimArrowType::ClosedFilled);
+                let arrow_size = ds_opt
+                    .map(|d| (d.dimasz * d.dimscale.max(0.01)).max(0.0))
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or((text_h * 0.5).max(0.1));
+                let landing_len = (arrow_size * 1.5).max(text_h * 1.0);
+                let layer_id = resolve_layer(
+                    ld.common.layer.as_str(),
+                    &mut layer_name_to_id,
+                    &mut layers,
+                    &mut next_lid,
+                );
+                let mut e = Entity2D::new(
+                    next_eid,
+                    layer_id,
+                    EntityGeometry::Leader {
+                        points: pts,
+                        landing_length: landing_len,
+                        text,
+                        text_height: text_h.max(0.01),
+                        arrow_type,
+                        arrow_size,
+                        font_name: None,
+                        is_bold: None,
+                        is_italic: None,
+                    },
+                );
+                e.color_override = color_override_opt(ld.common.color);
+                e.lineweight_override = lw_override_opt(ld.common.line_weight);
+                e.linetype_override = linetype_override_opt(ld.common.linetype.as_str());
+                next_eid += 1;
+                entities.push(e);
+            } else {
+                skipped += 1;
+            }
+            continue;
+        }
         if let EntityType::Dimension(dim) = ent {
             let base = dim.base();
             let parent_layer = base.common.layer.as_str();
@@ -1845,6 +1958,69 @@ pub fn write_cad_file(
     }
 
     for e in entities {
+        if let EntityGeometry::Leader {
+            points,
+            landing_length,
+            text,
+            text_height,
+            ..
+        } = &e.geometry
+        {
+            if points.len() >= 2 {
+                let apply_leader_common = |common: &mut EntityCommon, ent: &Entity2D| {
+                    if let Some(name) = layer_id_to_name.get(&ent.layer_id) {
+                        common.layer = name.clone();
+                    }
+                    if let Some(col) = ent.color_override {
+                        common.color = argb_to_acad_color(col);
+                    }
+                    if let Some(lw) = ent.lineweight_override {
+                        common.line_weight = mm_to_acad_lw(lw);
+                    }
+                    if let Some(lt) = ent.linetype_override {
+                        common.linetype = lt.as_acad_name().to_string();
+                    }
+                };
+                let mut ann_handle = acadrust::types::Handle::NULL;
+                if !text.trim().is_empty() {
+                    if let Some((_, text_pos, h_align)) =
+                        crate::entity::leader_layout(points, *landing_length, *text_height)
+                    {
+                        let mut mt = AcadMText::new();
+                        mt.value = text.replace('\n', "\\P");
+                        mt.insertion_point = Vector3::new(text_pos.x, text_pos.y, 0.0);
+                        mt.height = (*text_height).max(0.01);
+                        mt.attachment_point = if h_align == 0 {
+                            AttachmentPoint::MiddleLeft
+                        } else {
+                            AttachmentPoint::MiddleRight
+                        };
+                        apply_leader_common(&mut mt.common, e);
+                        if let Ok(h) = doc.add_entity(EntityType::MText(Box::new(mt))) {
+                            ann_handle = h;
+                        }
+                    }
+                }
+                let mut ld = AcadLeader::new();
+                ld.arrow_enabled = true;
+                ld.path_type = LeaderPathType::StraightLine;
+                ld.creation_type = if ann_handle.is_null() {
+                    LeaderCreationType::NoAnnotation
+                } else {
+                    LeaderCreationType::WithText
+                };
+                ld.hookline_enabled = true;
+                ld.hookline_direction = HooklineDirection::Same;
+                ld.text_height = (*text_height).max(0.01);
+                ld.vertices = points.iter().map(|p| Vector3::new(p.x, p.y, 0.0)).collect();
+                ld.annotation_handle = ann_handle;
+                apply_leader_common(&mut ld.common, e);
+                doc.add_entity(EntityType::Leader(ld)).map_err(|err| CadError::Format {
+                    reason: format!("Failed to add Leader to CAD document: {err}"),
+                })?;
+                continue;
+            }
+        }
         let acad_ent = entity_to_acad(e, &layer_id_to_name);
         doc.add_entity(acad_ent).map_err(|err| CadError::Format {
             reason: format!("Failed to add entity to CAD document: {err}"),
@@ -2180,6 +2356,22 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
             .with_rotation(*rotation_rad);
             apply_common(&mut ins.common, e);
             EntityType::Insert(ins)
+        }
+        EntityGeometry::Leader {
+            points,
+            text_height,
+            ..
+        } => {
+            let mut ld = AcadLeader::new();
+            ld.arrow_enabled = true;
+            ld.path_type = LeaderPathType::StraightLine;
+            ld.creation_type = LeaderCreationType::NoAnnotation;
+            ld.hookline_enabled = true;
+            ld.hookline_direction = HooklineDirection::Same;
+            ld.text_height = (*text_height).max(0.01);
+            ld.vertices = points.iter().map(|p| Vector3::new(p.x, p.y, 0.0)).collect();
+            apply_common(&mut ld.common, e);
+            EntityType::Leader(ld)
         }
     }
 }

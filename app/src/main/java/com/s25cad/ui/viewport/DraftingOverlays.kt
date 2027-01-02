@@ -505,6 +505,47 @@ object DraftingOverlays {
                     drawWorldDashedLine(vp, pts[1], cursorWorld, CadColors.RubberBand)
                 }
             }
+            DraftingTool.LEADER -> {
+                for (i in 0 until pts.size - 1) {
+                    drawWorldSolidLine(vp, pts[i], pts[i + 1], CadColors.RubberBand, 2.2f)
+                }
+                val last = pts.last()
+                drawWorldDashedLine(vp, last, cursorWorld, CadColors.RubberBand)
+                // Arrowhead at tip (points[0]) pointing away from second vertex / cursor
+                val p1 = if (pts.size >= 2) pts[1] else cursorWorld
+                val tipX = vp.worldToScreenX(pts[0].x)
+                val tipY = vp.worldToScreenY(pts[0].y)
+                val p1X = vp.worldToScreenX(p1.x)
+                val p1Y = vp.worldToScreenY(p1.y)
+                val dx = p1X - tipX
+                val dy = p1Y - tipY
+                val segLen = hypot(dx, dy)
+                if (segLen > 2f) {
+                    val ux = dx / segLen
+                    val uy = dy / segLen
+                    val nx = -uy
+                    val ny = ux
+                    val aLen = 18f
+                    val aHw = 5f
+                    val path = Path().apply {
+                        moveTo(tipX, tipY)
+                        lineTo(tipX + ux * aLen + nx * aHw, tipY + uy * aLen + ny * aHw)
+                        lineTo(tipX + ux * aLen - nx * aHw, tipY + uy * aLen - ny * aHw)
+                        close()
+                    }
+                    drawPath(path, color = CadColors.RubberBand)
+                }
+                // Live horizontal landing dogleg preview at cursor
+                val dirX = if (cursorWorld.x >= last.x) 1f else -1f
+                val cx = vp.worldToScreenX(cursorWorld.x)
+                val cy = vp.worldToScreenY(cursorWorld.y)
+                drawLine(
+                    color = CadColors.AccentAmber,
+                    start = Offset(cx, cy),
+                    end = Offset(cx + dirX * 36f, cy),
+                    strokeWidth = 2.2f,
+                )
+            }
             DraftingTool.MOVE, DraftingTool.COPY, DraftingTool.MIRROR, DraftingTool.ROTATE, DraftingTool.SCALE -> {
                 drawWorldDashedLine(vp, pts.first(), cursorWorld, CadColors.AccentAmber)
             }

@@ -276,6 +276,30 @@ pub fn transform_block_child(
             scale_y: csy * sy,
             rotation_rad: geometry::normalize_angle(cr + rotation_rad),
         },
+        EntityGeometry::Leader {
+            points,
+            landing_length,
+            text,
+            text_height,
+            arrow_type,
+            arrow_size,
+            font_name,
+            is_bold,
+            is_italic,
+        } => {
+            let scale_avg = sx.abs().max(sy.abs()).max(1e-4);
+            EntityGeometry::Leader {
+                points: points.iter().map(|p| pt(*p)).collect(),
+                landing_length: landing_length * scale_avg,
+                text: text.clone(),
+                text_height: (text_height * scale_avg).max(0.01),
+                arrow_type: *arrow_type,
+                arrow_size: (arrow_size * scale_avg).max(0.01),
+                font_name: font_name.clone(),
+                is_bold: *is_bold,
+                is_italic: *is_italic,
+            }
+        }
     };
     out
 }

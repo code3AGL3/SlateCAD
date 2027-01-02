@@ -100,6 +100,7 @@ fun NumericInputChipBar(
         DraftingTool.BLOCK_PICK_BASE,
         DraftingTool.BLOCK_SELECT,
         DraftingTool.DIM_ANGULAR,
+        DraftingTool.LEADER,
         DraftingTool.MATCH_PROPERTIES,
         DraftingTool.PLOT_WINDOW,
     )
@@ -118,9 +119,19 @@ fun NumericInputChipBar(
         ) {
             when (command.tool) {
                 DraftingTool.PLOT_WINDOW -> {
-                    val msg = if (command.points.isEmpty()) "Tap 1st Plot Corner" else "Tap Opposite Plot Corner"
+                    val msg = if (command.points.isEmpty()) "Pick Window: Tap 1st corner" else "Pick Window: Tap opposite corner"
                     QuickChip(msg, selected = true) {}
                     QuickChip("Back to Plot", onClick = onCancelBlockAction)
+                    QuickChip("Cancel", onClick = onCancelBlockAction)
+                }
+                DraftingTool.LEADER -> {
+                    QuickChip("Points: ${command.points.size}", selected = command.points.isNotEmpty()) {}
+                    if (command.points.size >= 2) {
+                        QuickChip("Done / Add Text", selected = true, onClick = onConfirmCommand)
+                    }
+                    if (command.points.isNotEmpty()) {
+                        QuickChip("Undo Pt", onClick = onUndoHatchPick)
+                    }
                     QuickChip("Cancel", onClick = onCancelBlockAction)
                 }
                 DraftingTool.MATCH_PROPERTIES -> {

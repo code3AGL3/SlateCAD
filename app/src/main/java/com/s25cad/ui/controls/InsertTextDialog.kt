@@ -50,6 +50,7 @@ fun InsertTextDialog(
     activeLayer: Layer?,
     lastUsedHeight: Double,
     onConfirm: (content: String, height: Double, fontName: String?, isBold: Boolean?, isItalic: Boolean?, widthFactor: Double, obliqueDeg: Double) -> Unit,
+    onImportFont: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val layerFont = activeLayer?.textFont?.ifBlank { "OSIFont" } ?: "OSIFont"
@@ -197,6 +198,21 @@ fun InsertTextDialog(
                                 },
                             )
                         }
+                        androidx.compose.material3.HorizontalDivider(color = CadColors.Hairline)
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Import Font (.ttf/.otf)...",
+                                    color = CadColors.AccentCyan,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
+                            onClick = {
+                                showFontMenu = false
+                                onImportFont()
+                            },
+                        )
                     }
                 }
 

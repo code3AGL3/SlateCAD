@@ -16,6 +16,163 @@ use crate::types::{
 };
 use crate::undo::{UndoCommand, UndoStack};
 
+#[allow(clippy::too_many_arguments)]
+fn push_seg(
+    a: Point2D,
+    b: Point2D,
+    col: u32,
+    w: f32,
+    lt: u8,
+    eid: EntityId,
+    sel: u8,
+    segs: &mut Vec<f32>,
+    cols: &mut Vec<u32>,
+    widths: &mut Vec<f32>,
+    lts: &mut Vec<u8>,
+    eids: &mut Vec<u64>,
+    sels: &mut Vec<u8>,
+) {
+    segs.push(a.x as f32);
+    segs.push(a.y as f32);
+    segs.push(b.x as f32);
+    segs.push(b.y as f32);
+    cols.push(col);
+    widths.push(w);
+    lts.push(lt);
+    eids.push(eid);
+    sels.push(sel);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_dim_arrow(
+    arrow_type: DimArrowType,
+    tip: Point2D,
+    dir_into: Point2D,
+    arrow_sz: f64,
+    dim_line_col: u32,
+    width: f32,
+    entity_id: EntityId,
+    is_sel: bool,
+    segs: &mut Vec<f32>,
+    cols: &mut Vec<u32>,
+    widths: &mut Vec<f32>,
+    lts: &mut Vec<u8>,
+    eids: &mut Vec<u64>,
+    sels: &mut Vec<u8>,
+    fills: &mut Vec<FilledPolygon>,
+) {
+    if arrow_sz <= geometry::EPS {
+        return;
+    }
+    let len = dir_into.len();
+    if len <= geometry::EPS {
+        return;
+    }
+    let ux = dir_into.x / len;
+    let uy = dir_into.y / len;
+    let nx = -uy;
+    let ny = ux;
+    let sel_flag = u8::from(is_sel);
+    let stroke_w = (width * 0.85).max(0.16);
+    match arrow_type {
+        DimArrowType::ClosedFilled => {
+            let hw = arrow_sz * 0.22;
+            let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
+            let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
+            fills.push(FilledPolygon {
+                entity_id,
+                color_argb: dim_line_col,
+                selected: is_sel,
+                outer: vec![
+                    tip.x as f32, tip.y as f32,
+                    b1.x as f32, b1.y as f32,
+                    b2.x as f32, b2.y as f32,
+                ],
+                holes: Vec::new(),
+            });
+        }
+        DimArrowType::ClosedBlank => {
+            let hw = arrow_sz * 0.22;
+            let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
+            let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
+            for (a, b) in [(tip, b1), (b1, b2), (b2, tip)] {
+                push_seg(a, b, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), entity_id, sel_flag, segs, cols, widths, lts, eids, sels);
+            }
+        }
+        DimArrowType::Open30 => {
+            let hw = arrow_sz * 0.268;
+            let b1 = tip.add(ux * arrow_sz + nx * hw, uy * arrow_sz + ny * hw);
+            let b2 = tip.add(ux * arrow_sz - nx * hw, uy * arrow_sz - ny * hw);
+            for bpt in [b1, b2] {
+                push_seg(tip, bpt, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), entity_id, sel_flag, segs, cols, widths, lts, eids, sels);
+            }
+        }
+        DimArrowType::Open90 => {
+            let d = arrow_sz * 0.55;
+            let b1 = tip.add(ux * d + nx * d, uy * d + ny * d);
+            let b2 = tip.add(ux * d - nx * d, uy * d - ny * d);
+            for bpt in [b1, b2] {
+                push_seg(tip, bpt, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), entity_id, sel_flag, segs, cols, widths, lts, eids, sels);
+            }
+        }
+        DimArrowType::ArchitecturalTick => {
+            let half = arrow_sz * 0.55;
+            let tx = (ux - uy) * 0.7071 * half;
+            let ty = (ux + uy) * 0.7071 * half;
+            push_seg(tip.add(-tx, -ty), tip.add(tx, ty), dim_line_col, (width * 1.15).max(0.22), LineTypeKind::Continuous.code(), entity_id, sel_flag, segs, cols, widths, lts, eids, sels);
+        }
+        DimArrowType::Oblique => {
+            let half = arrow_sz * 0.65;
+            let tx = (ux - uy) * 0.7071 * half;
+            let ty = (ux + uy) * 0.7071 * half;
+            push_seg(tip.add(-tx, -ty), tip.add(tx, ty), dim_line_col, (width * 0.75).max(0.14), LineTypeKind::Continuous.code(), entity_id, sel_flag, segs, cols, widths, lts, eids, sels);
+        }
+        DimArrowType::Dot => {
+            let r = arrow_sz * 0.25;
+            let mut outer = Vec::with_capacity(24);
+            for k in 0..12 {
+                let a = std::f64::consts::TAU * (k as f64) / 12.0;
+                outer.push((tip.x + r * a.cos()) as f32);
+                outer.push((tip.y + r * a.sin()) as f32);
+            }
+            fills.push(FilledPolygon {
+                entity_id,
+                color_argb: dim_line_col,
+                selected: is_sel,
+                outer,
+                holes: Vec::new(),
+            });
+        }
+        DimArrowType::DotBlank => {
+            let r = arrow_sz * 0.25;
+            let segs_n = 16usize;
+            let mut prev = Point2D::new(tip.x + r, tip.y);
+            for k in 1..=segs_n {
+                let a = std::f64::consts::TAU * (k as f64) / (segs_n as f64);
+                let next = Point2D::new(tip.x + r * a.cos(), tip.y + r * a.sin());
+                push_seg(prev, next, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), entity_id, sel_flag, segs, cols, widths, lts, eids, sels);
+                prev = next;
+            }
+        }
+        DimArrowType::OriginIndicator => {
+            let r = arrow_sz * 0.28;
+            let segs_n = 16usize;
+            let mut prev = Point2D::new(tip.x + r, tip.y);
+            for k in 1..=segs_n {
+                let a = std::f64::consts::TAU * (k as f64) / (segs_n as f64);
+                let next = Point2D::new(tip.x + r * a.cos(), tip.y + r * a.sin());
+                push_seg(prev, next, dim_line_col, stroke_w, LineTypeKind::Continuous.code(), entity_id, sel_flag, segs, cols, widths, lts, eids, sels);
+                prev = next;
+            }
+            let half = arrow_sz * 0.48;
+            let tx = (ux - uy) * 0.7071 * half;
+            let ty = (ux + uy) * 0.7071 * half;
+            push_seg(tip.add(-tx, -ty), tip.add(tx, ty), dim_line_col, stroke_w, LineTypeKind::Continuous.code(), entity_id, sel_flag, segs, cols, widths, lts, eids, sels);
+        }
+        DimArrowType::None => {}
+    }
+}
+
 /// Exact Rust-computed geometry for live Angular Dimension preview on Android.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct AngularDimPreview {
@@ -1387,6 +1544,262 @@ impl CadDocument2D {
         })
     }
 
+    /// Add an AutoCAD-style Leader / MultiLeader entity (undoable).
+    /// When `text_height <= 0.0`, `arrow_size <= 0.0`, or `landing_length <= 0.0`,
+    /// defaults are inherited from the active `CadDimStyle`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_leader(
+        &mut self,
+        points: Vec<Point2D>,
+        landing_length: f64,
+        text: String,
+        text_height: f64,
+        arrow_type: Option<DimArrowType>,
+        arrow_size: f64,
+        font_name: Option<String>,
+        is_bold: Option<bool>,
+        is_italic: Option<bool>,
+    ) -> Result<EntityId, CadError> {
+        if points.len() < 2 {
+            return Err(CadError::InvalidOperation {
+                reason: "Leader requires at least 2 points".into(),
+            });
+        }
+        let ds = self.resolve_dim_style(&self.active_dim_style);
+        let eff_h = if text_height.is_finite() && text_height > 0.0 {
+            text_height
+        } else {
+            ds.eff_text_height().max(self.dim_text_height).max(0.1)
+        };
+        let eff_arrow_sz = if arrow_size.is_finite() && arrow_size > 0.0 {
+            arrow_size
+        } else {
+            ds.eff_arrow_size().max(self.dim_arrow_size).max(eff_h * 0.5)
+        };
+        let eff_landing = if landing_length.is_finite() && landing_length >= 0.0 && landing_length > 0.0 {
+            landing_length
+        } else {
+            eff_h * 1.5
+        };
+        let eff_arrow_type = arrow_type.unwrap_or(ds.arrow_type);
+        let clean_font = font_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        self.add_entity_geom(EntityGeometry::Leader {
+            points,
+            landing_length: eff_landing,
+            text,
+            text_height: eff_h,
+            arrow_type: eff_arrow_type,
+            arrow_size: eff_arrow_sz,
+            font_name: clean_font,
+            is_bold,
+            is_italic,
+        })
+    }
+
+    /// Update an existing Leader entity's text, height, arrow style/size, landing length, and font overrides (undoable).
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_leader_properties(
+        &mut self,
+        id: EntityId,
+        text: String,
+        text_height: f64,
+        arrow_type: DimArrowType,
+        arrow_size: f64,
+        landing_length: f64,
+        font_name: Option<String>,
+        is_bold: Option<bool>,
+        is_italic: Option<bool>,
+    ) -> Result<(), CadError> {
+        let before = self.ensure_entity_editable(id)?.clone();
+        let mut after = before.clone();
+        match &mut after.geometry {
+            EntityGeometry::Leader {
+                text: t,
+                text_height: th,
+                arrow_type: at,
+                arrow_size: asz,
+                landing_length: ll,
+                font_name: fn_opt,
+                is_bold: b_opt,
+                is_italic: i_opt,
+                ..
+            } => {
+                *t = text;
+                if text_height.is_finite() && text_height > 0.0 {
+                    *th = text_height;
+                }
+                *at = arrow_type;
+                if arrow_size.is_finite() && arrow_size > 0.0 {
+                    *asz = arrow_size;
+                }
+                if landing_length.is_finite() && landing_length >= 0.0 {
+                    *ll = landing_length;
+                }
+                *fn_opt = font_name
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                *b_opt = is_bold;
+                *i_opt = is_italic;
+            }
+            _ => {
+                return Err(CadError::InvalidOperation {
+                    reason: format!("Entity {id} is not a Leader"),
+                });
+            }
+        }
+        self.insert_entity_raw(after.clone());
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![before],
+            after: vec![after],
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Generate a lightweight RenderBuffer preview for an uncommitted Leader.
+    #[allow(clippy::too_many_arguments)]
+    pub fn preview_leader(
+        &self,
+        points: Vec<Point2D>,
+        landing_length: f64,
+        text: String,
+        text_height: f64,
+        arrow_type: Option<DimArrowType>,
+        arrow_size: f64,
+    ) -> RenderBuffer {
+        let mut segments = Vec::new();
+        let mut segment_colors = Vec::new();
+        let mut segment_widths = Vec::new();
+        let mut segment_linetypes = Vec::new();
+        let mut segment_entity_ids = Vec::new();
+        let mut segment_selected = Vec::new();
+        let mut filled_polygons = Vec::new();
+        let mut texts = Vec::new();
+
+        if points.len() >= 2 {
+            let ds = self.resolve_dim_style(&self.active_dim_style);
+            let eff_h = if text_height.is_finite() && text_height > 0.0 {
+                text_height
+            } else {
+                ds.eff_text_height().max(self.dim_text_height).max(0.1)
+            };
+            let eff_arrow_sz = if arrow_size.is_finite() && arrow_size > 0.0 {
+                arrow_size
+            } else {
+                ds.eff_arrow_size().max(self.dim_arrow_size).max(eff_h * 0.5)
+            };
+            let eff_landing = if landing_length.is_finite() && landing_length > 0.0 {
+                landing_length
+            } else {
+                eff_h * 1.5
+            };
+            let eff_arrow_type = arrow_type.unwrap_or(ds.arrow_type);
+            let col = 0xFF00D4FFu32;
+            let lw = 0.25f32;
+            let lt = LineTypeKind::Continuous.code();
+
+            for w in points.windows(2) {
+                push_seg(
+                    w[0],
+                    w[1],
+                    col,
+                    lw,
+                    lt,
+                    0,
+                    0,
+                    &mut segments,
+                    &mut segment_colors,
+                    &mut segment_widths,
+                    &mut segment_linetypes,
+                    &mut segment_entity_ids,
+                    &mut segment_selected,
+                );
+            }
+            let tip = points[0];
+            let dir_into = points[1].sub(tip);
+            push_dim_arrow(
+                eff_arrow_type,
+                tip,
+                dir_into,
+                eff_arrow_sz,
+                col,
+                lw,
+                0,
+                false,
+                &mut segments,
+                &mut segment_colors,
+                &mut segment_widths,
+                &mut segment_linetypes,
+                &mut segment_entity_ids,
+                &mut segment_selected,
+                &mut filled_polygons,
+            );
+            if let Some((dogleg_end, text_pos, h_align)) =
+                crate::entity::leader_layout(&points, eff_landing, eff_h)
+            {
+                let last = *points.last().unwrap();
+                if last.dist(dogleg_end) > geometry::EPS {
+                    push_seg(
+                        last,
+                        dogleg_end,
+                        col,
+                        lw,
+                        lt,
+                        0,
+                        0,
+                        &mut segments,
+                        &mut segment_colors,
+                        &mut segment_widths,
+                        &mut segment_linetypes,
+                        &mut segment_entity_ids,
+                        &mut segment_selected,
+                    );
+                }
+                if !text.trim().is_empty() {
+                    texts.push(TextPrimitive {
+                        entity_id: 0,
+                        x: text_pos.x as f32,
+                        y: text_pos.y as f32,
+                        height: eff_h as f32,
+                        rotation_rad: 0.0,
+                        color_argb: col,
+                        content: text,
+                        selected: false,
+                        h_align,
+                        v_align: 1,
+                        wrap_width: 0.0,
+                        font_name: ds.font_name.clone(),
+                        is_bold: ds.text_bold,
+                        is_italic: ds.text_italic,
+                        width_factor: 1.0,
+                        oblique_angle_deg: 0.0,
+                    });
+                }
+            }
+        }
+
+        RenderBuffer {
+            segments,
+            segment_colors,
+            segment_widths,
+            segment_linetypes,
+            segment_entity_ids,
+            segment_selected,
+            points: Vec::new(),
+            point_colors: Vec::new(),
+            point_entity_ids: Vec::new(),
+            point_selected: Vec::new(),
+            filled_polygons,
+            texts,
+            selected_grips: Vec::new(),
+            visible_entities: 0,
+            total_entities: 0,
+        }
+    }
+
     pub fn delete_block_definition(&mut self, name: String) -> Result<(), CadError> {
         let trimmed = name.trim();
         let in_use = self.entities.values().any(|e| {
@@ -2004,6 +2417,23 @@ impl CadDocument2D {
                     .iter()
                     .any(|ch| self.entity_intersects_rect(ch, rect, depth + 1))
             }
+            EntityGeometry::Leader {
+                points,
+                landing_length,
+                text_height,
+                ..
+            } => {
+                if geometry::polyline_intersects_rect(points, false, rect) {
+                    return true;
+                }
+                if let Some((dogleg_end, _, _)) =
+                    crate::entity::leader_layout(points, *landing_length, *text_height)
+                {
+                    let last = *points.last().unwrap();
+                    return geometry::segment_intersects_rect(last, dogleg_end, rect);
+                }
+                false
+            }
         }
     }
 
@@ -2274,6 +2704,40 @@ impl CadDocument2D {
                     *ts = *ss;
                     *ta = *sa;
                 }
+                (
+                    EntityGeometry::Leader {
+                        landing_length: sll,
+                        text_height: sth,
+                        arrow_type: sat,
+                        arrow_size: sas,
+                        font_name: sf,
+                        is_bold: sb,
+                        is_italic: si,
+                        ..
+                    },
+                    EntityGeometry::Leader {
+                        landing_length: tll,
+                        text_height: tth,
+                        arrow_type: tat,
+                        arrow_size: tas,
+                        font_name: tf,
+                        is_bold: tb,
+                        is_italic: ti,
+                        ..
+                    },
+                ) => {
+                    if flags.dim_style {
+                        *tat = *sat;
+                        *tas = *sas;
+                        *tll = *sll;
+                    }
+                    if flags.text_style {
+                        *tth = *sth;
+                        *tf = sf.clone();
+                        *tb = *sb;
+                        *ti = *si;
+                    }
+                }
                 _ => {}
             }
 
@@ -2528,6 +2992,20 @@ impl CadDocument2D {
             }
             EntityGeometry::BlockReference { insert, .. } => {
                 *insert = p1;
+            }
+            EntityGeometry::Leader {
+                points,
+                landing_length,
+                ..
+            } => {
+                if let Some(first) = points.first().copied() {
+                    let dx = p1.x - first.x;
+                    let dy = p1.y - first.y;
+                    for pt in points.iter_mut() {
+                        *pt = pt.add(dx, dy);
+                    }
+                    let _ = landing_length;
+                }
             }
         }
         self.insert_entity_raw(after.clone());
@@ -4376,6 +4854,105 @@ impl CadDocument2D {
                         }
                     }
                 }
+                EntityGeometry::Leader {
+                    points: lpts,
+                    landing_length,
+                    text: ltext,
+                    text_height,
+                    arrow_type,
+                    arrow_size,
+                    font_name,
+                    is_bold,
+                    is_italic,
+                } => {
+                    if lpts.len() >= 2 {
+                        visible_entities += 1;
+                        let shaft_w = (width * 0.8).max(0.16);
+                        for w in lpts.windows(2) {
+                            push_seg(
+                                w[0],
+                                w[1],
+                                color,
+                                shaft_w,
+                                LineTypeKind::Continuous.code(),
+                                e.id,
+                                sel_flag,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                            );
+                        }
+                        let tip = lpts[0];
+                        let dir_into = lpts[1].sub(tip);
+                        push_dim_arrow(
+                            *arrow_type,
+                            tip,
+                            dir_into,
+                            *arrow_size,
+                            color,
+                            width,
+                            e.id,
+                            is_sel,
+                            &mut segments,
+                            &mut segment_colors,
+                            &mut segment_widths,
+                            &mut segment_linetypes,
+                            &mut segment_entity_ids,
+                            &mut segment_selected,
+                            &mut filled_polygons,
+                        );
+                        if let Some((dogleg_end, text_pos, h_align)) =
+                            crate::entity::leader_layout(lpts, *landing_length, *text_height)
+                        {
+                            let last = *lpts.last().unwrap();
+                            if last.dist(dogleg_end) > geometry::EPS {
+                                push_seg(
+                                    last,
+                                    dogleg_end,
+                                    color,
+                                    shaft_w,
+                                    LineTypeKind::Continuous.code(),
+                                    e.id,
+                                    sel_flag,
+                                    &mut segments,
+                                    &mut segment_colors,
+                                    &mut segment_widths,
+                                    &mut segment_linetypes,
+                                    &mut segment_entity_ids,
+                                    &mut segment_selected,
+                                );
+                            }
+                            if !ltext.trim().is_empty() {
+                                let eff_font = font_name
+                                    .as_deref()
+                                    .filter(|s| !s.trim().is_empty())
+                                    .unwrap_or(&layer.text_font)
+                                    .to_string();
+                                texts.push(TextPrimitive {
+                                    entity_id: e.id,
+                                    x: text_pos.x as f32,
+                                    y: text_pos.y as f32,
+                                    height: (*text_height).max(0.01) as f32,
+                                    rotation_rad: 0.0,
+                                    color_argb: color,
+                                    content: ltext.clone(),
+                                    selected: is_sel,
+                                    h_align,
+                                    v_align: 1,
+                                    wrap_width: 0.0,
+                                    font_name: eff_font,
+                                    is_bold: is_bold.unwrap_or(layer.text_bold),
+                                    is_italic: is_italic.unwrap_or(layer.text_italic),
+                                    width_factor: 1.0,
+                                    oblique_angle_deg: 0.0,
+                                });
+                            }
+                        }
+                    }
+                }
                 EntityGeometry::BlockReference { .. } => {
                     visible_entities += 1;
                     let children = block::expand_block_reference(e, &self.blocks);
@@ -4802,6 +5379,52 @@ impl CadDocument2D {
                                             &mut segment_entity_ids,
                                             &mut segment_selected,
                                         );
+                                    }
+                                }
+                            }
+                            EntityGeometry::Leader {
+                                points: lpts,
+                                landing_length,
+                                text: ltext,
+                                text_height,
+                                arrow_type,
+                                arrow_size,
+                                font_name,
+                                is_bold,
+                                is_italic,
+                            } => {
+                                if lpts.len() >= 2 {
+                                    let shaft_w = (c_w * 0.8).max(0.16);
+                                    for w in lpts.windows(2) {
+                                        push_seg(w[0], w[1], c_col, shaft_w, LineTypeKind::Continuous.code(), e.id, sel_flag, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected);
+                                    }
+                                    push_dim_arrow(*arrow_type, lpts[0], lpts[1].sub(lpts[0]), *arrow_size, c_col, c_w, e.id, is_sel, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected, &mut filled_polygons);
+                                    if let Some((dogleg_end, text_pos, h_align)) = crate::entity::leader_layout(lpts, *landing_length, *text_height) {
+                                        let last = *lpts.last().unwrap();
+                                        if last.dist(dogleg_end) > geometry::EPS {
+                                            push_seg(last, dogleg_end, c_col, shaft_w, LineTypeKind::Continuous.code(), e.id, sel_flag, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected);
+                                        }
+                                        if !ltext.trim().is_empty() {
+                                            let eff_font = font_name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&ch_layer.text_font).to_string();
+                                            texts.push(TextPrimitive {
+                                                entity_id: e.id,
+                                                x: text_pos.x as f32,
+                                                y: text_pos.y as f32,
+                                                height: (*text_height).max(0.01) as f32,
+                                                rotation_rad: 0.0,
+                                                color_argb: c_col,
+                                                content: ltext.clone(),
+                                                selected: is_sel,
+                                                h_align,
+                                                v_align: 1,
+                                                wrap_width: 0.0,
+                                                font_name: eff_font,
+                                                is_bold: is_bold.unwrap_or(ch_layer.text_bold),
+                                                is_italic: is_italic.unwrap_or(ch_layer.text_italic),
+                                                width_factor: 1.0,
+                                                oblique_angle_deg: 0.0,
+                                            });
+                                        }
                                     }
                                 }
                             }

@@ -159,6 +159,39 @@ pub enum EntityGeometry {
         scale_y: f64,
         rotation_rad: f64,
     },
+    /// AutoCAD-style Leader / MultiLeader annotation (`LEADER` / `MLEADER` / `LE`).
+    /// `points[0]` is the arrowhead tip; `points.last()` is where the horizontal landing dogleg begins.
+    Leader {
+        points: Vec<Point2D>,
+        landing_length: f64,
+        text: String,
+        text_height: f64,
+        arrow_type: crate::styles::DimArrowType,
+        arrow_size: f64,
+        font_name: Option<String>,
+        is_bold: Option<bool>,
+        is_italic: Option<bool>,
+    },
+}
+
+/// Compute horizontal landing dogleg endpoint, text anchor position, and alignment (`0`=Left, `2`=Right).
+pub fn leader_layout(
+    points: &[Point2D],
+    landing_length: f64,
+    text_height: f64,
+) -> Option<(Point2D, Point2D, u8)> {
+    if points.len() < 2 {
+        return None;
+    }
+    let last = *points.last()?;
+    let prev = points[points.len() - 2];
+    let dir_x = if last.x >= prev.x { 1.0 } else { -1.0 };
+    let landing = landing_length.max(0.0);
+    let dogleg_end = Point2D::new(last.x + dir_x * landing, last.y);
+    let gap = text_height.max(0.01) * 0.35;
+    let text_pos = Point2D::new(dogleg_end.x + dir_x * gap, dogleg_end.y);
+    let h_align = if dir_x >= 0.0 { 0u8 } else { 2u8 };
+    Some((dogleg_end, text_pos, h_align))
 }
 
 /// Complete 2D CAD entity with layer and optional style overrides.
@@ -201,6 +234,7 @@ impl Entity2D {
             EntityGeometry::Spline { .. } => "Spline",
             EntityGeometry::Hatch { .. } => "Hatch",
             EntityGeometry::BlockReference { .. } => "Block Reference",
+            EntityGeometry::Leader { .. } => "Leader",
         }
     }
 
@@ -394,6 +428,44 @@ impl Entity2D {
                 }
                 Bounds2D::new(insert.x, insert.y, insert.x, insert.y)
             }
+            EntityGeometry::Leader {
+                points,
+                landing_length,
+                text,
+                text_height,
+                ..
+            } => {
+                if points.is_empty() || points.iter().any(|p| !p.is_finite()) {
+                    return None;
+                }
+                let mut b = Bounds2D::new(points[0].x, points[0].y, points[0].x, points[0].y);
+                let mut incl = |pt: Point2D| {
+                    b = b.union(&Bounds2D::new(pt.x, pt.y, pt.x, pt.y));
+                };
+                for p in points.iter().skip(1) {
+                    incl(*p);
+                }
+                if let Some((dogleg_end, text_pos, h_align)) =
+                    leader_layout(points, *landing_length, *text_height)
+                {
+                    incl(dogleg_end);
+                    incl(text_pos);
+                    if !text.is_empty() {
+                        let lines: Vec<&str> = text.lines().collect();
+                        let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+                        let est_w = max_chars as f64 * text_height.max(0.01) * 0.65;
+                        let est_h = lines.len().max(1) as f64 * text_height.max(0.01) * 1.2;
+                        let (tx0, tx1) = if h_align == 0 {
+                            (text_pos.x, text_pos.x + est_w)
+                        } else {
+                            (text_pos.x - est_w, text_pos.x)
+                        };
+                        incl(Point2D::new(tx0, text_pos.y - est_h * 0.5));
+                        incl(Point2D::new(tx1, text_pos.y + est_h * 0.5));
+                    }
+                }
+                b
+            }
         };
         if b.is_finite() { Some(b) } else { None }
     }
@@ -577,6 +649,25 @@ impl Entity2D {
                 best
             }
             EntityGeometry::BlockReference { insert, .. } => p.dist(*insert),
+            EntityGeometry::Leader {
+                points,
+                landing_length,
+                text_height,
+                ..
+            } => {
+                let mut best = f64::INFINITY;
+                for w in points.windows(2) {
+                    best = best.min(geometry::dist_point_to_segment(p, w[0], w[1]));
+                }
+                if let Some((dogleg_end, text_pos, _)) =
+                    leader_layout(points, *landing_length, *text_height)
+                {
+                    let last = *points.last().unwrap();
+                    best = best.min(geometry::dist_point_to_segment(p, last, dogleg_end));
+                    best = best.min(p.dist(text_pos));
+                }
+                best
+            }
         }
     }
 
@@ -644,6 +735,20 @@ impl Entity2D {
                 }
             }
             EntityGeometry::BlockReference { insert, .. } => vec![*insert],
+            EntityGeometry::Leader {
+                points,
+                landing_length,
+                text_height,
+                ..
+            } => {
+                let mut g = points.clone();
+                if let Some((dogleg_end, _, _)) =
+                    leader_layout(points, *landing_length, *text_height)
+                {
+                    g.push(dogleg_end);
+                }
+                g
+            }
         }
     }
 }
@@ -680,6 +785,9 @@ pub struct EntityProperties {
     pub text_is_italic: Option<bool>,
     pub text_width_factor: Option<f64>,
     pub text_oblique_angle_deg: Option<f64>,
+    pub leader_arrow_type: Option<crate::styles::DimArrowType>,
+    pub leader_arrow_size: Option<f64>,
+    pub leader_landing_length: Option<f64>,
     pub grips: Vec<Point2D>,
 }
 
@@ -715,6 +823,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                 grips: self.grips(),
             },
             EntityGeometry::Polyline { points, closed } => {
@@ -754,6 +865,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                     grips: self.grips(),
                 }
             }
@@ -786,6 +900,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                 grips: self.grips(),
             },
             EntityGeometry::Circle { center, radius } => EntityProperties {
@@ -817,6 +934,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                 grips: self.grips(),
             },
             EntityGeometry::Arc {
@@ -855,6 +975,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                     grips: self.grips(),
                 }
             }
@@ -899,6 +1022,9 @@ impl Entity2D {
                 text_is_italic: *is_italic,
                 text_width_factor: Some(*width_factor),
                 text_oblique_angle_deg: Some(*oblique_angle_deg),
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                 grips: self.grips(),
             },
             EntityGeometry::Dimension {
@@ -965,6 +1091,9 @@ impl Entity2D {
                         text_is_italic: None,
                         text_width_factor: None,
                         text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                         grips: self.grips(),
                     }
                 } else {
@@ -1009,6 +1138,9 @@ impl Entity2D {
                         text_is_italic: None,
                         text_width_factor: None,
                         text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                         grips: self.grips(),
                     }
                 }
@@ -1042,6 +1174,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                 grips: self.grips(),
             },
             EntityGeometry::Point { position } => EntityProperties {
@@ -1073,6 +1208,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                 grips: self.grips(),
             },
             EntityGeometry::Ellipse {
@@ -1113,6 +1251,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                     grips: self.grips(),
                 }
             }
@@ -1151,6 +1292,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                     grips: self.grips(),
                 }
             }
@@ -1195,6 +1339,9 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                     grips: self.grips(),
                 }
             }
@@ -1233,8 +1380,64 @@ impl Entity2D {
                 text_is_italic: None,
                 text_width_factor: None,
                 text_oblique_angle_deg: None,
+                leader_arrow_type: None,
+                leader_arrow_size: None,
+                leader_landing_length: None,
                 grips: self.grips(),
             },
+            EntityGeometry::Leader {
+                points,
+                landing_length,
+                text,
+                text_height,
+                arrow_type,
+                arrow_size,
+                font_name,
+                is_bold,
+                is_italic,
+            } => {
+                let p1 = points.first().copied().unwrap_or(Point2D::ZERO);
+                let p2 = points.last().copied();
+                let total_len: f64 = points
+                    .windows(2)
+                    .map(|w| w[0].dist(w[1]))
+                    .sum::<f64>()
+                    + landing_length.max(0.0);
+                EntityProperties {
+                    id: self.id,
+                    kind_name: "Leader".into(),
+                    layer_id: self.layer_id,
+                    color_override: self.color_override,
+                    lineweight_override: self.lineweight_override,
+                    linetype_override: self.linetype_override,
+                    p1,
+                    p2,
+                    radius: None,
+                    start_angle_deg: None,
+                    end_angle_deg: None,
+                    length_or_area: total_len,
+                    text_content: Some(text.clone()),
+                    text_height: Some(*text_height),
+                    closed: false,
+                    hatch_pattern: None,
+                    hatch_scale: None,
+                    hatch_angle_deg: None,
+                    block_name: None,
+                    scale_x: None,
+                    scale_y: None,
+                    text_style_name: None,
+                    dim_style_name: None,
+                    text_font_name: font_name.clone(),
+                    text_is_bold: *is_bold,
+                    text_is_italic: *is_italic,
+                    text_width_factor: None,
+                    text_oblique_angle_deg: None,
+                    leader_arrow_type: Some(*arrow_type),
+                    leader_arrow_size: Some(*arrow_size),
+                    leader_landing_length: Some(*landing_length),
+                    grips: self.grips(),
+                }
+            }
         };
         p.grips = self.grips();
         p

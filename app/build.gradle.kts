@@ -13,8 +13,8 @@ android {
         applicationId = "com.s25cad"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.2.0"
+        versionCode = 6
+        versionName = "0.2.1-dev"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -55,6 +55,7 @@ android {
             )
         }
         debug {
+            applicationIdSuffix = ".test"
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("debug")
         }
@@ -71,6 +72,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
