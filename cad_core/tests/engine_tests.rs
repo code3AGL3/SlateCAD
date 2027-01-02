@@ -2885,6 +2885,172 @@ fn test_restored_imported_leader_underlines_and_plot_explode() {
     );
 }
 
+#[test]
+fn raster_image_crud_hit_osnap_transforms_order_and_roundtrip() {
+    use cad_core::{snap_flags, Bounds2D, CadFileVersion, EntityGeometry, MatchPropFlags, SnapKind};
+
+    let mut doc = CadDocument2D::new();
+    let img_under = doc
+        .add_raster_image(
+            "plan_under.png".into(),
+            Point2D::new(0.0, 0.0),
+            10.0,
+            6.0,
+            0.0,
+            1000,
+            600,
+            0.35,
+            true,
+            -10,
+        )
+        .unwrap();
+    let img_over = doc
+        .add_raster_image(
+            "logo_over.png".into(),
+            Point2D::new(2.0, 1.0),
+            4.0,
+            2.0,
+            0.0,
+            400,
+            200,
+            0.0,
+            false,
+            10,
+        )
+        .unwrap();
+
+    // Upright bounds & vectors
+    let props = doc.get_entity_properties(img_under).unwrap();
+    assert_eq!(props.kind_name, "RasterImage");
+    assert_eq!(props.image_path.as_deref(), Some("plan_under.png"));
+    assert!((props.image_width.unwrap() - 10.0).abs() < 1e-6);
+    assert!((props.image_height.unwrap() - 6.0).abs() < 1e-6);
+    assert!((props.image_fade.unwrap() - 0.35).abs() < 1e-4);
+    assert_eq!(props.image_draw_order, Some(-10));
+    assert_eq!(props.grips.len(), 4);
+
+    // Frame-edge hit-testing: interior tap must NOT steal selection!
+    let ent_under = doc.entities.get(&img_under).unwrap();
+    assert!(ent_under.distance_to(Point2D::new(5.0, 3.0)) > 2.5);
+    assert!(ent_under.distance_to(Point2D::new(5.0, 0.0)) < 1e-6);
+    assert!(ent_under.distance_to(Point2D::new(10.0, 3.0)) < 1e-6);
+
+    // OSNAP: corners (Endpoint) and edge midpoints (Midpoint)
+    doc.osnap_mask = snap_flags::ENDPOINT;
+    let snap_corner = doc
+        .query_snap(Point2D::new(10.05, 6.04), 0.3, None)
+        .expect("corner endpoint snap missing");
+    assert_eq!(snap_corner.kind, SnapKind::Endpoint);
+    assert!(snap_corner.point.dist(Point2D::new(10.0, 6.0)) < 1e-5);
+
+    doc.osnap_mask = snap_flags::MIDPOINT;
+    let snap_mid = doc
+        .query_snap(Point2D::new(5.02, 6.04), 0.3, None)
+        .expect("top edge midpoint snap missing");
+    assert_eq!(snap_mid.kind, SnapKind::Midpoint);
+    assert!(snap_mid.point.dist(Point2D::new(5.0, 6.0)) < 1e-5);
+    doc.osnap_mask = snap_flags::ALL;
+
+    // Draw order sorting: underlay (-10) before overlay (10), and show_border=false hides border on plot
+    let vp = Bounds2D::new(-5.0, -5.0, 20.0, 20.0);
+    let buf = doc.build_render_buffer(vp, 0.05);
+    assert_eq!(buf.images.len(), 2);
+    assert_eq!(buf.images[0].id, img_under);
+    assert_eq!(buf.images[1].id, img_over);
+    let plot_buf = doc.build_plot_buffer(vp, 0.05);
+    let over_border_segs = plot_buf
+        .segment_entity_ids
+        .iter()
+        .filter(|id| **id == img_over)
+        .count();
+    assert_eq!(over_border_segs, 0, "show_border=false must hide frame in PlotBuffer");
+    let under_border_segs = plot_buf
+        .segment_entity_ids
+        .iter()
+        .filter(|id| **id == img_under)
+        .count();
+    assert_eq!(under_border_segs, 4, "show_border=true must emit 4 frame lines in PlotBuffer");
+
+    // Match Properties: RasterImage -> RasterImage copies fade, show_image, show_border
+    doc.match_properties(
+        img_under,
+        &[img_over],
+        MatchPropFlags {
+            layer: true,
+            color: true,
+            lineweight: true,
+            linetype: true,
+            text_style: false,
+            dim_style: false,
+            hatch: false,
+        },
+    )
+    .unwrap();
+    let over_after = doc.get_entity_properties(img_over).unwrap();
+    assert!((over_after.image_fade.unwrap() - 0.35).abs() < 1e-4);
+    assert_eq!(over_after.image_show_border, Some(true));
+
+    // Transforms: Move, Rotate, Scale, Mirror
+    doc.move_entities(&[img_under], 3.0, 4.0).unwrap();
+    let p_mv = doc.get_entity_properties(img_under).unwrap();
+    assert!(p_mv.p1.dist(Point2D::new(3.0, 4.0)) < 1e-6);
+
+    doc.rotate_entities(&[img_under], Point2D::new(3.0, 4.0), std::f64::consts::FRAC_PI_2)
+        .unwrap();
+    let p_rot = doc.get_entity_properties(img_under).unwrap();
+    assert!((p_rot.image_rotation_rad.unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-5);
+
+    doc.scale_entities(&[img_under], Point2D::new(3.0, 4.0), 2.0).unwrap();
+    let p_sc = doc.get_entity_properties(img_under).unwrap();
+    assert!((p_sc.image_width.unwrap() - 20.0).abs() < 1e-5);
+    assert!((p_sc.image_height.unwrap() - 12.0).abs() < 1e-5);
+
+    // Undo / Redo for draw order
+    assert_eq!(doc.set_entity_draw_order(&[img_under], 20).unwrap(), 1);
+    assert_eq!(doc.get_entity_properties(img_under).unwrap().image_draw_order, Some(20));
+    doc.undo();
+    assert_eq!(doc.get_entity_properties(img_under).unwrap().image_draw_order, Some(-10));
+    doc.redo();
+    assert_eq!(doc.get_entity_properties(img_under).unwrap().image_draw_order, Some(20));
+
+    // DXF round-trip safety (preserves path, dimensions, pixel size, fade, u/v vectors)
+    let dxf_path = std::env::temp_dir().join("slatecad_raster_rt.dxf");
+    doc.save_file(dxf_path.to_str().unwrap(), CadFileVersion::R2018, true).unwrap();
+    let mut reloaded = CadDocument2D::new();
+    reloaded.load_file(dxf_path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&dxf_path);
+    let rt_imgs: Vec<_> = reloaded
+        .entities
+        .values()
+        .filter(|e| matches!(e.geometry, EntityGeometry::RasterImage { .. }))
+        .collect();
+    assert_eq!(rt_imgs.len(), 2, "Both RasterImages must survive DXF round-trip");
+    let found_plan = rt_imgs.iter().any(|e| {
+        matches!(
+            &e.geometry,
+            EntityGeometry::RasterImage { image_path, fade, width_px, height_px, .. }
+            if image_path == "plan_under.png" && (*fade - 0.35).abs() < 0.02 && *width_px == 1000 && *height_px == 600
+        )
+    });
+    assert!(found_plan, "DXF round-trip must preserve image path, pixel dims, and fade");
+
+    // DWG round-trip safety (must not panic or drop entities)
+    let dwg_path = std::env::temp_dir().join("slatecad_raster_rt.dwg");
+    if doc.save_file(dwg_path.to_str().unwrap(), CadFileVersion::R2018, false).is_ok() {
+        let mut reloaded_dwg = CadDocument2D::new();
+        let res = reloaded_dwg.load_file(dwg_path.to_str().unwrap());
+        let _ = std::fs::remove_file(&dwg_path);
+        assert!(res.is_ok(), "DWG reload must succeed without panicking");
+        let cnt = reloaded_dwg
+            .entities
+            .values()
+            .filter(|e| matches!(e.geometry, EntityGeometry::RasterImage { .. }))
+            .count();
+        assert_eq!(cnt, 2, "Both RasterImages should survive DWG round-trip");
+    }
+}
+
+
 
 
 

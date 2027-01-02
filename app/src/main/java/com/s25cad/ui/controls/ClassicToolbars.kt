@@ -241,38 +241,38 @@ private fun StandardAndAnnotateButtons(
     onToggleCleanScreen: () -> Unit,
     onComingSoon: (String) -> Unit,
 ) {
-    ToolbarIconBtn(Icons.Default.FolderOpen, "Open DXF / DWG", onClick = onOpen)
-    ToolbarIconBtn(Icons.Default.Save, "Save As DXF", tint = CadColors.AccentCyan, onClick = onSaveDxf)
-    ToolbarIconBtn(Icons.Default.SaveAs, "Export As DWG", onClick = onSaveDwg)
-    ToolbarIconBtn(Icons.Default.Print, "Page Setup / Plot (PLOT)", onClick = onOpenPlot)
+    ToolbarCadIconBtn(AutoCadIcon.OPEN_FOLDER, "Open DXF / DWG", onClick = onOpen)
+    ToolbarCadIconBtn(AutoCadIcon.SAVE_DISK, "Save As DXF", accent = CadColors.AccentCyan, onClick = onSaveDxf)
+    ToolbarCadIconBtn(AutoCadIcon.SAVE_AS, "Export As DWG", onClick = onSaveDwg)
+    ToolbarCadIconBtn(AutoCadIcon.PLOT_PRINT, "Page Setup / Plot (PLOT)", onClick = onOpenPlot)
 
     ToolbarDivider()
 
-    ToolbarIconBtn(Icons.AutoMirrored.Filled.Undo, "Undo (U)", enabled = canUndo, onClick = onUndo)
-    ToolbarIconBtn(Icons.AutoMirrored.Filled.Redo, "Redo (REDO)", enabled = canRedo, onClick = onRedo)
+    ToolbarCadIconBtn(AutoCadIcon.UNDO, "Undo (U)", enabled = canUndo, onClick = onUndo)
+    ToolbarCadIconBtn(AutoCadIcon.REDO, "Redo (REDO)", enabled = canRedo, onClick = onRedo)
 
     ToolbarDivider()
 
-    ToolbarIconBtn(Icons.Default.FitScreen, "Zoom Extents (ZE)", onClick = onZoomExtents)
+    ToolbarCadIconBtn(AutoCadIcon.ZOOM_EXTENTS, "Zoom Extents (ZE)", onClick = onZoomExtents)
 
     ToolbarDivider()
 
-    ToolbarLabelBtn(
-        icon = Icons.Default.Straighten,
+    ToolbarCadLabelBtn(
+        icon = AutoCadIcon.DIM_LINEAR,
         label = "Lin",
         tooltip = "Linear Dimension (DLI)",
         active = activeTool == DraftingTool.DIM_LINEAR,
         onClick = { onSelectTool(DraftingTool.DIM_LINEAR) },
     )
-    ToolbarLabelBtn(
-        icon = Icons.Default.Straighten,
+    ToolbarCadLabelBtn(
+        icon = AutoCadIcon.DIM_ALIGNED,
         label = "Aln",
         tooltip = "Aligned Dimension (DAL)",
         active = activeTool == DraftingTool.DIM_ALIGNED,
         onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) },
     )
-    ToolbarLabelBtn(
-        icon = Icons.Default.Straighten,
+    ToolbarCadLabelBtn(
+        icon = AutoCadIcon.DIM_ANGULAR,
         label = "Ang",
         tooltip = "Angular Dimension (DAN)",
         active = activeTool == DraftingTool.DIM_ANGULAR,
@@ -281,23 +281,23 @@ private fun StandardAndAnnotateButtons(
 
     ToolbarDivider()
 
-    ToolbarIconBtn(
-        icon = androidx.compose.material.icons.Icons.Default.FormatPaint,
+    ToolbarCadIconBtn(
+        icon = AutoCadIcon.MATCH_PROPERTIES,
         tooltip = "Match Properties (MA)",
         active = activeTool == DraftingTool.MATCH_PROPERTIES,
         onClick = { onSelectTool(DraftingTool.MATCH_PROPERTIES) },
     )
-    ToolbarIconBtn(
-        icon = Icons.Default.Tune,
+    ToolbarCadIconBtn(
+        icon = AutoCadIcon.PROPERTIES,
         tooltip = "Properties",
         active = hasSelection,
         onClick = {
             if (hasSelection) onOpenProperties() else onComingSoon("Select an entity for Properties")
         },
     )
-    ToolbarIconBtn(Icons.Default.Settings, "Drafting Settings", onClick = onOpenSettings)
-    ToolbarIconBtn(
-        icon = if (cleanScreen) Icons.Default.CloseFullscreen else Icons.Default.OpenInFull,
+    ToolbarCadIconBtn(AutoCadIcon.SETTINGS, "Drafting Settings", onClick = onOpenSettings)
+    ToolbarCadIconBtn(
+        icon = if (cleanScreen) AutoCadIcon.RESTORE_SCREEN else AutoCadIcon.CLEAN_SCREEN,
         tooltip = if (cleanScreen) "Restore Menu Bar" else "Clean Screen",
         active = cleanScreen,
         onClick = onToggleCleanScreen,
@@ -362,11 +362,10 @@ private fun LayerAndPropertiesControls(
                 modifier = Modifier.padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    Icons.Default.Layers,
+                AutoCadIconView(
+                    icon = AutoCadIcon.LAYERS,
                     contentDescription = "Layers",
-                    tint = CadColors.AccentCyan,
-                    modifier = Modifier.size(13.dp),
+                    size = 15.dp,
                 )
                 Spacer(Modifier.width(4.dp))
                 Box(
@@ -671,12 +670,12 @@ private fun LayerAndPropertiesControls(
 }
 
 @Composable
-private fun ToolbarIconBtn(
-    icon: ImageVector,
+private fun ToolbarCadIconBtn(
+    icon: AutoCadIcon,
     tooltip: String,
     enabled: Boolean = true,
     active: Boolean = false,
-    tint: Color = CadColors.TextPrimary,
+    accent: Color = AutoCadIconPalette.Cyan,
     onClick: () -> Unit,
 ) {
     HoverableToolButton(
@@ -687,22 +686,29 @@ private fun ToolbarIconBtn(
         onClick = onClick,
         modifier = Modifier.size(29.dp),
     ) {
-        Icon(
-            imageVector = icon,
+        AutoCadIconView(
+            icon = icon,
             contentDescription = tooltip,
-            tint = when {
-                !enabled -> CadColors.Hairline
+            size = 18.dp,
+            active = active,
+            enabled = enabled,
+            primaryColor = when {
+                !enabled -> AutoCadIconPalette.Secondary.copy(alpha = 0.35f)
                 active -> CadColors.AccentCyan
-                else -> tint
+                else -> AutoCadIconPalette.Primary
             },
-            modifier = Modifier.size(17.dp),
+            accentColor = when {
+                !enabled -> AutoCadIconPalette.Secondary.copy(alpha = 0.30f)
+                active -> CadColors.AccentCyan
+                else -> accent
+            },
         )
     }
 }
 
 @Composable
-private fun ToolbarLabelBtn(
-    icon: ImageVector,
+private fun ToolbarCadLabelBtn(
+    icon: AutoCadIcon,
     label: String,
     tooltip: String,
     active: Boolean,
@@ -719,13 +725,15 @@ private fun ToolbarLabelBtn(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 5.dp),
         ) {
-            Icon(
-                imageVector = icon,
+            AutoCadIconView(
+                icon = icon,
                 contentDescription = tooltip,
-                tint = if (active) CadColors.AccentCyan else CadColors.TextPrimary,
-                modifier = Modifier.size(14.dp),
+                size = 15.dp,
+                active = active,
+                primaryColor = if (active) CadColors.AccentCyan else AutoCadIconPalette.Primary,
+                accentColor = if (active) CadColors.AccentCyan else AutoCadIconPalette.Cyan,
             )
-            Spacer(Modifier.width(2.dp))
+            Spacer(Modifier.width(3.dp))
             Text(
                 text = label,
                 color = if (active) CadColors.AccentCyan else CadColors.TextPrimary,

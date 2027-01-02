@@ -48,6 +48,7 @@ private val ClassicMenuNames = listOf(
 private data class MenuAction(
     val label: String,
     val enabled: Boolean = true,
+    val icon: AutoCadIcon? = null,
     val onClick: () -> Unit,
 )
 
@@ -80,6 +81,7 @@ fun ClassicTitleAndMenuBar(
     onToggleOsnap: () -> Unit,
     onSelectTool: (DraftingTool) -> Unit,
     onOpenBlockDialog: (com.s25cad.state.BlockDialogTab) -> Unit = {},
+    onAttachImage: () -> Unit = {},
     onOpenLayers: () -> Unit,
     onOpenTextStyles: () -> Unit = {},
     onOpenDimStyles: () -> Unit = {},
@@ -191,6 +193,7 @@ fun ClassicTitleAndMenuBar(
                                 onToggleOsnap = onToggleOsnap,
                                 onSelectTool = onSelectTool,
                                 onOpenBlockDialog = onOpenBlockDialog,
+                                onAttachImage = onAttachImage,
                                 onOpenLayers = onOpenLayers,
                                 onOpenTextStyles = onOpenTextStyles,
                                 onOpenDimStyles = onOpenDimStyles,
@@ -200,6 +203,15 @@ fun ClassicTitleAndMenuBar(
                             )
                             items.forEach { action ->
                                 DropdownMenuItem(
+                                    leadingIcon = action.icon?.let { ic ->
+                                        {
+                                            AutoCadIconView(
+                                                icon = ic,
+                                                size = 16.dp,
+                                                enabled = action.enabled,
+                                            )
+                                        }
+                                    },
                                     text = {
                                         Text(
                                             action.label,
@@ -273,6 +285,7 @@ private fun buildMenuActions(
     onToggleOsnap: () -> Unit,
     onSelectTool: (DraftingTool) -> Unit,
     onOpenBlockDialog: (com.s25cad.state.BlockDialogTab) -> Unit,
+    onAttachImage: () -> Unit,
     onOpenLayers: () -> Unit,
     onOpenTextStyles: () -> Unit,
     onOpenDimStyles: () -> Unit,
@@ -281,80 +294,80 @@ private fun buildMenuActions(
     onComingSoon: (String) -> Unit,
 ): List<MenuAction> = when (menuName) {
     "File" -> listOf(
-        MenuAction("New Drawing", onClick = onNew),
-        MenuAction("Open DXF / DWG...", onClick = onOpen),
-        MenuAction("Save As DXF (Safe Fallback)", onClick = onSaveDxf),
-        MenuAction("Export As DWG...", onClick = onSaveDwg),
-        MenuAction("Page Setup / Plot... (PLOT)", onClick = onOpenPlot),
-        MenuAction("Export PDF...", onClick = onExportPdf),
+        MenuAction("New Drawing", icon = AutoCadIcon.NEW_SHEET, onClick = onNew),
+        MenuAction("Open DXF / DWG...", icon = AutoCadIcon.OPEN_FOLDER, onClick = onOpen),
+        MenuAction("Save As DXF (Safe Fallback)", icon = AutoCadIcon.SAVE_DISK, onClick = onSaveDxf),
+        MenuAction("Export As DWG...", icon = AutoCadIcon.SAVE_AS, onClick = onSaveDwg),
+        MenuAction("Page Setup / Plot... (PLOT)", icon = AutoCadIcon.PLOT_PRINT, onClick = onOpenPlot),
+        MenuAction("Export PDF...", icon = AutoCadIcon.PLOT_PRINT, onClick = onExportPdf),
     )
     "Edit" -> listOf(
-        MenuAction("Undo", enabled = canUndo, onClick = onUndo),
-        MenuAction("Redo", enabled = canRedo, onClick = onRedo),
-        MenuAction("Cut / Copy Clipboard", onClick = { onComingSoon("Clipboard") }),
+        MenuAction("Undo", enabled = canUndo, icon = AutoCadIcon.UNDO, onClick = onUndo),
+        MenuAction("Redo", enabled = canRedo, icon = AutoCadIcon.REDO, onClick = onRedo),
+        MenuAction("Cut / Copy Clipboard", icon = AutoCadIcon.COPY, onClick = { onComingSoon("Clipboard") }),
     )
     "View" -> listOf(
-        MenuAction("Zoom Extents", onClick = onZoomExtents),
+        MenuAction("Zoom Extents", icon = AutoCadIcon.ZOOM_EXTENTS, onClick = onZoomExtents),
         MenuAction("Grid: ${if (showGrid) "ON" else "OFF"}", onClick = onToggleGrid),
-        MenuAction("Named Views", onClick = { onComingSoon("Named Views") }),
+        MenuAction("Named Views", icon = AutoCadIcon.ZOOM_WINDOW, onClick = { onComingSoon("Named Views") }),
     )
     "Insert" -> listOf(
-        MenuAction("Block...", onClick = { onOpenBlockDialog(com.s25cad.state.BlockDialogTab.INSERT) }),
-        MenuAction("Xref / Image", onClick = { onComingSoon("External Reference") }),
+        MenuAction("Block...", icon = AutoCadIcon.INSERT_BLOCK, onClick = { onOpenBlockDialog(com.s25cad.state.BlockDialogTab.INSERT) }),
+        MenuAction("Raster Image Reference...", icon = AutoCadIcon.IMAGE_ATTACH, onClick = onAttachImage),
     )
     "Format" -> listOf(
-        MenuAction("Layers...", onClick = onOpenLayers),
-        MenuAction("Units & Drafting Settings...", onClick = onOpenSettings),
+        MenuAction("Layers...", icon = AutoCadIcon.LAYERS, onClick = onOpenLayers),
+        MenuAction("Units & Drafting Settings...", icon = AutoCadIcon.SETTINGS, onClick = onOpenSettings),
     )
     "Tools" -> listOf(
         MenuAction("Ortho Mode: ${if (orthoEnabled) "ON" else "OFF"}", onClick = onToggleOrtho),
         MenuAction("Object Snap: ${if (osnapEnabled) "ON" else "OFF"}", onClick = onToggleOsnap),
-        MenuAction("Drafting Settings...", onClick = onOpenSettings),
-        MenuAction("Inquiry / Measure", onClick = { onComingSoon("Inquiry / Measure") }),
+        MenuAction("Drafting Settings...", icon = AutoCadIcon.SETTINGS, onClick = onOpenSettings),
+        MenuAction("Inquiry / Measure", icon = AutoCadIcon.DIM_LINEAR, onClick = { onComingSoon("Inquiry / Measure") }),
     )
     "Draw" -> listOf(
-        MenuAction("Line", onClick = { onSelectTool(DraftingTool.LINE) }),
-        MenuAction("Construction Line (XL)", onClick = { onSelectTool(DraftingTool.XLINE) }),
-        MenuAction("Polyline", onClick = { onSelectTool(DraftingTool.POLYLINE) }),
-        MenuAction("Polygon (POL)", onClick = { onSelectTool(DraftingTool.POLYGON) }),
-        MenuAction("Rectangle", onClick = { onSelectTool(DraftingTool.RECTANGLE) }),
-        MenuAction("Arc (3-Point)", onClick = { onSelectTool(DraftingTool.ARC) }),
-        MenuAction("Circle", onClick = { onSelectTool(DraftingTool.CIRCLE) }),
-        MenuAction("Revcloud", onClick = { onSelectTool(DraftingTool.REVCLOUD) }),
-        MenuAction("Spline (SPL)", onClick = { onSelectTool(DraftingTool.SPLINE) }),
-        MenuAction("Ellipse (EL)", onClick = { onSelectTool(DraftingTool.ELLIPSE) }),
-        MenuAction("Block → Make... (B)", onClick = { onOpenBlockDialog(com.s25cad.state.BlockDialogTab.MAKE) }),
-        MenuAction("Point (PO)", onClick = { onSelectTool(DraftingTool.POINT) }),
-        MenuAction("Hatch (H)", onClick = { onSelectTool(DraftingTool.HATCH) }),
-        MenuAction("Text", onClick = { onSelectTool(DraftingTool.TEXT) }),
+        MenuAction("Line", icon = AutoCadIcon.LINE, onClick = { onSelectTool(DraftingTool.LINE) }),
+        MenuAction("Construction Line (XL)", icon = AutoCadIcon.XLINE, onClick = { onSelectTool(DraftingTool.XLINE) }),
+        MenuAction("Polyline", icon = AutoCadIcon.POLYLINE, onClick = { onSelectTool(DraftingTool.POLYLINE) }),
+        MenuAction("Polygon (POL)", icon = AutoCadIcon.POLYGON, onClick = { onSelectTool(DraftingTool.POLYGON) }),
+        MenuAction("Rectangle", icon = AutoCadIcon.RECT, onClick = { onSelectTool(DraftingTool.RECTANGLE) }),
+        MenuAction("Arc (3-Point)", icon = AutoCadIcon.ARC, onClick = { onSelectTool(DraftingTool.ARC) }),
+        MenuAction("Circle", icon = AutoCadIcon.CIRCLE, onClick = { onSelectTool(DraftingTool.CIRCLE) }),
+        MenuAction("Revcloud", icon = AutoCadIcon.REVCLOUD, onClick = { onSelectTool(DraftingTool.REVCLOUD) }),
+        MenuAction("Spline (SPL)", icon = AutoCadIcon.SPLINE, onClick = { onSelectTool(DraftingTool.SPLINE) }),
+        MenuAction("Ellipse (EL)", icon = AutoCadIcon.ELLIPSE, onClick = { onSelectTool(DraftingTool.ELLIPSE) }),
+        MenuAction("Block → Make... (B)", icon = AutoCadIcon.BLOCK, onClick = { onOpenBlockDialog(com.s25cad.state.BlockDialogTab.MAKE) }),
+        MenuAction("Point (PO)", icon = AutoCadIcon.POINT, onClick = { onSelectTool(DraftingTool.POINT) }),
+        MenuAction("Hatch (H)", icon = AutoCadIcon.HATCH, onClick = { onSelectTool(DraftingTool.HATCH) }),
+        MenuAction("Text", icon = AutoCadIcon.TEXT, onClick = { onSelectTool(DraftingTool.TEXT) }),
     )
     "Dimension" -> listOf(
-        MenuAction("Linear Dimension", onClick = { onSelectTool(DraftingTool.DIM_LINEAR) }),
-        MenuAction("Aligned Dimension", onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) }),
-        MenuAction("Angular (DAN)", onClick = { onSelectTool(DraftingTool.DIM_ANGULAR) }),
-        MenuAction("Leader (LE)", onClick = { onSelectTool(DraftingTool.LEADER) }),
-        MenuAction("Dimension Style... (D)", onClick = onOpenDimStyles),
+        MenuAction("Linear Dimension", icon = AutoCadIcon.DIM_LINEAR, onClick = { onSelectTool(DraftingTool.DIM_LINEAR) }),
+        MenuAction("Aligned Dimension", icon = AutoCadIcon.DIM_ALIGNED, onClick = { onSelectTool(DraftingTool.DIM_ALIGNED) }),
+        MenuAction("Angular (DAN)", icon = AutoCadIcon.DIM_ANGULAR, onClick = { onSelectTool(DraftingTool.DIM_ANGULAR) }),
+        MenuAction("Leader (LE)", icon = AutoCadIcon.LEADER, onClick = { onSelectTool(DraftingTool.LEADER) }),
+        MenuAction("Dimension Style... (D)", icon = AutoCadIcon.DIM_STYLE, onClick = onOpenDimStyles),
         MenuAction("Radius / Diameter", onClick = { onComingSoon("Radial Dimension") }),
     )
     "Modify" -> listOf(
-        MenuAction("Select / Escape", onClick = { onSelectTool(DraftingTool.SELECT) }),
-        MenuAction("Match Properties (MA)", onClick = { onSelectTool(DraftingTool.MATCH_PROPERTIES) }),
-        MenuAction("Erase (E)", onClick = { onSelectTool(DraftingTool.ERASE) }),
-        MenuAction("Copy (CO)", onClick = { onSelectTool(DraftingTool.COPY) }),
-        MenuAction("Mirror (MI)", onClick = { onSelectTool(DraftingTool.MIRROR) }),
-        MenuAction("Offset (O)", onClick = { onSelectTool(DraftingTool.OFFSET) }),
-        MenuAction("Array (AR)", onClick = { onSelectTool(DraftingTool.ARRAY) }),
-        MenuAction("Move (M)", onClick = { onSelectTool(DraftingTool.MOVE) }),
-        MenuAction("Rotate (RO)", onClick = { onSelectTool(DraftingTool.ROTATE) }),
-        MenuAction("Scale (SC)", onClick = { onSelectTool(DraftingTool.SCALE) }),
-        MenuAction("Stretch (S)", onClick = { onSelectTool(DraftingTool.STRETCH) }),
-        MenuAction("Trim (TR)", onClick = { onSelectTool(DraftingTool.TRIM) }),
-        MenuAction("Extend (EX)", onClick = { onSelectTool(DraftingTool.EXTEND) }),
-        MenuAction("Break (BR)", onClick = { onSelectTool(DraftingTool.BREAK) }),
-        MenuAction("Join (J)", onClick = { onSelectTool(DraftingTool.JOIN) }),
-        MenuAction("Chamfer (CHA)", onClick = { onSelectTool(DraftingTool.CHAMFER) }),
-        MenuAction("Fillet (F)", onClick = { onSelectTool(DraftingTool.FILLET) }),
-        MenuAction("Explode (X)", onClick = { onSelectTool(DraftingTool.EXPLODE) }),
+        MenuAction("Select / Escape", icon = AutoCadIcon.SELECT, onClick = { onSelectTool(DraftingTool.SELECT) }),
+        MenuAction("Match Properties (MA)", icon = AutoCadIcon.MATCH_PROPERTIES, onClick = { onSelectTool(DraftingTool.MATCH_PROPERTIES) }),
+        MenuAction("Erase (E)", icon = AutoCadIcon.ERASE, onClick = { onSelectTool(DraftingTool.ERASE) }),
+        MenuAction("Copy (CO)", icon = AutoCadIcon.COPY, onClick = { onSelectTool(DraftingTool.COPY) }),
+        MenuAction("Mirror (MI)", icon = AutoCadIcon.MIRROR, onClick = { onSelectTool(DraftingTool.MIRROR) }),
+        MenuAction("Offset (O)", icon = AutoCadIcon.OFFSET, onClick = { onSelectTool(DraftingTool.OFFSET) }),
+        MenuAction("Array (AR)", icon = AutoCadIcon.ARRAY, onClick = { onSelectTool(DraftingTool.ARRAY) }),
+        MenuAction("Move (M)", icon = AutoCadIcon.MOVE, onClick = { onSelectTool(DraftingTool.MOVE) }),
+        MenuAction("Rotate (RO)", icon = AutoCadIcon.ROTATE, onClick = { onSelectTool(DraftingTool.ROTATE) }),
+        MenuAction("Scale (SC)", icon = AutoCadIcon.SCALE, onClick = { onSelectTool(DraftingTool.SCALE) }),
+        MenuAction("Stretch (S)", icon = AutoCadIcon.STRETCH, onClick = { onSelectTool(DraftingTool.STRETCH) }),
+        MenuAction("Trim (TR)", icon = AutoCadIcon.TRIM, onClick = { onSelectTool(DraftingTool.TRIM) }),
+        MenuAction("Extend (EX)", icon = AutoCadIcon.EXTEND, onClick = { onSelectTool(DraftingTool.EXTEND) }),
+        MenuAction("Break (BR)", icon = AutoCadIcon.BREAK, onClick = { onSelectTool(DraftingTool.BREAK) }),
+        MenuAction("Join (J)", icon = AutoCadIcon.JOIN, onClick = { onSelectTool(DraftingTool.JOIN) }),
+        MenuAction("Chamfer (CHA)", icon = AutoCadIcon.CHAMFER, onClick = { onSelectTool(DraftingTool.CHAMFER) }),
+        MenuAction("Fillet (F)", icon = AutoCadIcon.FILLET, onClick = { onSelectTool(DraftingTool.FILLET) }),
+        MenuAction("Explode (X)", icon = AutoCadIcon.EXPLODE, onClick = { onSelectTool(DraftingTool.EXPLODE) }),
     )
     "Window" -> listOf(
         MenuAction("Tile / Cascade", onClick = { onComingSoon("Multi-Document Windows") }),

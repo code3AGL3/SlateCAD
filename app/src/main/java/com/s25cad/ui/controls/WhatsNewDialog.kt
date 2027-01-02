@@ -132,19 +132,20 @@ fun WhatsNewDialog(
                         title = "✨ What's New",
                         accent = CadColors.AccentCyan,
                         items = listOf(
+                            "AutoCAD 2024-Style Icons" to "Crisp custom vector icons across Draw & Modify rails, top toolbar, dimensions, and manager buttons.",
+                            "Raster Image Attach (IMAGEATTACH)" to "Attach PNG/JPG/WebP/BMP plans as underlays or overlays with fade, frame toggle, draw order, OSNAP, relinking, and PDF plotting.",
                             "Leader (LE / MLEADER)" to "AutoCAD-style callout tool with 10 arrowheads, automatic horizontal dogleg, and custom font styling.",
-                            "12 Bundled Fonts + Importer" to "Metric equivalents for Calibri (Carlito), Cambria (Caladea), Arial, Times, and Courier, plus custom .ttf/.otf import for MS Word fonts.",
+                            "12 Bundled Fonts + Importer" to "Metric equivalents for Calibri (Carlito), Cambria (Caladea), Arial, Times, and Courier, plus custom .ttf/.otf import.",
                             "Page Setup & Vector Plot (PLOT)" to "ISO A4–A0 & Letter vector PDF export, engineering scales, CTB plot styles, and Android system printing.",
-                            "Match Properties, Blocks & Hatch" to "Format painter (MA), reusable Block system (B/I), multi-pick Hatch with live preview, and Blue/Green box selection.",
                         ),
                     )
                     HighlightSection(
                         title = "🛠️ What's Fixed",
                         accent = Color(0xFFFFB74D),
                         items = listOf(
+                            "Imported Leader Underlines & 3:1 Arrows" to "Restored proportional underline bars beneath imported DWG/DXF callouts while keeping multi-shaft arrowheads crisp at 3:1.",
                             "Plot Window Clipping" to "Geometry outside a picked Plot Window is now strictly clipped on both Portrait and Landscape sheets.",
-                            "Angular Dimension Layout" to "Non-clipping text placement on narrow/acute wedges and clean arc-splitting for centered labels.",
-                            "DimStyle & OTRACK" to "Off-angle Ext/Perp/Par OTRACK alignment, 10 arrowhead styles, and scrollable precision chips.",
+                            "Angular Dimension & OTRACK" to "Non-clipping angular labels, off-angle Ext/Perp/Par OTRACK alignment, and scrollable DimStyle precision chips.",
                         ),
                     )
                 }

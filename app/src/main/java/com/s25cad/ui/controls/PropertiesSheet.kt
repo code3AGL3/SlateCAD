@@ -68,6 +68,8 @@ fun PropertiesSheet(
     onUpdateHatch: (ULong, HatchPattern, Double, Double) -> Unit = { _, _, _, _ -> },
     onUpdateBlock: (ULong, Point2D, Double, Double, Double) -> Unit = { _, _, _, _, _ -> },
     onUpdateLeader: (ULong, String, Double, com.s25cad.core.DimArrowType, Double, Double, String?, Boolean?, Boolean?, com.s25cad.core.LeaderTextPlacement) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onUpdateRasterImage: (ULong, Point2D, Double, Double, Double, Float, Boolean, Boolean, Int, String) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onRelinkImage: (ULong) -> Unit = {},
     onImportFont: () -> Unit = {},
     onExplode: (ULong) -> Unit = {},
     onErase: () -> Unit,
@@ -690,6 +692,169 @@ fun PropertiesSheet(
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("Apply Leader", fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = { onExplode(props.id) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CadColors.AccentAmber.copy(alpha = 0.2f),
+                            contentColor = CadColors.AccentAmber,
+                        ),
+                    ) {
+                        Text("Explode (X)", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            if (props.kindName == "RasterImage") {
+                val origW = (props.imageWidth ?: 10.0).coerceAtLeast(1e-4)
+                val origH = (props.imageHeight ?: 10.0).coerceAtLeast(1e-4)
+                val aspect = remember(props.id, origW, origH) { origW / origH }
+                fun fmtImg(v: Double): String =
+                    String.format(java.util.Locale.US, "%.4f", v).trimEnd('0').trimEnd('.').ifEmpty { "0" }
+                var imgX by remember(props.id, props.p1.x) { mutableStateOf(fmtImg(props.p1.x)) }
+                var imgY by remember(props.id, props.p1.y) { mutableStateOf(fmtImg(props.p1.y)) }
+                var imgW by remember(props.id, origW) { mutableStateOf(fmtImg(origW)) }
+                var imgH by remember(props.id, origH) { mutableStateOf(fmtImg(origH)) }
+                var imgRot by remember(props.id, props.imageRotationRad) {
+                    mutableStateOf(fmtImg(Math.toDegrees(props.imageRotationRad ?: 0.0)))
+                }
+                var lockAspect by remember(props.id) { mutableStateOf(true) }
+                var imgFade by remember(props.id, props.imageFade) { mutableStateOf(props.imageFade ?: 0f) }
+                var showImg by remember(props.id, props.imageShowImage) { mutableStateOf(props.imageShowImage ?: true) }
+                var showFrm by remember(props.id, props.imageShowBorder) { mutableStateOf(props.imageShowBorder ?: true) }
+                var imgOrder by remember(props.id, props.imageDrawOrder) { mutableStateOf(props.imageDrawOrder ?: -10) }
+                val rawPath = props.imagePath ?: ""
+
+                androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = CadColors.Hairline)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = com.s25cad.image.CadImageMath.displayBasename(rawPath),
+                            color = CadColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "${props.imageWidthPx ?: 0} × ${props.imageHeightPx ?: 0} px · $rawPath",
+                            color = CadColors.TextSecondary,
+                            fontSize = 10.sp,
+                            maxLines = 2,
+                        )
+                    }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = { onRelinkImage(props.id) },
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+                    ) {
+                        Text("Relink...", fontSize = 11.sp, color = CadColors.AccentCyan)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = imgX, onValueChange = { imgX = it }, label = { Text("X", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = imgY, onValueChange = { imgY = it }, label = { Text("Y", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = imgRot, onValueChange = { imgRot = it }, label = { Text("Rot°", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = imgW,
+                        onValueChange = { s ->
+                            imgW = s
+                            if (lockAspect) {
+                                s.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { imgH = fmtImg(it / aspect) }
+                            }
+                        },
+                        label = { Text("Width", fontSize = 10.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = imgH,
+                        onValueChange = { s ->
+                            imgH = s
+                            if (lockAspect) {
+                                s.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { imgW = fmtImg(it * aspect) }
+                            }
+                        },
+                        label = { Text("Height", fontSize = 10.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.FilterChip(
+                        selected = lockAspect,
+                        onClick = { lockAspect = !lockAspect },
+                        label = { Text(if (lockAspect) "Lock" else "Free", fontSize = 10.sp) },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Fade", color = CadColors.TextSecondary, fontSize = 11.sp)
+                    Text("${(imgFade * 100f).toInt()}%", color = CadColors.AccentCyan, fontSize = 11.sp)
+                }
+                androidx.compose.material3.Slider(
+                    value = imgFade,
+                    onValueChange = { imgFade = it.coerceIn(0f, 0.9f) },
+                    valueRange = 0f..0.9f,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Show Image", color = CadColors.TextPrimary, fontSize = 11.sp)
+                        androidx.compose.material3.Switch(checked = showImg, onCheckedChange = { showImg = it })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Show Frame", color = CadColors.TextPrimary, fontSize = 11.sp)
+                        androidx.compose.material3.Switch(checked = showFrm, onCheckedChange = { showFrm = it })
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    androidx.compose.material3.FilterChip(
+                        selected = imgOrder < 0,
+                        onClick = { imgOrder = -10 },
+                        label = { Text("Send to Back", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.FilterChip(
+                        selected = imgOrder >= 0,
+                        onClick = { imgOrder = 10 },
+                        label = { Text("Bring to Front", fontSize = 11.sp) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            val ins = Point2D(imgX.toDoubleOrNull() ?: props.p1.x, imgY.toDoubleOrNull() ?: props.p1.y)
+                            val w = imgW.toDoubleOrNull()?.takeIf { it > 0.0 } ?: origW
+                            val h = imgH.toDoubleOrNull()?.takeIf { it > 0.0 } ?: origH
+                            val rotRad = Math.toRadians(imgRot.toDoubleOrNull() ?: Math.toDegrees(props.imageRotationRad ?: 0.0))
+                            onUpdateRasterImage(
+                                props.id,
+                                ins,
+                                w,
+                                h,
+                                rotRad,
+                                imgFade,
+                                showImg,
+                                showFrm,
+                                imgOrder,
+                                rawPath,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Apply Image", fontSize = 12.sp)
                     }
                     Button(
                         onClick = { onExplode(props.id) },

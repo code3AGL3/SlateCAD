@@ -508,6 +508,66 @@ impl CadEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_raster_image(
+        &self,
+        image_path: String,
+        insertion: Point2D,
+        width: f64,
+        height: f64,
+        rotation_rad: f64,
+        width_px: u32,
+        height_px: u32,
+        fade: f32,
+        show_border: bool,
+        draw_order: i32,
+    ) -> Result<u64, CadError> {
+        self.doc.lock().unwrap().add_raster_image(
+            image_path,
+            insertion,
+            width,
+            height,
+            rotation_rad,
+            width_px,
+            height_px,
+            fade,
+            show_border,
+            draw_order,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_raster_image_properties(
+        &self,
+        id: u64,
+        insertion: Point2D,
+        width: f64,
+        height: f64,
+        rotation_rad: f64,
+        fade: f32,
+        show_image: bool,
+        show_border: bool,
+        draw_order: i32,
+        image_path: String,
+    ) -> Result<bool, CadError> {
+        self.doc.lock().unwrap().update_raster_image_properties(
+            id,
+            insertion,
+            width,
+            height,
+            rotation_rad,
+            fade,
+            show_image,
+            show_border,
+            draw_order,
+            image_path,
+        )
+    }
+
+    pub fn set_entity_draw_order(&self, ids: Vec<u64>, draw_order: i32) -> Result<u32, CadError> {
+        self.doc.lock().unwrap().set_entity_draw_order(&ids, draw_order)
+    }
+
     pub fn add_angular_dimension(
         &self,
         vertex: Point2D,

@@ -574,6 +574,17 @@ fun CadViewport(
 
             // 2. Viewport-culled entity primitives from Rust R*-tree flat buffers
             if (renderBuffer != null) {
+                // 2.0 Attached Raster Image UNDERLAYS (drawOrder < 0) sit behind CAD lines for tracing.
+                if (renderBuffer.images.any { it.drawOrder < 0 }) {
+                    drawRasterImages(
+                        context = context,
+                        canvas = drawContext.canvas.nativeCanvas,
+                        viewport = viewport,
+                        images = renderBuffer.images,
+                        underlayOnly = true,
+                    )
+                }
+
                 // Solid-fill Hatch polygons rendered underneath line geometry via EVEN_ODD fill (clean island holes).
                 val fills = renderBuffer.filledPolygons
                 if (fills.isNotEmpty()) {
@@ -740,6 +751,17 @@ fun CadViewport(
                     nc.restore()
                 }
 
+                // 2.4 Attached Raster Image OVERLAYS (drawOrder >= 0) drawn above CAD vector geometry.
+                if (renderBuffer.images.any { it.drawOrder >= 0 }) {
+                    drawRasterImages(
+                        context = context,
+                        canvas = drawContext.canvas.nativeCanvas,
+                        viewport = viewport,
+                        images = renderBuffer.images,
+                        underlayOnly = false,
+                    )
+                }
+
                 // Selected entity grips
                 val grips = renderBuffer.selectedGrips
                 val gripHalf = 8f
@@ -858,3 +880,80 @@ private fun wrapTextLines(content: String, maxWidthPx: Float, paint: Paint): Lis
     }
     return out
 }
+
+private val rasterImageMatrix = android.graphics.Matrix()
+private val rasterImagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+private val missingImageStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeWidth = 2.0f
+    color = 0xCCFF8A65.toInt()
+    pathEffect = android.graphics.DashPathEffect(floatArrayOf(12f, 8f), 0f)
+}
+private val missingImageTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xEEFFAB91.toInt()
+    textSize = 24f
+    textAlign = Paint.Align.CENTER
+    typeface = android.graphics.Typeface.MONOSPACE
+}
+
+private fun drawRasterImages(
+    context: android.content.Context,
+    canvas: android.graphics.Canvas,
+    viewport: ViewportTransform,
+    images: List<com.s25cad.core.RenderImage>,
+    underlayOnly: Boolean,
+) {
+    for (im in images) {
+        if (underlayOnly && im.drawOrder >= 0) continue
+        if (!underlayOnly && im.drawOrder < 0) continue
+        if (!im.showImage) continue
+
+        val bmp = com.s25cad.image.CadImageManager.loadBitmap(
+            context = context,
+            rawPath = im.imagePath,
+            forPrint = false,
+        )
+        if (bmp != null) {
+            val ok = com.s25cad.image.CadImageManager.buildPolyMatrix(
+                outMatrix = rasterImageMatrix,
+                bmpW = bmp.width,
+                bmpH = bmp.height,
+                insertionX = im.insertion.x,
+                insertionY = im.insertion.y,
+                uX = im.uVec.x,
+                uY = im.uVec.y,
+                vX = im.vVec.x,
+                vY = im.vVec.y,
+                worldToScreen = { wx, wy ->
+                    Pair(viewport.worldToScreenX(wx), viewport.worldToScreenY(wy))
+                },
+            )
+            if (ok) {
+                rasterImagePaint.alpha =
+                    (((1f - im.fade.coerceIn(0f, 0.9f)) * 255f).toInt()).coerceIn(0, 255)
+                canvas.drawBitmap(bmp, rasterImageMatrix, rasterImagePaint)
+            }
+        } else {
+            // AutoCAD-style dashed missing-image wireframe box displaying the filename.
+            val blx = viewport.worldToScreenX(im.insertion.x)
+            val bly = viewport.worldToScreenY(im.insertion.y)
+            val brx = viewport.worldToScreenX(im.insertion.x + im.uVec.x)
+            val bry = viewport.worldToScreenY(im.insertion.y + im.uVec.y)
+            val trx = viewport.worldToScreenX(im.insertion.x + im.uVec.x + im.vVec.x)
+            val try_ = viewport.worldToScreenY(im.insertion.y + im.uVec.y + im.vVec.y)
+            val tlx = viewport.worldToScreenX(im.insertion.x + im.vVec.x)
+            val tly = viewport.worldToScreenY(im.insertion.y + im.vVec.y)
+            val path = android.graphics.Path().apply {
+                moveTo(blx, bly); lineTo(brx, bry); lineTo(trx, try_); lineTo(tlx, tly); close()
+                moveTo(blx, bly); lineTo(trx, try_)
+                moveTo(tlx, tly); lineTo(brx, bry)
+            }
+            canvas.drawPath(path, missingImageStrokePaint)
+            val cx = 0.25f * (blx + brx + trx + tlx)
+            val cy = 0.25f * (bly + bry + try_ + tly)
+            val label = "Missing: ${com.s25cad.image.CadImageMath.displayBasename(im.imagePath)}"
+            canvas.drawText(label, cx, cy, missingImageTextPaint)
+        }
+    }
+}
+

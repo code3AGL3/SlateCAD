@@ -182,6 +182,31 @@ pub enum EntityGeometry {
         text_h_align_override: Option<u8>,
         text_v_align_override: Option<u8>,
     },
+    /// AutoCAD-style attached raster image underlay/overlay (`IMAGE`).
+    /// `insertion` is the bottom-left corner; `u_vec` goes bottom-left -> bottom-right;
+    /// `v_vec` goes bottom-left -> top-left (Y-up world coordinates).
+    RasterImage {
+        image_path: String,
+        insertion: Point2D,
+        u_vec: Point2D,
+        v_vec: Point2D,
+        width_px: u32,
+        height_px: u32,
+        fade: f32,
+        show_image: bool,
+        show_border: bool,
+        draw_order: i32,
+    },
+}
+
+/// Return the 4 world-space corners of a raster image in CCW order:
+/// `[bottom_left, bottom_right, top_right, top_left]`.
+pub fn raster_image_corners(insertion: Point2D, u_vec: Point2D, v_vec: Point2D) -> [Point2D; 4] {
+    let bl = insertion;
+    let br = insertion.add(u_vec.x, u_vec.y);
+    let tr = br.add(v_vec.x, v_vec.y);
+    let tl = insertion.add(v_vec.x, v_vec.y);
+    [bl, br, tr, tl]
 }
 
 /// Compute horizontal landing dogleg endpoint, text anchor position, and alignment:
@@ -335,6 +360,7 @@ impl Entity2D {
             EntityGeometry::Hatch { .. } => "Hatch",
             EntityGeometry::BlockReference { .. } => "Block Reference",
             EntityGeometry::Leader { .. } => "Leader",
+            EntityGeometry::RasterImage { .. } => "RasterImage",
         }
     }
 
@@ -582,6 +608,18 @@ impl Entity2D {
                 }
                 b
             }
+            EntityGeometry::RasterImage {
+                insertion,
+                u_vec,
+                v_vec,
+                ..
+            } => {
+                if !insertion.is_finite() || !u_vec.is_finite() || !v_vec.is_finite() {
+                    return None;
+                }
+                let corners = raster_image_corners(*insertion, *u_vec, *v_vec);
+                Bounds2D::from_points(&corners)?
+            }
         };
         if b.is_finite() { Some(b) } else { None }
     }
@@ -796,6 +834,19 @@ impl Entity2D {
                 }
                 best
             }
+            EntityGeometry::RasterImage {
+                insertion,
+                u_vec,
+                v_vec,
+                ..
+            } => {
+                let c = raster_image_corners(*insertion, *u_vec, *v_vec);
+                let mut best = f64::INFINITY;
+                for i in 0..4 {
+                    best = best.min(geometry::dist_point_to_segment(p, c[i], c[(i + 1) % 4]));
+                }
+                best
+            }
         }
     }
 
@@ -891,6 +942,12 @@ impl Entity2D {
                 }
                 g
             }
+            EntityGeometry::RasterImage {
+                insertion,
+                u_vec,
+                v_vec,
+                ..
+            } => raster_image_corners(*insertion, *u_vec, *v_vec).to_vec(),
         }
     }
 }
@@ -933,6 +990,16 @@ pub struct EntityProperties {
     pub leader_text_placement: Option<crate::styles::LeaderTextPlacement>,
     pub dim_text_placement_v_override: Option<crate::styles::DimTextVertical>,
     pub dim_text_aligned_override: Option<bool>,
+    pub image_path: Option<String>,
+    pub image_width: Option<f64>,
+    pub image_height: Option<f64>,
+    pub image_rotation_rad: Option<f64>,
+    pub image_width_px: Option<u32>,
+    pub image_height_px: Option<u32>,
+    pub image_fade: Option<f32>,
+    pub image_show_image: Option<bool>,
+    pub image_show_border: Option<bool>,
+    pub image_draw_order: Option<i32>,
     pub grips: Vec<Point2D>,
 }
 
@@ -974,6 +1041,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                 grips: self.grips(),
             },
             EntityGeometry::Polyline { points, closed } => {
@@ -1019,6 +1096,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                     grips: self.grips(),
                 }
             }
@@ -1057,6 +1144,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                 grips: self.grips(),
             },
             EntityGeometry::Circle { center, radius } => EntityProperties {
@@ -1094,6 +1191,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                 grips: self.grips(),
             },
             EntityGeometry::Arc {
@@ -1138,6 +1245,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                     grips: self.grips(),
                 }
             }
@@ -1188,6 +1305,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                 grips: self.grips(),
             },
             EntityGeometry::Dimension {
@@ -1262,6 +1389,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: *text_placement_v_override,
                 dim_text_aligned_override: *text_aligned_override,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                         grips: self.grips(),
                     }
                 } else {
@@ -1312,6 +1449,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: *text_placement_v_override,
                 dim_text_aligned_override: *text_aligned_override,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                         grips: self.grips(),
                     }
                 }
@@ -1351,6 +1498,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                 grips: self.grips(),
             },
             EntityGeometry::Point { position } => EntityProperties {
@@ -1388,6 +1545,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                 grips: self.grips(),
             },
             EntityGeometry::Ellipse {
@@ -1434,6 +1601,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                     grips: self.grips(),
                 }
             }
@@ -1478,6 +1655,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                     grips: self.grips(),
                 }
             }
@@ -1528,6 +1715,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                     grips: self.grips(),
                 }
             }
@@ -1572,6 +1769,16 @@ impl Entity2D {
                 leader_text_placement: None,
                 dim_text_placement_v_override: None,
                 dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
                 grips: self.grips(),
             },
             EntityGeometry::Leader {
@@ -1629,6 +1836,80 @@ impl Entity2D {
                     leader_text_placement: Some(*text_placement),
                     dim_text_placement_v_override: None,
                     dim_text_aligned_override: None,
+                image_path: None,
+                image_width: None,
+                image_height: None,
+                image_rotation_rad: None,
+                image_width_px: None,
+                image_height_px: None,
+                image_fade: None,
+                image_show_image: None,
+                image_show_border: None,
+                image_draw_order: None,
+                    grips: self.grips(),
+                }
+            }
+            EntityGeometry::RasterImage {
+                image_path,
+                insertion,
+                u_vec,
+                v_vec,
+                width_px,
+                height_px,
+                fade,
+                show_image,
+                show_border,
+                draw_order,
+            } => {
+                let w = u_vec.len();
+                let h = v_vec.len();
+                let rot = u_vec.y.atan2(u_vec.x);
+                let br = insertion.add(u_vec.x, u_vec.y);
+                EntityProperties {
+                    id: self.id,
+                    kind_name: "RasterImage".into(),
+                    layer_id: self.layer_id,
+                    color_override: self.color_override,
+                    lineweight_override: self.lineweight_override,
+                    linetype_override: self.linetype_override,
+                    p1: *insertion,
+                    p2: Some(br),
+                    radius: None,
+                    start_angle_deg: Some(rot.to_degrees()),
+                    end_angle_deg: None,
+                    length_or_area: w * h,
+                    text_content: None,
+                    text_height: None,
+                    closed: true,
+                    hatch_pattern: None,
+                    hatch_scale: None,
+                    hatch_angle_deg: None,
+                    block_name: None,
+                    scale_x: None,
+                    scale_y: None,
+                    text_style_name: None,
+                    dim_style_name: None,
+                    text_font_name: None,
+                    text_is_bold: None,
+                    text_is_italic: None,
+                    text_width_factor: None,
+                    text_oblique_angle_deg: None,
+                    leader_arrow_type: None,
+                    leader_arrow_size: None,
+                    leader_landing_length: None,
+                    leader_text_placement: None,
+                    dim_text_placement_v_override: None,
+                    dim_text_aligned_override: None,
+                    image_path: Some(image_path.clone()),
+                    image_width: Some(w),
+                    image_height: Some(h),
+                    image_rotation_rad: Some(rot),
+                    image_width_px: Some(*width_px),
+                    image_height_px: Some(*height_px),
+                    image_fade: Some(*fade),
+                    image_show_image: Some(*show_image),
+                    image_show_border: Some(*show_border),
+                    image_draw_order: Some(*draw_order),
                     grips: self.grips(),
                 }
             }

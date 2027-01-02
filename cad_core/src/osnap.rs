@@ -439,6 +439,29 @@ pub fn find_snap(
                 }
             }
             EntityGeometry::Hatch { .. } => {}
+            EntityGeometry::RasterImage {
+                insertion,
+                u_vec,
+                v_vec,
+                ..
+            } => {
+                let c = crate::entity::raster_image_corners(*insertion, *u_vec, *v_vec);
+                for i in 0..4 {
+                    let a = c[i];
+                    let b = c[(i + 1) % 4];
+                    let tvec = seg_angle_opt(a, b).into_iter().collect::<Vec<_>>();
+                    if snap_mask & snap_flags::ENDPOINT != 0 {
+                        consider_t(a, SnapKind::Endpoint, e.id, 1, tvec.clone());
+                    }
+                    if snap_mask & snap_flags::MIDPOINT != 0 {
+                        consider_t(a.midpoint(b), SnapKind::Midpoint, e.id, 2, tvec.clone());
+                    }
+                    if snap_mask & snap_flags::NEAREST != 0 {
+                        let (cp, _) = geometry::closest_point_on_segment(cursor, a, b);
+                        consider_t(cp, SnapKind::Nearest, e.id, 9, tvec);
+                    }
+                }
+            }
             EntityGeometry::Leader {
                 points,
                 landing_length,

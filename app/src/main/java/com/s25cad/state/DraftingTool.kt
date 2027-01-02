@@ -102,6 +102,7 @@ enum class DraftingTool(
     DIM_ALIGNED("Dim Aln", ToolGroup.ANNOTATE, "Tap first extension origin"),
     DIM_ANGULAR("Dim Ang", ToolGroup.ANNOTATE, "Select arc or first line (Enter for 3-Point)"),
     LEADER("Leader", ToolGroup.ANNOTATE, "Tap arrowhead point"),
+    IMAGE_PLACE("Attach Image", ToolGroup.DRAW, "Tap insertion corner"),
     PLOT_WINDOW("Plot Window", ToolGroup.SELECT, "Pick Window: Tap 1st corner"),
 }
 

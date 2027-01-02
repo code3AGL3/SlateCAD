@@ -88,6 +88,7 @@ fun PlotDialog(
     onPrint: (PageSetup) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val plotContext = androidx.compose.ui.platform.LocalContext.current
     var setup by remember(initialSetup) { mutableStateOf(initialSetup) }
     var marginText by remember(initialSetup.marginMm) {
         mutableStateOf(formatCleanNumber(initialSetup.marginMm))
@@ -207,6 +208,7 @@ fun PlotDialog(
                                 targetWidthPx = size.width,
                                 targetHeightPx = size.height,
                                 drawPreviewMarginGuides = true,
+                                context = plotContext,
                             )
                         }
                         Box(

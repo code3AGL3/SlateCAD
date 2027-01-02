@@ -506,6 +506,29 @@ object DraftingOverlays {
                     drawWorldDashedLine(vp, pts[1], cursorWorld, CadColors.RubberBand)
                 }
             }
+            DraftingTool.IMAGE_PLACE -> {
+                val p0 = pts.first()
+                val dx = cursorWorld.x - p0.x
+                val dy = cursorWorld.y - p0.y
+                val minX = minOf(p0.x, cursorWorld.x)
+                val maxX = maxOf(p0.x, cursorWorld.x)
+                val minY = minOf(p0.y, cursorWorld.y)
+                val maxY = maxOf(p0.y, cursorWorld.y)
+                val sx0 = vp.worldToScreenX(minX)
+                val sy0 = vp.worldToScreenY(maxY)
+                val sx1 = vp.worldToScreenX(maxX)
+                val sy1 = vp.worldToScreenY(minY)
+                drawRect(
+                    color = CadColors.AccentCyan.copy(alpha = 0.14f),
+                    topLeft = Offset(sx0, sy0),
+                    size = androidx.compose.ui.geometry.Size((sx1 - sx0).coerceAtLeast(1f), (sy1 - sy0).coerceAtLeast(1f)),
+                )
+                drawWorldDashedLine(vp, Point2D(minX, minY), Point2D(maxX, minY), CadColors.AccentCyan)
+                drawWorldDashedLine(vp, Point2D(maxX, minY), Point2D(maxX, maxY), CadColors.AccentCyan)
+                drawWorldDashedLine(vp, Point2D(maxX, maxY), Point2D(minX, maxY), CadColors.AccentCyan)
+                drawWorldDashedLine(vp, Point2D(minX, maxY), Point2D(minX, minY), CadColors.AccentCyan)
+                drawWorldDashedLine(vp, p0, cursorWorld, CadColors.AccentAmber)
+            }
             DraftingTool.LEADER -> {
                 for (i in 0 until pts.size - 1) {
                     drawWorldSolidLine(vp, pts[i], pts[i + 1], CadColors.RubberBand, 2.2f)

@@ -175,6 +175,29 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             text_h_align_override: *text_h_align_override,
             text_v_align_override: *text_v_align_override,
         },
+        EntityGeometry::RasterImage {
+            image_path,
+            insertion,
+            u_vec,
+            v_vec,
+            width_px,
+            height_px,
+            fade,
+            show_image,
+            show_border,
+            draw_order,
+        } => EntityGeometry::RasterImage {
+            image_path: image_path.clone(),
+            insertion: insertion.add(dx, dy),
+            u_vec: *u_vec,
+            v_vec: *v_vec,
+            width_px: *width_px,
+            height_px: *height_px,
+            fade: *fade,
+            show_image: *show_image,
+            show_border: *show_border,
+            draw_order: *draw_order,
+        },
     };
     out
 }
@@ -381,6 +404,34 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             text_h_align_override: *text_h_align_override,
             text_v_align_override: *text_v_align_override,
         },
+        EntityGeometry::RasterImage {
+            image_path,
+            insertion,
+            u_vec,
+            v_vec,
+            width_px,
+            height_px,
+            fade,
+            show_image,
+            show_border,
+            draw_order,
+        } => {
+            let new_ins = geometry::rotate_point(*insertion, center, angle_rad);
+            let new_u = geometry::rotate_point(*u_vec, Point2D::ZERO, angle_rad);
+            let new_v = geometry::rotate_point(*v_vec, Point2D::ZERO, angle_rad);
+            EntityGeometry::RasterImage {
+                image_path: image_path.clone(),
+                insertion: new_ins,
+                u_vec: new_u,
+                v_vec: new_v,
+                width_px: *width_px,
+                height_px: *height_px,
+                fade: *fade,
+                show_image: *show_image,
+                show_border: *show_border,
+                draw_order: *draw_order,
+            }
+        }
     };
     out
 }
@@ -608,6 +659,34 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             }),
             text_v_align_override: *text_v_align_override,
         },
+        EntityGeometry::RasterImage {
+            image_path,
+            insertion,
+            u_vec,
+            v_vec,
+            width_px,
+            height_px,
+            fade,
+            show_image,
+            show_border,
+            draw_order,
+        } => {
+            let m_ins = geometry::mirror_point(*insertion, a, b);
+            let m_br = geometry::mirror_point(insertion.add(u_vec.x, u_vec.y), a, b);
+            let m_tl = geometry::mirror_point(insertion.add(v_vec.x, v_vec.y), a, b);
+            EntityGeometry::RasterImage {
+                image_path: image_path.clone(),
+                insertion: m_ins,
+                u_vec: m_br.sub(m_ins),
+                v_vec: m_tl.sub(m_ins),
+                width_px: *width_px,
+                height_px: *height_px,
+                fade: *fade,
+                show_image: *show_image,
+                show_border: *show_border,
+                draw_order: *draw_order,
+            }
+        }
     };
     out
 }
@@ -1397,6 +1476,29 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             text_h_align_override: *text_h_align_override,
             text_v_align_override: *text_v_align_override,
         },
+        EntityGeometry::RasterImage {
+            image_path,
+            insertion,
+            u_vec,
+            v_vec,
+            width_px,
+            height_px,
+            fade,
+            show_image,
+            show_border,
+            draw_order,
+        } => EntityGeometry::RasterImage {
+            image_path: image_path.clone(),
+            insertion: scale_point(*insertion, base, f),
+            u_vec: Point2D::new(u_vec.x * f, u_vec.y * f),
+            v_vec: Point2D::new(v_vec.x * f, v_vec.y * f),
+            width_px: *width_px,
+            height_px: *height_px,
+            fade: *fade,
+            show_image: *show_image,
+            show_border: *show_border,
+            draw_order: *draw_order,
+        },
     };
     out
 }
@@ -1765,6 +1867,40 @@ pub fn stretch_entity(
                 text_anchor_override: new_anchor,
                 text_h_align_override: *text_h_align_override,
                 text_v_align_override: *text_v_align_override,
+            }
+        }
+        EntityGeometry::RasterImage {
+            image_path,
+            insertion,
+            u_vec,
+            v_vec,
+            width_px,
+            height_px,
+            fade,
+            show_image,
+            show_border,
+            draw_order,
+        } => {
+            let corners = crate::entity::raster_image_corners(*insertion, *u_vec, *v_vec);
+            let all_inside = corners.iter().all(|c| {
+                c.x >= crossing.min_x && c.x <= crossing.max_x && c.y >= crossing.min_y && c.y <= crossing.max_y
+            });
+            if all_inside {
+                moved_any = true;
+                EntityGeometry::RasterImage {
+                    image_path: image_path.clone(),
+                    insertion: insertion.add(dx, dy),
+                    u_vec: *u_vec,
+                    v_vec: *v_vec,
+                    width_px: *width_px,
+                    height_px: *height_px,
+                    fade: *fade,
+                    show_image: *show_image,
+                    show_border: *show_border,
+                    draw_order: *draw_order,
+                }
+            } else {
+                return None;
             }
         }
     };
@@ -2475,6 +2611,22 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                 }
             }
             (!out.is_empty()).then_some(out)
+        }
+        EntityGeometry::RasterImage {
+            insertion,
+            u_vec,
+            v_vec,
+            ..
+        } => {
+            let c = crate::entity::raster_image_corners(*insertion, *u_vec, *v_vec);
+            Some(
+                (0..4)
+                    .map(|i| EntityGeometry::Line {
+                        start: c[i],
+                        end: c[(i + 1) % 4],
+                    })
+                    .collect(),
+            )
         }
         _ => None,
     }

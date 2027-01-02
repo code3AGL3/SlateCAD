@@ -351,6 +351,8 @@ object CadPlotRenderer {
         targetWidthPx: Float,
         targetHeightPx: Float,
         drawPreviewMarginGuides: Boolean = false,
+        context: android.content.Context? = null,
+        documentDir: String? = null,
     ): CadPlotMath.PlotTransform {
         val transform = CadPlotMath.computePlotTransform(setup, extentsBounds, displayBounds)
         if (targetWidthPx <= 0f || targetHeightPx <= 0f) return transform
@@ -391,6 +393,11 @@ object CadPlotRenderer {
                     winClip.right.toFloat(),
                     winClip.bottom.toFloat(),
                 )
+            }
+
+            // 2.0 Attached Raster Image underlays (drawOrder < 0) clipped cleanly inside sheet/window.
+            if (context != null && buffer.images.any { it.drawOrder < 0 && it.showImage }) {
+                drawPlotRasterImages(context, documentDir, canvas, buffer.images, transform, setup.plotStyle, underlayOnly = true)
             }
 
             // 2a. Solid-fill Hatch polygons (EVEN_ODD fill handles islands cleanly)
@@ -532,6 +539,11 @@ object CadPlotRenderer {
                 canvas.restore()
             }
 
+            // 2.9 Attached Raster Image overlays (drawOrder >= 0) drawn above CAD vectors.
+            if (context != null && buffer.images.any { it.drawOrder >= 0 && it.showImage }) {
+                drawPlotRasterImages(context, documentDir, canvas, buffer.images, transform, setup.plotStyle, underlayOnly = false)
+            }
+
             canvas.restore()
         }
 
@@ -582,5 +594,50 @@ object CadPlotRenderer {
             if (cur.isNotEmpty()) out.add(cur.toString())
         }
         return out
+    }
+
+    private fun drawPlotRasterImages(
+        context: android.content.Context,
+        documentDir: String?,
+        canvas: Canvas,
+        images: List<com.s25cad.core.RenderImage>,
+        transform: CadPlotMath.PlotTransform,
+        plotStyle: PlotStyle,
+        underlayOnly: Boolean,
+    ) {
+        val matrix = android.graphics.Matrix()
+        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            if (plotStyle == PlotStyle.GRAYSCALE || plotStyle == PlotStyle.MONOCHROME) {
+                colorFilter = com.s25cad.image.CadImageManager.grayscaleFilter
+            }
+        }
+        for (im in images) {
+            if (!im.showImage) continue
+            if (underlayOnly && im.drawOrder >= 0) continue
+            if (!underlayOnly && im.drawOrder < 0) continue
+            val bmp = com.s25cad.image.CadImageManager.loadBitmap(
+                context = context,
+                rawPath = im.imagePath,
+                documentDir = documentDir,
+                forPrint = true,
+            ) ?: continue
+            val ok = com.s25cad.image.CadImageManager.buildPolyMatrix(
+                outMatrix = matrix,
+                bmpW = bmp.width,
+                bmpH = bmp.height,
+                insertionX = im.insertion.x,
+                insertionY = im.insertion.y,
+                uX = im.uVec.x,
+                uY = im.uVec.y,
+                vX = im.vVec.x,
+                vY = im.vVec.y,
+                worldToScreen = { wx, wy ->
+                    Pair(transform.worldToSheetX(wx), transform.worldToSheetY(wy))
+                },
+            )
+            if (!ok) continue
+            imgPaint.alpha = (((1f - im.fade.coerceIn(0f, 0.9f)) * 255f).toInt()).coerceIn(0, 255)
+            canvas.drawBitmap(bmp, matrix, imgPaint)
+        }
     }
 }

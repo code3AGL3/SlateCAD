@@ -53,6 +53,7 @@ object CadPdfExporter {
                 targetWidthPx = pageWidthPt.toFloat(),
                 targetHeightPx = pageHeightPt.toFloat(),
                 drawPreviewMarginGuides = false,
+                context = context,
             )
             pdf.finishPage(page)
 
@@ -173,6 +174,7 @@ object CadPdfExporter {
                     targetWidthPx = w,
                     targetHeightPx = h,
                     drawPreviewMarginGuides = false,
+                    context = context,
                 )
                 pdf.finishPage(page)
 

@@ -152,6 +152,10 @@ data class CadUiState(
     val fingerDrawEnabled: Boolean = false,
     val hoverWorldCoords: Point2D? = null,
     val commandPromptHistory: String = "Command:",
+    val pendingAttachImageInfo: com.s25cad.image.ImportedImageInfo? = null,
+    val pendingImageAttachRequest: com.s25cad.ui.controls.ImageAttachRequest? = null,
+    val relinkTargetImageId: ULong? = null,
+    val imagePickerRequestId: Int = 0,
 )
 
 class CadViewModel(application: Application) : AndroidViewModel(application) {
@@ -1060,6 +1064,10 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+            }
+
+            DraftingTool.IMAGE_PLACE -> {
+                handleImagePlaceTap(pt)
             }
 
             DraftingTool.LEADER -> {
@@ -2755,6 +2763,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             "d", "dimstyle", "ddim", "dimstyles" -> setDimStyleDialogOpen(true)
             "ma", "matchprop", "match" -> selectTool(DraftingTool.MATCH_PROPERTIES)
             "le", "leader", "mleader" -> selectTool(DraftingTool.LEADER)
+            "imageattach", "attach", "image", "im" -> requestAttachImage()
             "plot", "print", "pagesetup", "pdf" -> openPlotDialog()
             "whatsnew" -> openWhatsNewDialog()
             "esc", "cancel" -> cancelCommand()
@@ -3458,5 +3467,239 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         val ca = Point2D(a.outerLoop.map { it.x }.average(), a.outerLoop.map { it.y }.average())
         val cb = Point2D(b.outerLoop.map { it.x }.average(), b.outerLoop.map { it.y }.average())
         return hypot(ca.x - cb.x, ca.y - cb.y) < 1e-2
+    }
+
+    // ---- Raster Image Attach (IMAGEATTACH / IMAGE / ATTACH) ----
+
+    fun requestAttachImage() {
+        _uiState.update {
+            it.copy(
+                relinkTargetImageId = null,
+                imagePickerRequestId = it.imagePickerRequestId + 1,
+            )
+        }
+    }
+
+    fun requestRelinkImage(entityId: ULong) {
+        _uiState.update {
+            it.copy(
+                relinkTargetImageId = entityId,
+                imagePickerRequestId = it.imagePickerRequestId + 1,
+            )
+        }
+    }
+
+    fun defaultAttachImageWidth(): Double {
+        val b = getDisplayBounds()
+        return com.s25cad.image.CadImageMath.defaultAttachWidth(b.maxX - b.minX)
+    }
+
+    fun onImagePicked(info: com.s25cad.image.ImportedImageInfo) {
+        val relinkId = _uiState.value.relinkTargetImageId
+        if (relinkId != null) {
+            val props = _uiState.value.selectedProps?.takeIf { it.id == relinkId }
+                ?: runCatching { engine.getSelectedProperties()?.takeIf { it.id == relinkId } }.getOrNull()
+            if (props != null) {
+                updateRasterImageProperties(
+                    id = relinkId,
+                    insertion = props.p1,
+                    width = props.imageWidth ?: 10.0,
+                    height = props.imageHeight ?: 10.0,
+                    rotationRad = props.imageRotationRad ?: 0.0,
+                    fade = props.imageFade ?: 0f,
+                    showImage = props.imageShowImage ?: true,
+                    showBorder = props.imageShowBorder ?: true,
+                    drawOrder = props.imageDrawOrder ?: -10,
+                    imagePath = info.storedName,
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    relinkTargetImageId = null,
+                    statusMessage = "Relinked image: ${info.displayName}",
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(pendingAttachImageInfo = info) }
+    }
+
+    fun dismissImageAttachDialog() {
+        _uiState.update { it.copy(pendingAttachImageInfo = null) }
+    }
+
+    fun confirmImageAttach(req: com.s25cad.ui.controls.ImageAttachRequest) {
+        if (!req.specifyInsertionOnScreen && !req.specifyScaleOnScreen && !req.specifyRotationOnScreen) {
+            commitRasterImage(
+                req = req,
+                insertion = Point2D(req.insertionX, req.insertionY),
+                width = req.worldWidth,
+                height = req.worldHeight,
+                rotationRad = Math.toRadians(req.rotationDeg),
+            )
+            _uiState.update { it.copy(pendingAttachImageInfo = null, pendingImageAttachRequest = null) }
+            return
+        }
+        val initPts = if (!req.specifyInsertionOnScreen) {
+            listOf(Point2D(req.insertionX, req.insertionY))
+        } else {
+            emptyList()
+        }
+        val prompt = if (initPts.isEmpty()) {
+            "Tap insertion corner for ${req.imageInfo.displayName}"
+        } else if (req.specifyScaleOnScreen) {
+            "Tap opposite corner to set image width"
+        } else {
+            "Tap angle point to set image rotation"
+        }
+        _uiState.update {
+            it.copy(
+                pendingAttachImageInfo = null,
+                pendingImageAttachRequest = req,
+                command = ActiveCommandState(
+                    tool = DraftingTool.IMAGE_PLACE,
+                    points = initPts,
+                    statusPrompt = prompt,
+                ),
+            )
+        }
+    }
+
+    private fun handleImagePlaceTap(pt: Point2D) {
+        val req = _uiState.value.pendingImageAttachRequest ?: run {
+            cancelCommand()
+            return
+        }
+        val cmd = _uiState.value.command
+        val aspect = if (req.imageInfo.heightPx > 0) {
+            req.imageInfo.widthPx.toDouble() / req.imageInfo.heightPx.toDouble()
+        } else {
+            1.0
+        }
+        if (cmd.points.isEmpty()) {
+            if (!req.specifyScaleOnScreen && !req.specifyRotationOnScreen) {
+                commitRasterImage(
+                    req = req,
+                    insertion = pt,
+                    width = req.worldWidth,
+                    height = req.worldHeight,
+                    rotationRad = Math.toRadians(req.rotationDeg),
+                )
+                _uiState.update {
+                    it.copy(
+                        pendingImageAttachRequest = null,
+                        command = ActiveCommandState(tool = DraftingTool.SELECT, statusPrompt = DraftingTool.SELECT.shortHint),
+                    )
+                }
+            } else {
+                val nextPrompt = if (req.specifyScaleOnScreen) {
+                    "Tap opposite corner to set image size"
+                } else {
+                    "Tap angle point to set image rotation"
+                }
+                _uiState.update {
+                    it.copy(command = cmd.copy(points = listOf(pt), statusPrompt = nextPrompt))
+                }
+            }
+        } else {
+            val ins = cmd.points.first()
+            val dx = pt.x - ins.x
+            val dy = pt.y - ins.y
+            val dist = kotlin.math.hypot(dx, dy)
+            val width = if (req.specifyScaleOnScreen) {
+                kotlin.math.abs(dx).takeIf { it > 1e-4 } ?: dist.takeIf { it > 1e-4 } ?: req.worldWidth
+            } else {
+                req.worldWidth
+            }
+            val height = if (req.specifyScaleOnScreen) {
+                (width / aspect).coerceAtLeast(1e-4)
+            } else {
+                req.worldHeight
+            }
+            val rotRad = if (req.specifyRotationOnScreen && dist > 1e-4) {
+                kotlin.math.atan2(dy, dx)
+            } else {
+                Math.toRadians(req.rotationDeg)
+            }
+            val finalIns = if (req.specifyScaleOnScreen && !req.specifyRotationOnScreen) {
+                Point2D(minOf(ins.x, pt.x), minOf(ins.y, pt.y))
+            } else {
+                ins
+            }
+            commitRasterImage(req, finalIns, width, height, rotRad)
+            _uiState.update {
+                it.copy(
+                    pendingImageAttachRequest = null,
+                    command = ActiveCommandState(tool = DraftingTool.SELECT, statusPrompt = DraftingTool.SELECT.shortHint),
+                )
+            }
+        }
+    }
+
+    private fun commitRasterImage(
+        req: com.s25cad.ui.controls.ImageAttachRequest,
+        insertion: Point2D,
+        width: Double,
+        height: Double,
+        rotationRad: Double,
+    ) {
+        val prevLayer = _uiState.value.stats.activeLayerId
+        runEngineOp("Attached image: ${req.imageInfo.displayName}") {
+            if (req.layerId != prevLayer) {
+                runCatching { engine.setActiveLayer(req.layerId) }
+            }
+            try {
+                engine.addRasterImage(
+                    imagePath = req.imageInfo.storedName,
+                    insertion = insertion,
+                    width = width,
+                    height = height,
+                    rotationRad = rotationRad,
+                    widthPx = req.imageInfo.widthPx.toUInt(),
+                    heightPx = req.imageInfo.heightPx.toUInt(),
+                    fade = req.fade,
+                    showBorder = req.showBorder,
+                    drawOrder = req.drawOrder,
+                )
+            } finally {
+                if (req.layerId != prevLayer) {
+                    runCatching { engine.setActiveLayer(prevLayer) }
+                }
+            }
+        }
+    }
+
+    fun updateRasterImageProperties(
+        id: ULong,
+        insertion: Point2D,
+        width: Double,
+        height: Double,
+        rotationRad: Double,
+        fade: Float,
+        showImage: Boolean,
+        showBorder: Boolean,
+        drawOrder: Int,
+        imagePath: String,
+    ) {
+        runEngineOp("Updated image properties") {
+            engine.updateRasterImageProperties(
+                id = id,
+                insertion = insertion,
+                width = width,
+                height = height,
+                rotationRad = rotationRad,
+                fade = fade,
+                showImage = showImage,
+                showBorder = showBorder,
+                drawOrder = drawOrder,
+                imagePath = imagePath,
+            )
+        }
+    }
+
+    fun setEntityDrawOrder(ids: List<ULong>, drawOrder: Int) {
+        runEngineOp(if (drawOrder < 0) "Sent to Back" else "Brought to Front") {
+            engine.setEntityDrawOrder(ids, drawOrder)
+        }
     }
 }

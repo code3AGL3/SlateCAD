@@ -172,6 +172,25 @@ fun CadDraftingScreen(
         fontImportLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*"))
     }
 
+    // Single SAF OpenDocument launcher for Raster Image Attach & Relink
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val info = com.s25cad.image.CadImageManager.importImageFromUri(context, uri)
+            if (info != null) {
+                vm.onImagePicked(info)
+            } else {
+                Toast.makeText(context, "Could not read selected image", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    LaunchedEffect(state.imagePickerRequestId) {
+        if (state.imagePickerRequestId > 0) {
+            imagePickerLauncher.launch(arrayOf("image/*"))
+        }
+    }
+
     var pendingPlotSetup by remember { mutableStateOf<PageSetup?>(null) }
 
     val sharePdf: (Uri) -> Unit = { pdfUri ->
@@ -252,6 +271,7 @@ fun CadDraftingScreen(
             state.radialMenuCenter != null -> vm.dismissRadialMenu()
             state.numericDialogMode != null -> vm.dismissNumericDialog()
             state.showTextPromptAt != null -> vm.dismissTextPrompt()
+            state.pendingAttachImageInfo != null -> vm.dismissImageAttachDialog()
             state.showLeaderDialog -> vm.dismissLeaderDialog()
             state.isHatchPreviewMode -> vm.returnFromHatchPreview()
             state.showHatchDialog -> vm.cancelHatch()
@@ -322,6 +342,7 @@ fun CadDraftingScreen(
                     onToggleOsnap = vm::toggleOsnap,
                     onSelectTool = vm::selectTool,
                     onOpenBlockDialog = vm::openBlockDialog,
+                    onAttachImage = vm::requestAttachImage,
                     onOpenLayers = { vm.setLayersSheetOpen(true) },
                     onOpenTextStyles = { vm.setTextStyleDialogOpen(true) },
                     onOpenDimStyles = { vm.setDimStyleDialogOpen(true) },
@@ -579,6 +600,8 @@ fun CadDraftingScreen(
             onUpdateHatch = vm::updateHatchProperties,
             onUpdateBlock = vm::updateBlockReference,
             onUpdateLeader = vm::updateLeaderProperties,
+            onUpdateRasterImage = vm::updateRasterImageProperties,
+            onRelinkImage = vm::requestRelinkImage,
             onImportFont = importFontAction,
             onExplode = vm::explodeEntityById,
             onErase = vm::eraseSelectedEntity,
@@ -733,6 +756,19 @@ fun CadDraftingScreen(
             onImportFont = importFontAction,
             onConfirm = vm::submitLeader,
             onDismiss = vm::dismissLeaderDialog,
+        )
+    }
+
+    // AutoCAD-style Raster Image Attach dialog (IMAGEATTACH / IMAGE / ATTACH)
+    val attachInfo = state.pendingAttachImageInfo
+    if (attachInfo != null) {
+        com.s25cad.ui.controls.ImageAttachDialog(
+            imageInfo = attachInfo,
+            defaultWorldWidth = vm.defaultAttachImageWidth(),
+            layers = state.layers,
+            activeLayerId = state.stats.activeLayerId,
+            onAttach = vm::confirmImageAttach,
+            onDismiss = vm::dismissImageAttachDialog,
         )
     }
 

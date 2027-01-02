@@ -15,7 +15,7 @@ pub mod types;
 pub mod undo;
 
 pub use block::{BlockCreateMode, BlockDefinition, BlockSummary};
-pub use document::{AngularDimPreview, CadDocument2D, DocumentStats, RenderBuffer, TextPrimitive};
+pub use document::{AngularDimPreview, CadDocument2D, DocumentStats, RenderBuffer, RenderImage, TextPrimitive};
 pub use entity::{
     AngularDimData, CachedDimSegment, CachedDimText, DimensionBlockCache, Entity2D,
     EntityGeometry, EntityId, EntityProperties,

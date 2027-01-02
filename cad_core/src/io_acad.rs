@@ -1746,6 +1746,68 @@ fn convert_basic_entity<'a>(
                 },
             ))
         }
+        EntityType::RasterImage(ri) => {
+            let path = if !ri.file_path.trim().is_empty() {
+                ri.file_path.trim().to_string()
+            } else if let Some(dh) = ri.definition_handle {
+                match doc.objects.get(&dh) {
+                    Some(acadrust::objects::ObjectType::ImageDefinition(def)) => {
+                        def.file_name.trim().to_string()
+                    }
+                    _ => String::new(),
+                }
+            } else {
+                String::new()
+            };
+            let w_px_f = ri.size.x.max(1.0);
+            let h_px_f = ri.size.y.max(1.0);
+            let ins = xf.apply_pt(ri.insertion_point.x, ri.insertion_point.y);
+            let br_raw = Point2D::new(
+                ri.insertion_point.x + ri.u_vector.x * w_px_f,
+                ri.insertion_point.y + ri.u_vector.y * w_px_f,
+            );
+            let tl_raw = Point2D::new(
+                ri.insertion_point.x + ri.v_vector.x * h_px_f,
+                ri.insertion_point.y + ri.v_vector.y * h_px_f,
+            );
+            let br = xf.apply_pt(br_raw.x, br_raw.y);
+            let tl = xf.apply_pt(tl_raw.x, tl_raw.y);
+            let u_vec = br.sub(ins);
+            let v_vec = tl.sub(ins);
+            if !ins.is_finite() || !u_vec.is_finite() || !v_vec.is_finite()
+                || u_vec.len() <= geometry::EPS || v_vec.len() <= geometry::EPS
+            {
+                return None;
+            }
+            let (layer, col, lw, lt) = resolve_style(
+                ri.common.layer.as_str(),
+                ri.common.color,
+                ri.common.line_weight,
+                ri.common.linetype.as_str(),
+            );
+            let fade = (ri.fade.min(90) as f32) / 100.0;
+            let show_image = ri
+                .flags
+                .contains(acadrust::entities::ImageDisplayFlags::SHOW_IMAGE);
+            Some((
+                layer,
+                col,
+                lw,
+                lt,
+                EntityGeometry::RasterImage {
+                    image_path: path,
+                    insertion: ins,
+                    u_vec,
+                    v_vec,
+                    width_px: w_px_f.round().max(1.0) as u32,
+                    height_px: h_px_f.round().max(1.0) as u32,
+                    fade,
+                    show_image,
+                    show_border: true,
+                    draw_order: -10,
+                },
+            ))
+        }
         EntityType::Insert(ins) => {
             if ins.block_name.trim().is_empty() || ins.block_name.starts_with('*') {
                 return None;
@@ -2302,6 +2364,82 @@ pub fn write_cad_file(
                 continue;
             }
         }
+        if let EntityGeometry::RasterImage {
+            image_path,
+            insertion,
+            u_vec,
+            v_vec,
+            width_px,
+            height_px,
+            fade,
+            show_image,
+            ..
+        } = &e.geometry
+        {
+            let w_px = (*width_px).max(1);
+            let h_px = (*height_px).max(1);
+            let def_h = doc.allocate_handle();
+            let reactor_h = doc.allocate_handle();
+            let mut img_def = acadrust::objects::ImageDefinition::with_dimensions(
+                image_path.clone(),
+                w_px,
+                h_px,
+            );
+            img_def.handle = def_h;
+            img_def.is_loaded = true;
+            img_def.pixel_size = (
+                (u_vec.len() / w_px as f64).max(1e-6),
+                (v_vec.len() / h_px as f64).max(1e-6),
+            );
+            img_def.reactors.push(reactor_h);
+            let mut ri = acadrust::entities::RasterImage::new(
+                image_path,
+                Vector3::new(insertion.x, insertion.y, 0.0),
+                w_px as f64,
+                h_px as f64,
+            );
+            ri.u_vector = Vector3::new(u_vec.x / w_px as f64, u_vec.y / w_px as f64, 0.0);
+            ri.v_vector = Vector3::new(v_vec.x / h_px as f64, v_vec.y / h_px as f64, 0.0);
+            ri.fade = (fade * 100.0).round().clamp(0.0, 90.0) as u8;
+            ri.flags = if *show_image {
+                acadrust::entities::ImageDisplayFlags::SHOW_IMAGE
+                    | acadrust::entities::ImageDisplayFlags::SHOW_NOT_ALIGNED
+            } else {
+                acadrust::entities::ImageDisplayFlags::SHOW_NOT_ALIGNED
+            };
+            ri.definition_handle = Some(def_h);
+            ri.definition_reactor_handle = Some(reactor_h);
+            ri.file_path = image_path.clone();
+            if let Some(name) = layer_id_to_name.get(&e.layer_id) {
+                ri.common.layer = name.clone();
+            }
+            if let Some(col) = e.color_override {
+                ri.common.color = argb_to_acad_color(col);
+            }
+            if let Some(lw) = e.lineweight_override {
+                ri.common.line_weight = mm_to_acad_lw(lw);
+            }
+            if let Some(lt) = e.linetype_override {
+                ri.common.linetype = lt.as_acad_name().to_string();
+            }
+            let img_h = doc.add_entity(EntityType::RasterImage(ri)).map_err(|err| CadError::Format {
+                reason: format!("Failed to add RasterImage to CAD document: {err}"),
+            })?;
+            let reactor = acadrust::objects::ImageDefinitionReactor {
+                handle: reactor_h,
+                owner: def_h,
+                image_handle: img_h,
+            };
+            doc.objects.insert(
+                def_h,
+                acadrust::objects::ObjectType::ImageDefinition(img_def),
+            );
+            doc.objects.insert(
+                reactor_h,
+                acadrust::objects::ObjectType::ImageDefinitionReactor(reactor),
+            );
+            continue;
+        }
         let acad_ent = entity_to_acad(e, &layer_id_to_name);
         doc.add_entity(acad_ent).map_err(|err| CadError::Format {
             reason: format!("Failed to add entity to CAD document: {err}"),
@@ -2653,6 +2791,36 @@ fn entity_to_acad(e: &Entity2D, layer_id_to_name: &HashMap<u32, String>) -> Enti
             ld.vertices = points.iter().map(|p| Vector3::new(p.x, p.y, 0.0)).collect();
             apply_common(&mut ld.common, e);
             EntityType::Leader(ld)
+        }
+        EntityGeometry::RasterImage {
+            image_path,
+            insertion,
+            u_vec,
+            v_vec,
+            width_px,
+            height_px,
+            fade,
+            show_image,
+            ..
+        } => {
+            let w_px = (*width_px).max(1) as f64;
+            let h_px = (*height_px).max(1) as f64;
+            let mut ri = acadrust::entities::RasterImage::new(
+                image_path,
+                Vector3::new(insertion.x, insertion.y, 0.0),
+                w_px,
+                h_px,
+            );
+            ri.u_vector = Vector3::new(u_vec.x / w_px, u_vec.y / w_px, 0.0);
+            ri.v_vector = Vector3::new(v_vec.x / h_px, v_vec.y / h_px, 0.0);
+            ri.fade = (fade * 100.0).round().clamp(0.0, 90.0) as u8;
+            ri.flags = if *show_image {
+                acadrust::entities::ImageDisplayFlags::SHOW_IMAGE
+            } else {
+                acadrust::entities::ImageDisplayFlags::NONE
+            };
+            apply_common(&mut ri.common, e);
+            EntityType::RasterImage(ri)
         }
     }
 }

@@ -759,6 +759,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_polyline(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_add_raster_image(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_rectangle(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_add_spline(
@@ -897,6 +899,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_entity_dim_style(
     ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_set_entity_draw_order(
+    ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_entity_text_props(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_set_entity_text_style(
@@ -932,6 +936,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_cad_core_checksum_method_cadengine_update_layer_by_name(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_update_leader_properties(
+    ): Int
+    external fun uniffi_cad_core_checksum_method_cadengine_update_raster_image_properties(
     ): Int
     external fun uniffi_cad_core_checksum_method_cadengine_update_selected_style(
     ): Int
@@ -995,6 +1001,8 @@ internal object UniffiLib {
     external fun uniffi_cad_core_fn_method_cadengine_add_point(`ptr`: Long,`position`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_polyline(`ptr`: Long,`points`: RustBuffer.ByValue,`closed`: Byte,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_cad_core_fn_method_cadengine_add_raster_image(`ptr`: Long,`imagePath`: RustBuffer.ByValue,`insertion`: RustBuffer.ByValue,`width`: Double,`height`: Double,`rotationRad`: Double,`widthPx`: Int,`heightPx`: Int,`fade`: Float,`showBorder`: Byte,`drawOrder`: Int,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_cad_core_fn_method_cadengine_add_rectangle(`ptr`: Long,`p1`: RustBuffer.ByValue,`p2`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
@@ -1134,6 +1142,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_entity_dim_style(`ptr`: Long,`entityId`: Long,`styleName`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_set_entity_draw_order(`ptr`: Long,`ids`: RustBuffer.ByValue,`drawOrder`: Int,uniffi_out_err: Pointer, 
+    ): Int
     external fun uniffi_cad_core_fn_method_cadengine_set_entity_text_props(`ptr`: Long,`entityId`: Long,`fontName`: RustBuffer.ByValue,`isBold`: RustBuffer.ByValue,`isItalic`: RustBuffer.ByValue,`widthFactor`: Double,`obliqueAngleDeg`: Double,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_cad_core_fn_method_cadengine_set_entity_text_style(`ptr`: Long,`entityId`: Long,`styleName`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1170,6 +1180,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_cad_core_fn_method_cadengine_update_leader_properties(`ptr`: Long,`id`: Long,`text`: RustBuffer.ByValue,`textHeight`: Double,`arrowType`: RustBuffer.ByValue,`arrowSize`: Double,`landingLength`: Double,`fontName`: RustBuffer.ByValue,`isBold`: RustBuffer.ByValue,`isItalic`: RustBuffer.ByValue,`textPlacement`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_cad_core_fn_method_cadengine_update_raster_image_properties(`ptr`: Long,`id`: Long,`insertion`: RustBuffer.ByValue,`width`: Double,`height`: Double,`rotationRad`: Double,`fade`: Float,`showImage`: Byte,`showBorder`: Byte,`drawOrder`: Int,`imagePath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_cad_core_fn_method_cadengine_update_selected_style(`ptr`: Long,`layerId`: RustBuffer.ByValue,`setColor`: Byte,`colorOverride`: RustBuffer.ByValue,`setLineweight`: Byte,`lineweightOverride`: RustBuffer.ByValue,`setLinetype`: Byte,`linetypeOverride`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Int
     external fun uniffi_cad_core_fn_method_cadengine_upsert_dim_style(`ptr`: Long,`style`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1334,6 +1346,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_polyline() and 0xFFFF) != 14237) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_add_raster_image() and 0xFFFF) != 65432) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_add_rectangle() and 0xFFFF) != 5157) {
@@ -1543,6 +1558,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_cad_core_checksum_method_cadengine_set_entity_dim_style() and 0xFFFF) != 63841) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_set_entity_draw_order() and 0xFFFF) != 9085) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_set_entity_text_props() and 0xFFFF) != 8816) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1595,6 +1613,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_update_leader_properties() and 0xFFFF) != 12955) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_cad_core_checksum_method_cadengine_update_raster_image_properties() and 0xFFFF) != 5069) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_cad_core_checksum_method_cadengine_update_selected_style() and 0xFFFF) != 57613) {
@@ -1816,6 +1837,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -2114,6 +2158,8 @@ public interface CadEngineInterface {
     
     fun `addPolyline`(`points`: List<Point2D>, `closed`: kotlin.Boolean): kotlin.ULong
     
+    fun `addRasterImage`(`imagePath`: kotlin.String, `insertion`: Point2D, `width`: kotlin.Double, `height`: kotlin.Double, `rotationRad`: kotlin.Double, `widthPx`: kotlin.UInt, `heightPx`: kotlin.UInt, `fade`: kotlin.Float, `showBorder`: kotlin.Boolean, `drawOrder`: kotlin.Int): kotlin.ULong
+    
     fun `addRectangle`(`p1`: Point2D, `p2`: Point2D): kotlin.ULong
     
     fun `addSpline`(`fitPoints`: List<Point2D>, `closed`: kotlin.Boolean): kotlin.ULong
@@ -2252,6 +2298,8 @@ public interface CadEngineInterface {
     
     fun `setEntityDimStyle`(`entityId`: kotlin.ULong, `styleName`: kotlin.String)
     
+    fun `setEntityDrawOrder`(`ids`: List<kotlin.ULong>, `drawOrder`: kotlin.Int): kotlin.UInt
+    
     fun `setEntityTextProps`(`entityId`: kotlin.ULong, `fontName`: kotlin.String?, `isBold`: kotlin.Boolean?, `isItalic`: kotlin.Boolean?, `widthFactor`: kotlin.Double, `obliqueAngleDeg`: kotlin.Double)
     
     fun `setEntityTextStyle`(`entityId`: kotlin.ULong, `styleName`: kotlin.String)
@@ -2287,6 +2335,8 @@ public interface CadEngineInterface {
     fun `updateLayerByName`(`oldName`: kotlin.String, `newName`: kotlin.String, `colorArgb`: kotlin.UInt, `lineweightMm`: kotlin.Float, `linetype`: LineTypeKind, `visible`: kotlin.Boolean, `locked`: kotlin.Boolean, `textFont`: kotlin.String, `textBold`: kotlin.Boolean, `textItalic`: kotlin.Boolean, `textHeight`: kotlin.Double): Layer
     
     fun `updateLeaderProperties`(`id`: kotlin.ULong, `text`: kotlin.String, `textHeight`: kotlin.Double, `arrowType`: DimArrowType, `arrowSize`: kotlin.Double, `landingLength`: kotlin.Double, `fontName`: kotlin.String?, `isBold`: kotlin.Boolean?, `isItalic`: kotlin.Boolean?, `textPlacement`: LeaderTextPlacement)
+    
+    fun `updateRasterImageProperties`(`id`: kotlin.ULong, `insertion`: Point2D, `width`: kotlin.Double, `height`: kotlin.Double, `rotationRad`: kotlin.Double, `fade`: kotlin.Float, `showImage`: kotlin.Boolean, `showBorder`: kotlin.Boolean, `drawOrder`: kotlin.Int, `imagePath`: kotlin.String): kotlin.Boolean
     
     fun `updateSelectedStyle`(`layerId`: kotlin.UInt?, `setColor`: kotlin.Boolean, `colorOverride`: kotlin.UInt?, `setLineweight`: kotlin.Boolean, `lineweightOverride`: kotlin.Float?, `setLinetype`: kotlin.Boolean, `linetypeOverride`: LineTypeKind?): kotlin.UInt
     
@@ -2650,6 +2700,30 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
         
         FfiConverterSequenceTypePoint2D.lower(`points`),
         FfiConverterBoolean.lower(`closed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CadException::class)override fun `addRasterImage`(`imagePath`: kotlin.String, `insertion`: Point2D, `width`: kotlin.Double, `height`: kotlin.Double, `rotationRad`: kotlin.Double, `widthPx`: kotlin.UInt, `heightPx`: kotlin.UInt, `fade`: kotlin.Float, `showBorder`: kotlin.Boolean, `drawOrder`: kotlin.Int): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_add_raster_image(
+        it,
+        
+        FfiConverterString.lower(`imagePath`),
+        FfiConverterTypePoint2D.lower(`insertion`),
+        FfiConverterDouble.lower(`width`),
+        FfiConverterDouble.lower(`height`),
+        FfiConverterDouble.lower(`rotationRad`),
+        FfiConverterUInt.lower(`widthPx`),
+        FfiConverterUInt.lower(`heightPx`),
+        FfiConverterFloat.lower(`fade`),
+        FfiConverterBoolean.lower(`showBorder`),
+        FfiConverterInt.lower(`drawOrder`),_status)
 }
     }
     )
@@ -3723,6 +3797,22 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
     
 
     
+    @Throws(CadException::class)override fun `setEntityDrawOrder`(`ids`: List<kotlin.ULong>, `drawOrder`: kotlin.Int): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_set_entity_draw_order(
+        it,
+        
+        FfiConverterSequenceULong.lower(`ids`),
+        FfiConverterInt.lower(`drawOrder`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CadException::class)override fun `setEntityTextProps`(`entityId`: kotlin.ULong, `fontName`: kotlin.String?, `isBold`: kotlin.Boolean?, `isItalic`: kotlin.Boolean?, `widthFactor`: kotlin.Double, `obliqueAngleDeg`: kotlin.Double)
         = 
     callWithHandle {
@@ -4018,6 +4108,30 @@ open class CadEngine: Disposable, AutoCloseable, CadEngineInterface
 }
     }
     
+    
+
+    
+    @Throws(CadException::class)override fun `updateRasterImageProperties`(`id`: kotlin.ULong, `insertion`: Point2D, `width`: kotlin.Double, `height`: kotlin.Double, `rotationRad`: kotlin.Double, `fade`: kotlin.Float, `showImage`: kotlin.Boolean, `showBorder`: kotlin.Boolean, `drawOrder`: kotlin.Int, `imagePath`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CadException) { _status ->
+    UniffiLib.uniffi_cad_core_fn_method_cadengine_update_raster_image_properties(
+        it,
+        
+        FfiConverterULong.lower(`id`),
+        FfiConverterTypePoint2D.lower(`insertion`),
+        FfiConverterDouble.lower(`width`),
+        FfiConverterDouble.lower(`height`),
+        FfiConverterDouble.lower(`rotationRad`),
+        FfiConverterFloat.lower(`fade`),
+        FfiConverterBoolean.lower(`showImage`),
+        FfiConverterBoolean.lower(`showBorder`),
+        FfiConverterInt.lower(`drawOrder`),
+        FfiConverterString.lower(`imagePath`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -4768,6 +4882,26 @@ data class EntityProperties (
     , 
     val `dimTextAlignedOverride`: kotlin.Boolean?
     , 
+    val `imagePath`: kotlin.String?
+    , 
+    val `imageWidth`: kotlin.Double?
+    , 
+    val `imageHeight`: kotlin.Double?
+    , 
+    val `imageRotationRad`: kotlin.Double?
+    , 
+    val `imageWidthPx`: kotlin.UInt?
+    , 
+    val `imageHeightPx`: kotlin.UInt?
+    , 
+    val `imageFade`: kotlin.Float?
+    , 
+    val `imageShowImage`: kotlin.Boolean?
+    , 
+    val `imageShowBorder`: kotlin.Boolean?
+    , 
+    val `imageDrawOrder`: kotlin.Int?
+    , 
     val `grips`: List<Point2D>
     
 ){
@@ -4819,6 +4953,16 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterOptionalTypeLeaderTextPlacement.read(buf),
             FfiConverterOptionalTypeDimTextVertical.read(buf),
             FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalDouble.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+            FfiConverterOptionalFloat.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalInt.read(buf),
             FfiConverterSequenceTypePoint2D.read(buf),
         )
     }
@@ -4858,6 +5002,16 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterOptionalTypeLeaderTextPlacement.allocationSize(value.`leaderTextPlacement`) +
             FfiConverterOptionalTypeDimTextVertical.allocationSize(value.`dimTextPlacementVOverride`) +
             FfiConverterOptionalBoolean.allocationSize(value.`dimTextAlignedOverride`) +
+            FfiConverterOptionalString.allocationSize(value.`imagePath`) +
+            FfiConverterOptionalDouble.allocationSize(value.`imageWidth`) +
+            FfiConverterOptionalDouble.allocationSize(value.`imageHeight`) +
+            FfiConverterOptionalDouble.allocationSize(value.`imageRotationRad`) +
+            FfiConverterOptionalUInt.allocationSize(value.`imageWidthPx`) +
+            FfiConverterOptionalUInt.allocationSize(value.`imageHeightPx`) +
+            FfiConverterOptionalFloat.allocationSize(value.`imageFade`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`imageShowImage`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`imageShowBorder`) +
+            FfiConverterOptionalInt.allocationSize(value.`imageDrawOrder`) +
             FfiConverterSequenceTypePoint2D.allocationSize(value.`grips`)
     )
 
@@ -4896,6 +5050,16 @@ public object FfiConverterTypeEntityProperties: FfiConverterRustBuffer<EntityPro
             FfiConverterOptionalTypeLeaderTextPlacement.write(value.`leaderTextPlacement`, buf)
             FfiConverterOptionalTypeDimTextVertical.write(value.`dimTextPlacementVOverride`, buf)
             FfiConverterOptionalBoolean.write(value.`dimTextAlignedOverride`, buf)
+            FfiConverterOptionalString.write(value.`imagePath`, buf)
+            FfiConverterOptionalDouble.write(value.`imageWidth`, buf)
+            FfiConverterOptionalDouble.write(value.`imageHeight`, buf)
+            FfiConverterOptionalDouble.write(value.`imageRotationRad`, buf)
+            FfiConverterOptionalUInt.write(value.`imageWidthPx`, buf)
+            FfiConverterOptionalUInt.write(value.`imageHeightPx`, buf)
+            FfiConverterOptionalFloat.write(value.`imageFade`, buf)
+            FfiConverterOptionalBoolean.write(value.`imageShowImage`, buf)
+            FfiConverterOptionalBoolean.write(value.`imageShowBorder`, buf)
+            FfiConverterOptionalInt.write(value.`imageDrawOrder`, buf)
             FfiConverterSequenceTypePoint2D.write(value.`grips`, buf)
     }
 }
@@ -5491,6 +5655,11 @@ data class RenderBuffer (
     val `texts`: List<TextPrimitive>
     , 
     /**
+     * Culled raster image underlays (`draw_order < 0`) and overlays (`draw_order >= 0`), sorted ascending by `(draw_order, id)`.
+     */
+    val `images`: List<RenderImage>
+    , 
+    /**
      * Control grip points for currently selected entities (`[x, y, x, y, ...]`).
      */
     val `selectedGrips`: List<kotlin.Float>
@@ -5532,6 +5701,7 @@ public object FfiConverterTypeRenderBuffer: FfiConverterRustBuffer<RenderBuffer>
             FfiConverterByteArray.read(buf),
             FfiConverterSequenceTypeFilledPolygon.read(buf),
             FfiConverterSequenceTypeTextPrimitive.read(buf),
+            FfiConverterSequenceTypeRenderImage.read(buf),
             FfiConverterSequenceFloat.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
@@ -5551,6 +5721,7 @@ public object FfiConverterTypeRenderBuffer: FfiConverterRustBuffer<RenderBuffer>
             FfiConverterByteArray.allocationSize(value.`pointSelected`) +
             FfiConverterSequenceTypeFilledPolygon.allocationSize(value.`filledPolygons`) +
             FfiConverterSequenceTypeTextPrimitive.allocationSize(value.`texts`) +
+            FfiConverterSequenceTypeRenderImage.allocationSize(value.`images`) +
             FfiConverterSequenceFloat.allocationSize(value.`selectedGrips`) +
             FfiConverterUInt.allocationSize(value.`totalEntities`) +
             FfiConverterUInt.allocationSize(value.`visibleEntities`)
@@ -5569,9 +5740,111 @@ public object FfiConverterTypeRenderBuffer: FfiConverterRustBuffer<RenderBuffer>
             FfiConverterByteArray.write(value.`pointSelected`, buf)
             FfiConverterSequenceTypeFilledPolygon.write(value.`filledPolygons`, buf)
             FfiConverterSequenceTypeTextPrimitive.write(value.`texts`, buf)
+            FfiConverterSequenceTypeRenderImage.write(value.`images`, buf)
             FfiConverterSequenceFloat.write(value.`selectedGrips`, buf)
             FfiConverterUInt.write(value.`totalEntities`, buf)
             FfiConverterUInt.write(value.`visibleEntities`, buf)
+    }
+}
+
+
+
+/**
+ * Attached raster image underlay/overlay primitive sent across UniFFI.
+ */
+data class RenderImage (
+    val `id`: kotlin.ULong
+    , 
+    val `imagePath`: kotlin.String
+    , 
+    val `insertion`: Point2D
+    , 
+    val `uVec`: Point2D
+    , 
+    val `vVec`: Point2D
+    , 
+    val `widthPx`: kotlin.UInt
+    , 
+    val `heightPx`: kotlin.UInt
+    , 
+    val `fade`: kotlin.Float
+    , 
+    val `showImage`: kotlin.Boolean
+    , 
+    val `showBorder`: kotlin.Boolean
+    , 
+    val `drawOrder`: kotlin.Int
+    , 
+    val `isSelected`: kotlin.Boolean
+    , 
+    val `isLocked`: kotlin.Boolean
+    , 
+    val `frameColorArgb`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRenderImage: FfiConverterRustBuffer<RenderImage> {
+    override fun read(buf: ByteBuffer): RenderImage {
+        return RenderImage(
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterTypePoint2D.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RenderImage) = (
+            FfiConverterULong.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`imagePath`) +
+            FfiConverterTypePoint2D.allocationSize(value.`insertion`) +
+            FfiConverterTypePoint2D.allocationSize(value.`uVec`) +
+            FfiConverterTypePoint2D.allocationSize(value.`vVec`) +
+            FfiConverterUInt.allocationSize(value.`widthPx`) +
+            FfiConverterUInt.allocationSize(value.`heightPx`) +
+            FfiConverterFloat.allocationSize(value.`fade`) +
+            FfiConverterBoolean.allocationSize(value.`showImage`) +
+            FfiConverterBoolean.allocationSize(value.`showBorder`) +
+            FfiConverterInt.allocationSize(value.`drawOrder`) +
+            FfiConverterBoolean.allocationSize(value.`isSelected`) +
+            FfiConverterBoolean.allocationSize(value.`isLocked`) +
+            FfiConverterUInt.allocationSize(value.`frameColorArgb`)
+    )
+
+    override fun write(value: RenderImage, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`id`, buf)
+            FfiConverterString.write(value.`imagePath`, buf)
+            FfiConverterTypePoint2D.write(value.`insertion`, buf)
+            FfiConverterTypePoint2D.write(value.`uVec`, buf)
+            FfiConverterTypePoint2D.write(value.`vVec`, buf)
+            FfiConverterUInt.write(value.`widthPx`, buf)
+            FfiConverterUInt.write(value.`heightPx`, buf)
+            FfiConverterFloat.write(value.`fade`, buf)
+            FfiConverterBoolean.write(value.`showImage`, buf)
+            FfiConverterBoolean.write(value.`showBorder`, buf)
+            FfiConverterInt.write(value.`drawOrder`, buf)
+            FfiConverterBoolean.write(value.`isSelected`, buf)
+            FfiConverterBoolean.write(value.`isLocked`, buf)
+            FfiConverterUInt.write(value.`frameColorArgb`, buf)
     }
 }
 
@@ -6519,6 +6792,38 @@ public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalInt: FfiConverterRustBuffer<kotlin.Int?> {
+    override fun read(buf: ByteBuffer): kotlin.Int? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Int?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Int?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
     override fun read(buf: ByteBuffer): kotlin.ULong? {
         if (buf.get().toInt() == 0) {
@@ -7357,6 +7662,34 @@ public object FfiConverterSequenceTypePoint2D: FfiConverterRustBuffer<List<Point
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePoint2D.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRenderImage: FfiConverterRustBuffer<List<RenderImage>> {
+    override fun read(buf: ByteBuffer): List<RenderImage> {
+        val len = buf.getInt()
+        return List<RenderImage>(len) {
+            FfiConverterTypeRenderImage.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<RenderImage>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRenderImage.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<RenderImage>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRenderImage.write(it, buf)
         }
     }
 }

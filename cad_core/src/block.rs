@@ -312,6 +312,34 @@ pub fn transform_block_child(
                 text_v_align_override: *text_v_align_override,
             }
         }
+        EntityGeometry::RasterImage {
+            image_path,
+            insertion,
+            u_vec,
+            v_vec,
+            width_px,
+            height_px,
+            fade,
+            show_image,
+            show_border,
+            draw_order,
+        } => {
+            let new_ins = pt(*insertion);
+            let new_br = pt(insertion.add(u_vec.x, u_vec.y));
+            let new_tl = pt(insertion.add(v_vec.x, v_vec.y));
+            EntityGeometry::RasterImage {
+                image_path: image_path.clone(),
+                insertion: new_ins,
+                u_vec: new_br.sub(new_ins),
+                v_vec: new_tl.sub(new_ins),
+                width_px: *width_px,
+                height_px: *height_px,
+                fade: *fade,
+                show_image: *show_image,
+                show_border: *show_border,
+                draw_order: *draw_order,
+            }
+        }
     };
     out
 }

@@ -216,6 +216,25 @@ pub struct TextPrimitive {
     pub oblique_angle_deg: f32,
 }
 
+/// Attached raster image underlay/overlay primitive sent across UniFFI.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RenderImage {
+    pub id: u64,
+    pub image_path: String,
+    pub insertion: Point2D,
+    pub u_vec: Point2D,
+    pub v_vec: Point2D,
+    pub width_px: u32,
+    pub height_px: u32,
+    pub fade: f32,
+    pub show_image: bool,
+    pub show_border: bool,
+    pub draw_order: i32,
+    pub is_selected: bool,
+    pub is_locked: bool,
+    pub frame_color_argb: u32,
+}
+
 /// Lightweight, viewport-culled primitive buffer sent across UniFFI for 120Hz rendering.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct RenderBuffer {
@@ -244,6 +263,8 @@ pub struct RenderBuffer {
     pub filled_polygons: Vec<FilledPolygon>,
     /// Culled text and dimension-value labels.
     pub texts: Vec<TextPrimitive>,
+    /// Culled raster image underlays (`draw_order < 0`) and overlays (`draw_order >= 0`), sorted ascending by `(draw_order, id)`.
+    pub images: Vec<RenderImage>,
     /// Control grip points for currently selected entities (`[x, y, x, y, ...]`).
     pub selected_grips: Vec<f32>,
     /// Total entity count in document (for HUD/status).
@@ -1745,6 +1766,128 @@ impl CadDocument2D {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_raster_image(
+        &mut self,
+        image_path: String,
+        insertion: Point2D,
+        width: f64,
+        height: f64,
+        rotation_rad: f64,
+        width_px: u32,
+        height_px: u32,
+        fade: f32,
+        show_border: bool,
+        draw_order: i32,
+    ) -> Result<EntityId, CadError> {
+        let w = width.abs().max(1e-4);
+        let h = height.abs().max(1e-4);
+        let cos_r = rotation_rad.cos();
+        let sin_r = rotation_rad.sin();
+        let u_vec = Point2D::new(w * cos_r, w * sin_r);
+        let v_vec = Point2D::new(-h * sin_r, h * cos_r);
+        self.add_entity_geom(EntityGeometry::RasterImage {
+            image_path,
+            insertion,
+            u_vec,
+            v_vec,
+            width_px: width_px.max(1),
+            height_px: height_px.max(1),
+            fade: fade.clamp(0.0, 0.9),
+            show_image: true,
+            show_border,
+            draw_order,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_raster_image_properties(
+        &mut self,
+        id: EntityId,
+        insertion: Point2D,
+        width: f64,
+        height: f64,
+        rotation_rad: f64,
+        fade: f32,
+        show_image: bool,
+        show_border: bool,
+        draw_order: i32,
+        image_path: String,
+    ) -> Result<bool, CadError> {
+        let Some(before) = self.entities.get(&id).cloned() else {
+            return Ok(false);
+        };
+        self.ensure_entity_editable(id)?;
+        let mut after = before.clone();
+        match &mut after.geometry {
+            EntityGeometry::RasterImage {
+                image_path: ip,
+                insertion: ins,
+                u_vec,
+                v_vec,
+                fade: f,
+                show_image: si,
+                show_border: sb,
+                draw_order: dord,
+                ..
+            } => {
+                let w = width.abs().max(1e-4);
+                let h = height.abs().max(1e-4);
+                let cos_r = rotation_rad.cos();
+                let sin_r = rotation_rad.sin();
+                *ins = insertion;
+                *u_vec = Point2D::new(w * cos_r, w * sin_r);
+                *v_vec = Point2D::new(-h * sin_r, h * cos_r);
+                *f = fade.clamp(0.0, 0.9);
+                *si = show_image;
+                *sb = show_border;
+                *dord = draw_order;
+                if !image_path.trim().is_empty() {
+                    *ip = image_path;
+                }
+            }
+            _ => return Ok(false),
+        }
+        self.insert_entity_raw(after.clone());
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![before],
+            after: vec![after],
+        });
+        self.dirty = true;
+        Ok(true)
+    }
+
+    pub fn set_entity_draw_order(&mut self, ids: &[EntityId], draw_order: i32) -> Result<u32, CadError> {
+        let mut before_list = Vec::new();
+        let mut after_list = Vec::new();
+        for &id in ids {
+            let Some(before) = self.entities.get(&id).cloned() else {
+                continue;
+            };
+            if self.layers.get(&before.layer_id).is_some_and(|l| l.locked) {
+                continue;
+            }
+            let mut after = before.clone();
+            if let EntityGeometry::RasterImage { draw_order: dord, .. } = &mut after.geometry {
+                if *dord != draw_order {
+                    *dord = draw_order;
+                    self.insert_entity_raw(after.clone());
+                    before_list.push(before);
+                    after_list.push(after);
+                }
+            }
+        }
+        let count = after_list.len() as u32;
+        if count > 0 {
+            self.undo_stack.push(UndoCommand::ReplaceEntities {
+                before: before_list,
+                after: after_list,
+            });
+            self.dirty = true;
+        }
+        Ok(count)
+    }
+
     /// Generate a lightweight RenderBuffer preview for an uncommitted Leader.
     #[allow(clippy::too_many_arguments)]
     pub fn preview_leader(
@@ -1897,6 +2040,7 @@ impl CadDocument2D {
             point_selected: Vec::new(),
             filled_polygons,
             texts,
+            images: Vec::new(),
             selected_grips: Vec::new(),
             visible_entities: 0,
             total_entities: 0,
@@ -2551,6 +2695,15 @@ impl CadDocument2D {
                 }
                 false
             }
+            EntityGeometry::RasterImage {
+                insertion,
+                u_vec,
+                v_vec,
+                ..
+            } => {
+                let c = crate::entity::raster_image_corners(*insertion, *u_vec, *v_vec);
+                geometry::polyline_intersects_rect(&c, true, rect)
+            }
         }
     }
 
@@ -2872,6 +3025,24 @@ impl CadDocument2D {
                         *ti = *si;
                     }
                 }
+                (
+                    EntityGeometry::RasterImage {
+                        fade: sf,
+                        show_image: ssi,
+                        show_border: ssb,
+                        ..
+                    },
+                    EntityGeometry::RasterImage {
+                        fade: tf,
+                        show_image: tsi,
+                        show_border: tsb,
+                        ..
+                    },
+                ) => {
+                    *tf = *sf;
+                    *tsi = *ssi;
+                    *tsb = *ssb;
+                }
                 _ => {}
             }
 
@@ -3143,6 +3314,23 @@ impl CadDocument2D {
                         *anc = anc.add(dx, dy);
                     }
                     let _ = landing_length;
+                }
+            }
+            EntityGeometry::RasterImage {
+                insertion,
+                u_vec,
+                v_vec,
+                ..
+            } => {
+                *insertion = p1;
+                if let Some(br) = p2 {
+                    let new_w = br.dist(p1);
+                    let old_w = u_vec.len();
+                    if new_w > 1e-4 && old_w > 1e-6 {
+                        let scale = new_w / old_w;
+                        *u_vec = Point2D::new(u_vec.x * scale, u_vec.y * scale);
+                        *v_vec = Point2D::new(v_vec.x * scale, v_vec.y * scale);
+                    }
                 }
             }
         }
@@ -4053,6 +4241,7 @@ impl CadDocument2D {
         let mut point_selected: Vec<u8> = Vec::new();
         let mut filled_polygons: Vec<FilledPolygon> = Vec::new();
         let mut texts: Vec<TextPrimitive> = Vec::new();
+        let mut images: Vec<RenderImage> = Vec::new();
         let mut selected_grips: Vec<f32> = Vec::new();
         let mut visible_entities = 0u32;
 
@@ -5165,6 +5354,57 @@ impl CadDocument2D {
                         }
                     }
                 }
+                EntityGeometry::RasterImage {
+                    image_path,
+                    insertion,
+                    u_vec,
+                    v_vec,
+                    width_px,
+                    height_px,
+                    fade,
+                    show_image,
+                    show_border,
+                    draw_order,
+                } => {
+                    visible_entities += 1;
+                    images.push(RenderImage {
+                        id: e.id,
+                        image_path: image_path.clone(),
+                        insertion: *insertion,
+                        u_vec: *u_vec,
+                        v_vec: *v_vec,
+                        width_px: *width_px,
+                        height_px: *height_px,
+                        fade: *fade,
+                        show_image: *show_image,
+                        show_border: *show_border,
+                        draw_order: *draw_order,
+                        is_selected: is_sel,
+                        is_locked: layer.locked,
+                        frame_color_argb: color,
+                    });
+                    if *show_border || (is_sel && !is_plot) {
+                        let c = crate::entity::raster_image_corners(*insertion, *u_vec, *v_vec);
+                        let fw = if is_sel && !is_plot { width.max(0.35) } else { (width * 0.7).max(0.16) };
+                        for i in 0..4 {
+                            push_seg(
+                                c[i],
+                                c[(i + 1) % 4],
+                                color,
+                                fw,
+                                LineTypeKind::Continuous.code(),
+                                e.id,
+                                sel_flag,
+                                &mut segments,
+                                &mut segment_colors,
+                                &mut segment_widths,
+                                &mut segment_linetypes,
+                                &mut segment_entity_ids,
+                                &mut segment_selected,
+                            );
+                        }
+                    }
+                }
                 EntityGeometry::BlockReference { .. } => {
                     visible_entities += 1;
                     let children = block::expand_block_reference(e, &self.blocks);
@@ -5653,12 +5893,63 @@ impl CadDocument2D {
                                     }
                                 }
                             }
+                            EntityGeometry::RasterImage {
+                                image_path,
+                                insertion,
+                                u_vec,
+                                v_vec,
+                                width_px,
+                                height_px,
+                                fade,
+                                show_image,
+                                show_border,
+                                draw_order,
+                            } => {
+                                images.push(RenderImage {
+                                    id: e.id,
+                                    image_path: image_path.clone(),
+                                    insertion: *insertion,
+                                    u_vec: *u_vec,
+                                    v_vec: *v_vec,
+                                    width_px: *width_px,
+                                    height_px: *height_px,
+                                    fade: *fade,
+                                    show_image: *show_image,
+                                    show_border: *show_border,
+                                    draw_order: *draw_order,
+                                    is_selected: is_sel,
+                                    is_locked: layer.locked,
+                                    frame_color_argb: c_col,
+                                });
+                                if *show_border || (is_sel && !is_plot) {
+                                    let c = crate::entity::raster_image_corners(*insertion, *u_vec, *v_vec);
+                                    for i in 0..4 {
+                                        push_seg(
+                                            c[i],
+                                            c[(i + 1) % 4],
+                                            c_col,
+                                            (c_w * 0.7).max(0.16),
+                                            LineTypeKind::Continuous.code(),
+                                            e.id,
+                                            sel_flag,
+                                            &mut segments,
+                                            &mut segment_colors,
+                                            &mut segment_widths,
+                                            &mut segment_linetypes,
+                                            &mut segment_entity_ids,
+                                            &mut segment_selected,
+                                        );
+                                    }
+                                }
+                            }
                             EntityGeometry::BlockReference { .. } => {}
                         }
                     }
                 }
             }
         }
+
+        images.sort_by_key(|im| (im.draw_order, im.id));
 
         RenderBuffer {
             segments,
@@ -5673,6 +5964,7 @@ impl CadDocument2D {
             point_selected,
             filled_polygons,
             texts,
+            images,
             selected_grips,
             total_entities: self.entities.len() as u32,
             visible_entities,
