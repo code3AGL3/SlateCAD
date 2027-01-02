@@ -2421,7 +2421,8 @@ fn test_meter_scale_leader_bar_length_and_imported_roundtrip() {
         "Imported horizontal leader must emit zero extra landing bar beyond 0.9m, got {rcc_horiz}"
     );
 
-    // 2-point leader must NOT synthesize a giant 3.75m bar from Standard dimasz=2.5.
+    // 2-point imported leader with companion MText above restores a proportional underline bar
+    // covering "12mm Ø at 150mm c/c" (NOT 0.0 and NOT a giant 3.75m bar from Standard dimasz=2.5).
     let rebar = imported
         .entities
         .values()
@@ -2433,7 +2434,10 @@ fn test_meter_scale_leader_bar_length_and_imported_roundtrip() {
         ..
     } = &rebar.geometry
     {
-        assert!(*landing_length == 0.0, "2-pt imported leader with anchor must not add synthetic bar, got {landing_length}");
+        assert!(
+            *landing_length > 1.1 && *landing_length < 1.5,
+            "2-pt imported leader with Above text should restore proportional underline bar (~1.25m), got {landing_length}"
+        );
         assert!(*arrow_size <= 0.15, "arrow_size must be clamped vs text_h=0.1, got {arrow_size}");
     }
 
@@ -2553,10 +2557,17 @@ fn test_multi_shaft_imported_leader_arrow_sizing() {
                 *arrow_size <= 0.15 && *arrow_size >= 0.04,
                 "Expected arrow_size in [0.04, 0.15] derived from paired MText height 0.08, got {arrow_size}"
             );
-            assert_eq!(
-                *landing_length, 0.0,
-                "Imported multi-shaft leader must not synthesize extra landing bar"
-            );
+            if !text.is_empty() {
+                assert!(
+                    *landing_length > 0.7 && *landing_length < 1.1,
+                    "Owning shaft ending at x=3.0 before Above text at x=3.05 should restore underline bar, got {landing_length}"
+                );
+            } else {
+                assert_eq!(
+                    *landing_length, 0.0,
+                    "Secondary multi-shaft leader must keep landing_length == 0.0"
+                );
+            }
         }
     }
     assert_eq!(text_owners, 1, "Exactly one leader shaft should own the shared MText");
@@ -2594,6 +2605,286 @@ fn test_multi_shaft_imported_leader_arrow_sizing() {
         );
     }
 }
+
+#[test]
+fn test_restored_imported_leader_underlines_and_plot_explode() {
+    use acadrust::entities::{
+        AttachmentPoint, EntityType, Leader as AcadLeader, LeaderCreationType, LeaderPathType,
+        MText as AcadMText,
+    };
+    use acadrust::types::Vector3;
+    use acadrust::{CadDocument, DxfVersion, DxfWriter};
+    use cad_core::entity::leader_resolved_layout;
+    use cad_core::{Bounds2D, EntityGeometry, LeaderTextPlacement};
+
+    let mut acad_doc = CadDocument::new();
+    if let Some(std_ds) = acad_doc.dim_styles.get_mut("Standard") {
+        std_ds.dimtxt = 2.5;
+        std_ds.dimasz = 2.5;
+        std_ds.dimscale = 1.0;
+    }
+
+    // 1. Right-extending imported callout (2-pt shaft + MText above with wide rectangle_width = 5.0m).
+    let mut mt_right = AcadMText::new();
+    mt_right.value = "RCC 1:1.5:3".into();
+    mt_right.insertion_point = Vector3::new(1.05, 2.02, 0.0);
+    mt_right.height = 0.08;
+    mt_right.rectangle_width = 5.0; // must be ignored!
+    mt_right.attachment_point = AttachmentPoint::BottomLeft;
+    let h_right = acad_doc.add_entity(EntityType::MText(Box::new(mt_right))).unwrap();
+
+    let mut ld_right = AcadLeader::new();
+    ld_right.path_type = LeaderPathType::StraightLine;
+    ld_right.creation_type = LeaderCreationType::WithText;
+    ld_right.hookline_enabled = true;
+    ld_right.vertices = vec![
+        Vector3::new(0.2, 1.0, 0.0),
+        Vector3::new(1.0, 2.0, 0.0),
+    ];
+    ld_right.annotation_handle = h_right;
+    ld_right.text_height = 2.5;
+    acad_doc.add_entity(EntityType::Leader(ld_right)).unwrap();
+
+    // 2. Left-extending multi-shaft imported callout (3 shafts sharing MText to the left of last.x).
+    let mut mt_left = AcadMText::new();
+    mt_left.value = "12mm Ø Dia at 150mm c/c".into();
+    mt_left.insertion_point = Vector3::new(6.95, 5.02, 0.0);
+    mt_left.height = 0.08;
+    mt_left.attachment_point = AttachmentPoint::BottomRight;
+    let h_left = acad_doc.add_entity(EntityType::MText(Box::new(mt_left))).unwrap();
+
+    let left_shafts = [
+        vec![Vector3::new(8.0, 3.5, 0.0), Vector3::new(7.0, 5.0, 0.0)],
+        vec![Vector3::new(7.5, 3.5, 0.0), Vector3::new(7.0, 5.0, 0.0)],
+        vec![Vector3::new(6.5, 3.5, 0.0), Vector3::new(7.0, 5.0, 0.0)],
+    ];
+    for verts in left_shafts {
+        let mut ld = AcadLeader::new();
+        ld.path_type = LeaderPathType::StraightLine;
+        ld.creation_type = LeaderCreationType::WithText;
+        ld.hookline_enabled = true;
+        ld.vertices = verts;
+        ld.annotation_handle = h_left;
+        ld.text_height = 2.5;
+        acad_doc.add_entity(EntityType::Leader(ld)).unwrap();
+    }
+
+    // 3. Already full-width imported horizontal leader (bar covers [10.0, 11.2], text spans ~[10.05, 10.60]).
+    let mut mt_full = AcadMText::new();
+    mt_full.value = "CC 1:2:4".into();
+    mt_full.insertion_point = Vector3::new(10.05, 2.02, 0.0);
+    mt_full.height = 0.08;
+    mt_full.attachment_point = AttachmentPoint::BottomLeft;
+    let h_full = acad_doc.add_entity(EntityType::MText(Box::new(mt_full))).unwrap();
+
+    let mut ld_full = AcadLeader::new();
+    ld_full.path_type = LeaderPathType::StraightLine;
+    ld_full.creation_type = LeaderCreationType::WithText;
+    ld_full.hookline_enabled = true;
+    ld_full.vertices = vec![
+        Vector3::new(9.2, 1.0, 0.0),
+        Vector3::new(10.0, 2.0, 0.0),
+        Vector3::new(11.2, 2.0, 0.0),
+    ];
+    ld_full.annotation_handle = h_full;
+    ld_full.text_height = 2.5;
+    acad_doc.add_entity(EntityType::Leader(ld_full)).unwrap();
+
+    let path = std::env::temp_dir().join("slatecad_restored_underlines_test.dxf");
+    DxfWriter::new(&acad_doc)
+        .with_version(DxfVersion::AC1032)
+        .write_to_file(path.to_str().unwrap())
+        .unwrap();
+
+    let mut imported = CadDocument2D::new();
+    imported.load_file(path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+
+    // Check 1: Right-extending imported callout ("RCC 1:1.5:3", 11 chars * 0.08 * 0.62 = 0.5456m).
+    let rcc = imported
+        .entities
+        .values()
+        .find(|e| matches!(&e.geometry, EntityGeometry::Leader { text, .. } if text == "RCC 1:1.5:3"))
+        .expect("RCC right-extending leader missing");
+    let rcc_dogleg_end = if let EntityGeometry::Leader {
+        points,
+        landing_length,
+        text,
+        text_height,
+        text_placement,
+        text_anchor_override,
+        text_h_align_override,
+        text_v_align_override,
+        ..
+    } = &rcc.geometry
+    {
+        assert_eq!(*text_placement, LeaderTextPlacement::Above);
+        let text_max_x = 1.05 + 11.0 * 0.08 * 0.62;
+        assert!(
+            *landing_length > 0.5 && *landing_length < 1.2,
+            "Expected proportional right-extending underline (NOT 0.0 and NOT 3.75/5.0), got {landing_length}"
+        );
+        let (dogleg_end, text_pos, h_align, v_align) = leader_resolved_layout(
+            points,
+            *landing_length,
+            text,
+            *text_height,
+            *text_placement,
+            *text_anchor_override,
+            *text_h_align_override,
+            *text_v_align_override,
+        )
+        .expect("layout missing");
+        assert!(
+            dogleg_end.x > text_max_x,
+            "Expected dogleg_end.x ({}) > text_max_x ({text_max_x})",
+            dogleg_end.x
+        );
+        assert_eq!(h_align, 0);
+        assert_eq!(v_align, 3);
+        assert!(
+            text_pos.y > dogleg_end.y,
+            "Text must stay strictly above the underline bar"
+        );
+        dogleg_end
+    } else {
+        unreachable!()
+    };
+
+    // Check 2: Left-extending multi-shaft callout ("12mm Ø Dia at 150mm c/c").
+    let left_leaders: Vec<_> = imported
+        .entities
+        .values()
+        .filter(|e| {
+            matches!(&e.geometry, EntityGeometry::Leader { points, .. } if points.last().map(|p| (p.x - 7.0).abs() < 1e-4 && (p.y - 5.0).abs() < 1e-4).unwrap_or(false))
+        })
+        .collect();
+    assert_eq!(left_leaders.len(), 3, "Expected 3 left-extending shafts");
+    let mut extended_count = 0usize;
+    let mut left_ids = Vec::new();
+    for ent in &left_leaders {
+        left_ids.push(ent.id);
+        if let EntityGeometry::Leader {
+            points,
+            landing_length,
+            text,
+            text_height,
+            text_placement,
+            text_anchor_override,
+            text_h_align_override,
+            text_v_align_override,
+            arrow_size,
+            ..
+        } = &ent.geometry
+        {
+            assert!(*arrow_size <= 0.15, "Arrow size must remain <= 0.15m, got {arrow_size}");
+            if *landing_length > 0.0 {
+                extended_count += 1;
+                assert!(!text.is_empty(), "Only the owning shaft may extend an underline bar");
+                let text_w = text.chars().count() as f64 * (*text_height) * 0.62;
+                let text_min_x = 6.95 - text_w;
+                let (dogleg_end, _, _, _) = leader_resolved_layout(
+                    points,
+                    *landing_length,
+                    text,
+                    *text_height,
+                    *text_placement,
+                    *text_anchor_override,
+                    *text_h_align_override,
+                    *text_v_align_override,
+                )
+                .expect("left layout missing");
+                assert!(
+                    dogleg_end.x < text_min_x,
+                    "Expected left-extending bar dogleg_end.x ({}) < text_min_x ({text_min_x})",
+                    dogleg_end.x
+                );
+            } else {
+                assert!(text.is_empty(), "Owning shaft should have extended leftward");
+            }
+        }
+    }
+    assert_eq!(extended_count, 1, "Exactly 1 left-extending shaft must emit the underline bar");
+
+    // Verify all 3 left-extending arrowheads remain <= 0.15m at 3:1 ratio.
+    let plot_buf = imported.build_plot_buffer(Bounds2D::new(-5.0, -5.0, 20.0, 20.0), 0.05);
+    let left_fills: Vec<_> = plot_buf
+        .filled_polygons
+        .iter()
+        .filter(|f| left_ids.contains(&f.entity_id) && f.outer.len() == 6)
+        .collect();
+    assert_eq!(left_fills.len(), 3, "Expected 3 arrow triangles in plot buffer");
+    for fill in left_fills {
+        let tx = fill.outer[0] as f64;
+        let ty = fill.outer[1] as f64;
+        let b1x = fill.outer[2] as f64;
+        let b1y = fill.outer[3] as f64;
+        let b2x = fill.outer[4] as f64;
+        let b2y = fill.outer[5] as f64;
+        let mid_x = 0.5 * (b1x + b2x);
+        let mid_y = 0.5 * (b1y + b2y);
+        let length = ((tx - mid_x).powi(2) + (ty - mid_y).powi(2)).sqrt();
+        let width = ((b1x - b2x).powi(2) + (b1y - b2y).powi(2)).sqrt();
+        assert!(length <= 0.15, "Left shaft arrow length too big: {length}");
+        assert!((width / length - 1.0 / 3.0).abs() < 0.02, "Expected 3:1 arrow ratio");
+    }
+
+    // Check 3: Already full-width imported horizontal leader keeps landing_length == 0.0.
+    let full = imported
+        .entities
+        .values()
+        .find(|e| matches!(&e.geometry, EntityGeometry::Leader { text, .. } if text == "CC 1:2:4"))
+        .expect("Full-width leader missing");
+    if let EntityGeometry::Leader { landing_length, .. } = &full.geometry {
+        assert_eq!(
+            *landing_length, 0.0,
+            "Already full-width imported horizontal leader must keep landing_length == 0.0"
+        );
+    }
+
+    // Check 4: Plot buffer AND Explode both emit the restored underline segment for RCC.
+    let mut plot_found_underline = false;
+    for (idx, eid) in plot_buf.segment_entity_ids.iter().enumerate() {
+        if *eid != rcc.id {
+            continue;
+        }
+        let x0 = plot_buf.segments[idx * 4] as f64;
+        let y0 = plot_buf.segments[idx * 4 + 1] as f64;
+        let x1 = plot_buf.segments[idx * 4 + 2] as f64;
+        let y1 = plot_buf.segments[idx * 4 + 3] as f64;
+        if (y0 - 2.0).abs() < 1e-3
+            && (y1 - 2.0).abs() < 1e-3
+            && (x0 - 1.0).abs() < 1e-3
+            && (x1 - rcc_dogleg_end.x).abs() < 1e-3
+        {
+            plot_found_underline = true;
+        }
+    }
+    assert!(
+        plot_found_underline,
+        "build_plot_buffer must emit the restored underline segment for RCC leader"
+    );
+
+    let rcc_id = rcc.id;
+    let exploded_ids = imported.explode_entities(&[rcc_id]).expect("explode_entities failed");
+    let explode_found_underline = exploded_ids.iter().any(|id| {
+        imported.entities.get(id).is_some_and(|e| {
+            matches!(
+                e.geometry,
+                EntityGeometry::Line { start, end }
+                if (start.y - 2.0).abs() < 1e-3
+                    && (end.y - 2.0).abs() < 1e-3
+                    && (start.x - 1.0).abs() < 1e-3
+                    && (end.x - rcc_dogleg_end.x).abs() < 1e-3
+            )
+        })
+    });
+    assert!(
+        explode_found_underline,
+        "explode_entity must emit the restored underline Line for RCC leader"
+    );
+}
+
 
 
 

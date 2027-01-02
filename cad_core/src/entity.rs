@@ -238,7 +238,9 @@ pub fn leader_layout(
 
 /// Resolve leader layout honoring an imported companion MText/Text anchor override when present.
 /// When `text_anchor_override` is `Some` and `landing_length <= EPS`, returns `dogleg_end = last`
-/// so exact imported vertices are preserved without extending, shortening, or appending any bar.
+/// so already full-width imported bars or secondary shafts are preserved without extra lines.
+/// When `landing_length > EPS`, extends horizontally from `last` along the horizontal stub direction
+/// (or toward the companion text's approximate horizontal center for angled shafts).
 #[allow(clippy::too_many_arguments)]
 pub fn leader_resolved_layout(
     points: &[Point2D],
@@ -256,24 +258,38 @@ pub fn leader_resolved_layout(
     if let Some(anchor) = text_anchor_override {
         let last = *points.last()?;
         let prev = points[points.len() - 2];
-        let dir_x = if last.x >= prev.x { 1.0 } else { -1.0 };
-        let dogleg_end = if landing_length <= geometry::EPS {
-            last
-        } else {
-            Point2D::new(last.x + dir_x * landing_length.max(0.0), last.y)
-        };
-        let default_h = if dir_x >= 0.0 { 0u8 } else { 2u8 };
+        let h = text_height.max(0.001);
+        let default_h = if last.x >= prev.x { 0u8 } else { 2u8 };
+        let h_align = text_h_align_override.unwrap_or(default_h);
         let default_v = match text_placement {
             crate::styles::LeaderTextPlacement::Above => 3u8,
             crate::styles::LeaderTextPlacement::Below => 2u8,
             crate::styles::LeaderTextPlacement::AtEnd => 1u8,
         };
-        return Some((
-            dogleg_end,
-            anchor,
-            text_h_align_override.unwrap_or(default_h),
-            text_v_align_override.unwrap_or(default_v),
-        ));
+        let v_align = text_v_align_override.unwrap_or(default_v);
+        let max_chars = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+        let approx_w = (max_chars as f64) * h * 0.62;
+        let text_center_x_approx = match h_align {
+            1 => anchor.x,
+            2 => anchor.x - approx_w * 0.5,
+            _ => anchor.x + approx_w * 0.5,
+        };
+        let last_seg_len = last.dist(prev);
+        let is_last_seg_horiz =
+            last_seg_len > geometry::EPS && (last.y - prev.y).abs() <= last_seg_len * 0.05;
+        let dir_x = if is_last_seg_horiz && (last.x - prev.x).abs() > geometry::EPS {
+            if last.x >= prev.x { 1.0 } else { -1.0 }
+        } else if text_center_x_approx >= last.x {
+            1.0
+        } else {
+            -1.0
+        };
+        let dogleg_end = if landing_length <= geometry::EPS {
+            last
+        } else {
+            Point2D::new(last.x + dir_x * landing_length.max(0.0), last.y)
+        };
+        return Some((dogleg_end, anchor, h_align, v_align));
     }
     leader_layout(points, landing_length, text, text_height, text_placement)
 }

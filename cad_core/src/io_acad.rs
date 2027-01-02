@@ -228,7 +228,7 @@ pub fn read_cad_file(
 
     // Pre-collect annotation handles referenced by Leader entities so their companion
     // MText/Text is folded into the Leader instead of imported as a duplicate entity.
-    let mut leader_ann_text: HashMap<acadrust::types::Handle, (String, f64, Point2D, u8, u8)> =
+    let mut leader_ann_text: HashMap<acadrust::types::Handle, (String, f64, Point2D, u8, u8, f64)> =
         HashMap::new();
     let mut consumed_ann_handles: std::collections::HashSet<acadrust::types::Handle> =
         std::collections::HashSet::new();
@@ -251,6 +251,12 @@ pub fn read_cad_file(
                 EntityType::MText(mt) => {
                     let parsed = mtext::parse_mtext(&mt.value, mt.height);
                     let (ha, va) = map_mtext_attachment(mt.attachment_point);
+                    let wf = doc
+                        .text_styles
+                        .get(mt.style.trim())
+                        .map(|ts| ts.width_factor)
+                        .filter(|w| w.is_finite() && *w > 0.05)
+                        .unwrap_or(1.0);
                     leader_ann_text.insert(
                         h,
                         (
@@ -259,10 +265,12 @@ pub fn read_cad_file(
                             Point2D::new(mt.insertion_point.x, mt.insertion_point.y),
                             ha,
                             va,
+                            wf,
                         ),
                     );
                 }
                 EntityType::Text(t) => {
+                    let parsed = mtext::parse_mtext(&t.value, t.height);
                     let (ha, va) = map_text_alignment(t.horizontal_alignment, t.vertical_alignment);
                     let raw_pt = if ha == 0 && va == 0 {
                         t.insertion_point
@@ -275,14 +283,20 @@ pub fn read_cad_file(
                     } else {
                         t.insertion_point
                     };
+                    let wf = if t.width_factor.is_finite() && t.width_factor > 0.05 {
+                        t.width_factor
+                    } else {
+                        1.0
+                    };
                     leader_ann_text.insert(
                         h,
                         (
-                            t.value.clone(),
-                            t.height,
+                            parsed.text,
+                            parsed.height_override.unwrap_or(t.height),
                             Point2D::new(raw_pt.x, raw_pt.y),
                             ha,
                             va,
+                            wf,
                         ),
                     );
                 }
@@ -359,9 +373,16 @@ pub fn read_cad_file(
                 } else {
                     None
                 };
-                let (text, text_h, anchor_opt, h_ov, v_ov) = match ann_opt {
-                    Some((t, h, pos, ha, va)) => (t, if h.is_finite() && h > 0.0 { h } else { ref_h }, Some(pos), Some(ha), Some(va)),
-                    None => (String::new(), ref_h, None, None, None),
+                let (text, text_h, anchor_opt, h_ov, v_ov, width_factor) = match ann_opt {
+                    Some((t, h, pos, ha, va, wf)) => (
+                        t,
+                        if h.is_finite() && h > 0.0 { h } else { ref_h },
+                        Some(pos),
+                        Some(ha),
+                        Some(va),
+                        wf,
+                    ),
+                    None => (String::new(), ref_h, None, None, None, 1.0),
                 };
                 let ds_opt = if !ld.dimension_style.is_empty() {
                     doc.dim_styles.get(&ld.dimension_style)
@@ -408,18 +429,6 @@ pub fn read_cad_file(
                 let last_seg_len = last.dist(prev);
                 let is_last_seg_horiz =
                     last_seg_len > geometry::EPS && (last.y - prev.y).abs() <= last_seg_len * 0.05;
-                // Never synthesize an extra horizontal bar on imported leaders that already end
-                // horizontally, reference an annotation handle (including secondary shafts), or have
-                // hookline disabled (acadrust 0.7 strips DXF hookline elbows into vertices).
-                let landing_len = if is_last_seg_horiz
-                    || anchor_opt.is_some()
-                    || !ld.annotation_handle.is_null()
-                    || !ld.hookline_enabled
-                {
-                    0.0
-                } else {
-                    (arrow_size * 1.5).max(text_h * 1.0).min(text_h * 2.5)
-                };
                 let derived_placement = match (anchor_opt, v_ov) {
                     (Some(pos), va) => {
                         let dy = pos.y - last.y;
@@ -437,6 +446,85 @@ pub fn read_cad_file(
                         Some(4) => LeaderTextPlacement::Below,
                         _ => LeaderTextPlacement::AtEnd,
                     },
+                };
+                // Compute an exact text-width horizontal underline for the OWNING imported leader
+                // shaft when its companion text sits Above/Below the final vertex.
+                // Secondary shafts (ann_opt is None) and unannotated leaders keep landing_length = 0.0.
+                let landing_len = if let Some(anchor) = anchor_opt {
+                    if !text.trim().is_empty()
+                        && matches!(
+                            derived_placement,
+                            LeaderTextPlacement::Above | LeaderTextPlacement::Below
+                        )
+                    {
+                        let h = text_h.max(0.001);
+                        let lines: Vec<&str> = text.lines().collect();
+                        let num_lines = lines.len().max(1) as f64;
+                        let max_y_dist = (2.5 + num_lines) * h;
+                        if (anchor.y - last.y).abs() <= max_y_dist {
+                            let max_line_chars =
+                                lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+                            let text_w = (max_line_chars as f64) * h * 0.62 * width_factor;
+                            let h_align = h_ov.unwrap_or(0);
+                            let (text_min_x, text_max_x) = match h_align {
+                                1 => (anchor.x - text_w * 0.5, anchor.x + text_w * 0.5),
+                                2 => (anchor.x - text_w, anchor.x),
+                                _ => (anchor.x, anchor.x + text_w),
+                            };
+                            let horiz_gap = if last.x < text_min_x {
+                                text_min_x - last.x
+                            } else if last.x > text_max_x {
+                                last.x - text_max_x
+                            } else {
+                                0.0
+                            };
+                            if text_w > 0.0 && horiz_gap <= text_w + 4.0 * h {
+                                let needed = if is_last_seg_horiz
+                                    && (last.x - prev.x).abs() > geometry::EPS
+                                {
+                                    let seg_min_x = prev.x.min(last.x);
+                                    let seg_max_x = prev.x.max(last.x);
+                                    let already_covered = seg_min_x <= text_min_x + 0.01 * h
+                                        && seg_max_x >= text_max_x - 0.01 * h;
+                                    let stub_dir = if last.x >= prev.x { 1.0 } else { -1.0 };
+                                    let behind_prev = (stub_dir > 0.0 && text_max_x < prev.x)
+                                        || (stub_dir < 0.0 && text_min_x > prev.x);
+                                    if already_covered || behind_prev {
+                                        0.0
+                                    } else {
+                                        let target_end_x = if stub_dir > 0.0 {
+                                            text_max_x + 0.2 * h
+                                        } else {
+                                            text_min_x - 0.2 * h
+                                        };
+                                        (target_end_x - last.x) * stub_dir
+                                    }
+                                } else {
+                                    let text_center_x = 0.5 * (text_min_x + text_max_x);
+                                    let dir = if text_center_x >= last.x { 1.0 } else { -1.0 };
+                                    let target_end_x = if dir > 0.0 {
+                                        text_max_x + 0.2 * h
+                                    } else {
+                                        text_min_x - 0.2 * h
+                                    };
+                                    (target_end_x - last.x) * dir
+                                };
+                                if needed > 0.01 * h && needed <= text_w + 1.5 * h + horiz_gap {
+                                    needed
+                                } else {
+                                    0.0
+                                }
+                            } else {
+                                0.0
+                            }
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
                 };
                 let layer_id = resolve_layer(
                     ld.common.layer.as_str(),
