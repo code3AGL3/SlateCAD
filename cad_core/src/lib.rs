@@ -24,7 +24,7 @@ pub use ffi::CadEngine;
 pub use hatch::{FilledPolygon, HatchBoundary, HatchPattern, HatchPreview};
 pub use io_acad::FileIoSummary;
 pub use layer::{Layer, LineTypeKind};
-pub use styles::{CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical};
+pub use styles::{CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical, LeaderTextPlacement};
 pub use types::{
     snap_flags, Bounds2D, CadError, CadFileVersion, DrawingUnit, MatchPropFlags, PageSetup,
     PaperSize, PlotArea, PlotOrientation, PlotStyle, Point2D, SnapKind, SnapResult, UnitSystem,

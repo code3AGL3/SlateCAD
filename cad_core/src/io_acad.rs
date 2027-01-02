@@ -25,7 +25,7 @@ use crate::entity::{
 use crate::geometry;
 use crate::hatch::HatchPattern;
 use crate::layer::{Layer, LineTypeKind};
-use crate::styles::{self, CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical};
+use crate::styles::{self, CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical, LeaderTextPlacement};
 use crate::mtext;
 use crate::types::{CadError, CadFileVersion, Point2D};
 
@@ -228,8 +228,11 @@ pub fn read_cad_file(
 
     // Pre-collect annotation handles referenced by Leader entities so their companion
     // MText/Text is folded into the Leader instead of imported as a duplicate entity.
-    let mut leader_ann_text: HashMap<acadrust::types::Handle, (String, f64)> = HashMap::new();
+    let mut leader_ann_text: HashMap<acadrust::types::Handle, (String, f64, Point2D, u8, u8)> =
+        HashMap::new();
     let mut consumed_ann_handles: std::collections::HashSet<acadrust::types::Handle> =
+        std::collections::HashSet::new();
+    let mut assigned_ann_handles: std::collections::HashSet<acadrust::types::Handle> =
         std::collections::HashSet::new();
     for ent in &source_entities {
         if let EntityType::Leader(ld) = ent {
@@ -247,10 +250,41 @@ pub fn read_cad_file(
             match ent {
                 EntityType::MText(mt) => {
                     let parsed = mtext::parse_mtext(&mt.value, mt.height);
-                    leader_ann_text.insert(h, (parsed.text, parsed.height_override.unwrap_or(mt.height)));
+                    let (ha, va) = map_mtext_attachment(mt.attachment_point);
+                    leader_ann_text.insert(
+                        h,
+                        (
+                            parsed.text,
+                            parsed.height_override.unwrap_or(mt.height),
+                            Point2D::new(mt.insertion_point.x, mt.insertion_point.y),
+                            ha,
+                            va,
+                        ),
+                    );
                 }
                 EntityType::Text(t) => {
-                    leader_ann_text.insert(h, (t.value.clone(), t.height));
+                    let (ha, va) = map_text_alignment(t.horizontal_alignment, t.vertical_alignment);
+                    let raw_pt = if ha == 0 && va == 0 {
+                        t.insertion_point
+                    } else if let Some(ap) = t.alignment_point {
+                        if ap.x != 0.0 || ap.y != 0.0 {
+                            ap
+                        } else {
+                            t.insertion_point
+                        }
+                    } else {
+                        t.insertion_point
+                    };
+                    leader_ann_text.insert(
+                        h,
+                        (
+                            t.value.clone(),
+                            t.height,
+                            Point2D::new(raw_pt.x, raw_pt.y),
+                            ha,
+                            va,
+                        ),
+                    );
                 }
                 _ => {}
             }
@@ -268,10 +302,25 @@ pub fn read_cad_file(
                 .map(|v| Point2D::new(v.x, v.y))
                 .collect();
             if pts.len() >= 2 {
-                let (text, text_h) = leader_ann_text
-                    .get(&ld.annotation_handle)
-                    .cloned()
-                    .unwrap_or_else(|| (String::new(), if ld.text_height > 0.0 { ld.text_height } else { 2.5 }));
+                // Only attach companion MText/Text to the first Leader referencing a shared handle
+                // so multi-shaft rebar/callout leaders never duplicate or drop the shared annotation.
+                let ann_opt = if !ld.annotation_handle.is_null()
+                    && assigned_ann_handles.insert(ld.annotation_handle)
+                {
+                    leader_ann_text.get(&ld.annotation_handle).cloned()
+                } else {
+                    None
+                };
+                let (text, text_h, anchor_opt, h_ov, v_ov) = match ann_opt {
+                    Some((t, h, pos, ha, va)) => (t, h, Some(pos), Some(ha), Some(va)),
+                    None => (
+                        String::new(),
+                        if ld.text_height > 0.0 { ld.text_height } else { 2.5 },
+                        None,
+                        None,
+                        None,
+                    ),
+                };
                 let ds_opt = if !ld.dimension_style.is_empty() {
                     doc.dim_styles.get(&ld.dimension_style)
                 } else {
@@ -307,7 +356,35 @@ pub fn read_cad_file(
                     .map(|d| (d.dimasz * d.dimscale.max(0.01)).max(0.0))
                     .filter(|v| *v > 0.0)
                     .unwrap_or((text_h * 0.5).max(0.1));
-                let landing_len = (arrow_size * 1.5).max(text_h * 1.0);
+                let last = *pts.last().unwrap();
+                let prev = pts[pts.len() - 2];
+                let last_seg_len = last.dist(prev);
+                let is_last_seg_horiz =
+                    last_seg_len > geometry::EPS && (last.y - prev.y).abs() <= last_seg_len * 0.05;
+                // Do not synthesize a second dogleg when the imported leader already ends horizontally.
+                let landing_len = if is_last_seg_horiz {
+                    0.0
+                } else {
+                    (arrow_size * 1.5).max(text_h * 1.0)
+                };
+                let derived_placement = match (anchor_opt, v_ov) {
+                    (Some(pos), va) => {
+                        let dy = pos.y - last.y;
+                        let tol = text_h.max(0.01) * 0.05;
+                        if dy > tol || (va == Some(3) && dy >= -tol) {
+                            LeaderTextPlacement::Above
+                        } else if dy < -tol || (va == Some(2) && dy <= tol) {
+                            LeaderTextPlacement::Below
+                        } else {
+                            LeaderTextPlacement::AtEnd
+                        }
+                    }
+                    _ => match ds_opt.map(|d| d.dimtad) {
+                        Some(1) => LeaderTextPlacement::Above,
+                        Some(4) => LeaderTextPlacement::Below,
+                        _ => LeaderTextPlacement::AtEnd,
+                    },
+                };
                 let layer_id = resolve_layer(
                     ld.common.layer.as_str(),
                     &mut layer_name_to_id,
@@ -327,6 +404,10 @@ pub fn read_cad_file(
                         font_name: None,
                         is_bold: None,
                         is_italic: None,
+                        text_placement: derived_placement,
+                        text_anchor_override: anchor_opt,
+                        text_h_align_override: h_ov,
+                        text_v_align_override: v_ov,
                     },
                 );
                 e.color_override = color_override_opt(ld.common.color);
@@ -518,6 +599,8 @@ pub fn read_cad_file(
                         block_cache,
                         angular: None,
                         dim_style_name: if da.base.style_name.trim().is_empty() { "Standard".to_string() } else { da.base.style_name.trim().to_string() },
+                        text_placement_v_override: None,
+                        text_aligned_override: None,
                     })
                 }
                 AcadDimension::Linear(dl) => {
@@ -549,6 +632,8 @@ pub fn read_cad_file(
                         block_cache,
                         angular: None,
                         dim_style_name: if dl.base.style_name.trim().is_empty() { "Standard".to_string() } else { dl.base.style_name.trim().to_string() },
+                        text_placement_v_override: None,
+                        text_aligned_override: None,
                     })
                 }
                 AcadDimension::Angular2Ln(da2) => {
@@ -596,6 +681,8 @@ pub fn read_cad_file(
                             two_line: true,
                         }),
                         dim_style_name: if da2.base.style_name.trim().is_empty() { "Standard".to_string() } else { da2.base.style_name.trim().to_string() },
+                        text_placement_v_override: None,
+                        text_aligned_override: None,
                     })
                 }
                 AcadDimension::Angular3Pt(da3) => {
@@ -637,6 +724,8 @@ pub fn read_cad_file(
                             two_line: false,
                         }),
                         dim_style_name: if da3.base.style_name.trim().is_empty() { "Standard".to_string() } else { da3.base.style_name.trim().to_string() },
+                        text_placement_v_override: None,
+                        text_aligned_override: None,
                     })
                 }
                 _ => {
@@ -665,6 +754,8 @@ pub fn read_cad_file(
                             block_cache: Some(cache),
                             angular: None,
                             dim_style_name: if base.style_name.trim().is_empty() { "Standard".to_string() } else { base.style_name.trim().to_string() },
+                            text_placement_v_override: None,
+                            text_aligned_override: None,
                         })
                     } else {
                         skipped += 1;
@@ -850,7 +941,12 @@ pub fn read_cad_file(
             text_italic: linked_ts.is_italic,
             text_color,
             text_height: if ds.dimtxt.is_finite() && ds.dimtxt > 0.0 { ds.dimtxt } else { 2.5 },
-            text_placement_v: if ds.dimtad == 0 { DimTextVertical::Centered } else { DimTextVertical::Above },
+            text_placement_v: match ds.dimtad {
+                0 => DimTextVertical::Centered,
+                2 => DimTextVertical::Outside,
+                4 => DimTextVertical::Below,
+                _ => DimTextVertical::Above,
+            },
             text_aligned: !ds.dimtih,
             text_gap: if ds.dimgap.is_finite() && ds.dimgap >= 0.0 { ds.dimgap } else { 0.625 },
             overall_scale: if ds.dimscale.is_finite() && ds.dimscale > 0.0001 { ds.dimscale } else { 1.0 },
@@ -1658,9 +1754,10 @@ fn map_text_alignment(h: TextHorizontalAlignment, v: TextVerticalAlignment) -> (
         TextHorizontalAlignment::Right => 2,
     };
     let va = match v {
-        TextVerticalAlignment::Baseline | TextVerticalAlignment::Bottom => 0,
+        TextVerticalAlignment::Baseline => 0,
         TextVerticalAlignment::Middle => 1,
         TextVerticalAlignment::Top => 2,
+        TextVerticalAlignment::Bottom => 3,
     };
     if h == TextHorizontalAlignment::Middle {
         (1, 1)
@@ -1677,9 +1774,9 @@ fn map_mtext_attachment(ap: AttachmentPoint) -> (u8, u8) {
         AttachmentPoint::MiddleLeft => (0, 1),
         AttachmentPoint::MiddleCenter => (1, 1),
         AttachmentPoint::MiddleRight => (2, 1),
-        AttachmentPoint::BottomLeft => (0, 0),
-        AttachmentPoint::BottomCenter => (1, 0),
-        AttachmentPoint::BottomRight => (2, 0),
+        AttachmentPoint::BottomLeft => (0, 3),
+        AttachmentPoint::BottomCenter => (1, 3),
+        AttachmentPoint::BottomRight => (2, 3),
     }
 }
 
@@ -1861,7 +1958,12 @@ pub fn write_cad_file(
                 ads.dimtxsty_handle = h;
             }
             ads.dimtxt = ds.text_height;
-            ads.dimtad = if ds.text_placement_v == DimTextVertical::Centered { 0 } else { 1 };
+            ads.dimtad = match ds.text_placement_v {
+                DimTextVertical::Centered => 0,
+                DimTextVertical::Above => 1,
+                DimTextVertical::Outside => 2,
+                DimTextVertical::Below => 4,
+            };
             ads.dimtih = !ds.text_aligned;
             ads.dimtoh = !ds.text_aligned;
             ads.dimgap = ds.text_gap;
@@ -1963,6 +2065,10 @@ pub fn write_cad_file(
             landing_length,
             text,
             text_height,
+            text_placement,
+            text_anchor_override,
+            text_h_align_override,
+            text_v_align_override,
             ..
         } = &e.geometry
         {
@@ -1983,17 +2089,32 @@ pub fn write_cad_file(
                 };
                 let mut ann_handle = acadrust::types::Handle::NULL;
                 if !text.trim().is_empty() {
-                    if let Some((_, text_pos, h_align)) =
-                        crate::entity::leader_layout(points, *landing_length, *text_height)
+                    if let Some((_, text_pos, h_align, v_align)) =
+                        crate::entity::leader_resolved_layout(
+                            points,
+                            *landing_length,
+                            text,
+                            *text_height,
+                            *text_placement,
+                            *text_anchor_override,
+                            *text_h_align_override,
+                            *text_v_align_override,
+                        )
                     {
                         let mut mt = AcadMText::new();
                         mt.value = text.replace('\n', "\\P");
                         mt.insertion_point = Vector3::new(text_pos.x, text_pos.y, 0.0);
                         mt.height = (*text_height).max(0.01);
-                        mt.attachment_point = if h_align == 0 {
-                            AttachmentPoint::MiddleLeft
-                        } else {
-                            AttachmentPoint::MiddleRight
+                        mt.attachment_point = match (v_align, h_align) {
+                            (2, 0) => AttachmentPoint::TopLeft,
+                            (2, 1) => AttachmentPoint::TopCenter,
+                            (2, 2) => AttachmentPoint::TopRight,
+                            (3 | 0, 0) => AttachmentPoint::BottomLeft,
+                            (3 | 0, 1) => AttachmentPoint::BottomCenter,
+                            (3 | 0, 2) => AttachmentPoint::BottomRight,
+                            (_, 0) => AttachmentPoint::MiddleLeft,
+                            (_, 1) => AttachmentPoint::MiddleCenter,
+                            _ => AttachmentPoint::MiddleRight,
                         };
                         apply_leader_common(&mut mt.common, e);
                         if let Ok(h) = doc.add_entity(EntityType::MText(Box::new(mt))) {
@@ -2009,10 +2130,28 @@ pub fn write_cad_file(
                 } else {
                     LeaderCreationType::WithText
                 };
-                ld.hookline_enabled = true;
+                let mut out_pts: Vec<Vector3> =
+                    points.iter().map(|p| Vector3::new(p.x, p.y, 0.0)).collect();
+                if *landing_length > geometry::EPS {
+                    if let Some((dogleg_end, _, _, _)) = crate::entity::leader_resolved_layout(
+                        points,
+                        *landing_length,
+                        text,
+                        *text_height,
+                        *text_placement,
+                        *text_anchor_override,
+                        *text_h_align_override,
+                        *text_v_align_override,
+                    ) {
+                        if points.last().unwrap().dist(dogleg_end) > geometry::EPS {
+                            out_pts.push(Vector3::new(dogleg_end.x, dogleg_end.y, 0.0));
+                        }
+                    }
+                }
+                ld.hookline_enabled = *landing_length > geometry::EPS;
                 ld.hookline_direction = HooklineDirection::Same;
                 ld.text_height = (*text_height).max(0.01);
-                ld.vertices = points.iter().map(|p| Vector3::new(p.x, p.y, 0.0)).collect();
+                ld.vertices = out_pts;
                 ld.annotation_handle = ann_handle;
                 apply_leader_common(&mut ld.common, e);
                 doc.add_entity(EntityType::Leader(ld)).map_err(|err| CadError::Format {

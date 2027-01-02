@@ -5,7 +5,7 @@ use crate::entity::EntityProperties;
 use crate::geometry;
 use crate::io_acad::FileIoSummary;
 use crate::layer::Layer;
-use crate::styles::DimArrowType;
+use crate::styles::{DimArrowType, DimTextVertical, LeaderTextPlacement};
 use crate::types::{Bounds2D, CadError, CadFileVersion, Point2D, SnapResult, UnitSystem};
 
 /// Thread-safe UniFFI facade around the strictly-2D Rust CAD engine.
@@ -430,6 +430,7 @@ impl CadEngine {
         font_name: Option<String>,
         is_bold: Option<bool>,
         is_italic: Option<bool>,
+        text_placement: LeaderTextPlacement,
     ) -> Result<u64, CadError> {
         self.doc.lock().unwrap().add_leader(
             points,
@@ -441,6 +442,7 @@ impl CadEngine {
             font_name,
             is_bold,
             is_italic,
+            text_placement,
         )
     }
 
@@ -456,6 +458,7 @@ impl CadEngine {
         font_name: Option<String>,
         is_bold: Option<bool>,
         is_italic: Option<bool>,
+        text_placement: LeaderTextPlacement,
     ) -> Result<(), CadError> {
         self.doc.lock().unwrap().update_leader_properties(
             id,
@@ -467,7 +470,20 @@ impl CadEngine {
             font_name,
             is_bold,
             is_italic,
+            text_placement,
         )
+    }
+
+    pub fn update_dimension_text_layout(
+        &self,
+        id: u64,
+        placement_v: Option<DimTextVertical>,
+        text_aligned: Option<bool>,
+    ) -> Result<(), CadError> {
+        self.doc
+            .lock()
+            .unwrap()
+            .update_dimension_text_layout(id, placement_v, text_aligned)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -479,6 +495,7 @@ impl CadEngine {
         text_height: f64,
         arrow_type: Option<DimArrowType>,
         arrow_size: f64,
+        text_placement: LeaderTextPlacement,
     ) -> RenderBuffer {
         self.doc.lock().unwrap().preview_leader(
             points,
@@ -487,6 +504,7 @@ impl CadEngine {
             text_height,
             arrow_type,
             arrow_size,
+            text_placement,
         )
     }
 

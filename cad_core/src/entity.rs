@@ -115,6 +115,10 @@ pub enum EntityGeometry {
         angular: Option<AngularDimData>,
         /// Named dimension style referencing `CadDocument2D.dim_styles`.
         dim_style_name: String,
+        /// Optional per-entity vertical text placement override (`None` = inherit DimStyle).
+        text_placement_v_override: Option<crate::styles::DimTextVertical>,
+        /// Optional per-entity text orientation override (`None` = inherit DimStyle, `Some(true)` = Aligned, `Some(false)` = Horizontal).
+        text_aligned_override: Option<bool>,
     },
     /// Infinite construction line (excluded from document_bounds / Zoom Extents).
     XLine {
@@ -171,27 +175,101 @@ pub enum EntityGeometry {
         font_name: Option<String>,
         is_bold: Option<bool>,
         is_italic: Option<bool>,
+        text_placement: crate::styles::LeaderTextPlacement,
+        /// Optional imported companion MText/Text anchor point (preserves exact AutoCAD placement).
+        /// Cleared when the user explicitly edits `text_placement`.
+        text_anchor_override: Option<Point2D>,
+        text_h_align_override: Option<u8>,
+        text_v_align_override: Option<u8>,
     },
 }
 
-/// Compute horizontal landing dogleg endpoint, text anchor position, and alignment (`0`=Left, `2`=Right).
+/// Compute horizontal landing dogleg endpoint, text anchor position, and alignment:
+/// `h_align`: `0`=Left, `1`=Center, `2`=Right
+/// `v_align`: `0`=Baseline, `1`=Middle, `2`=Top, `3`=Bottom
 pub fn leader_layout(
     points: &[Point2D],
     landing_length: f64,
+    text: &str,
     text_height: f64,
-) -> Option<(Point2D, Point2D, u8)> {
+    text_placement: crate::styles::LeaderTextPlacement,
+) -> Option<(Point2D, Point2D, u8, u8)> {
     if points.len() < 2 {
         return None;
     }
     let last = *points.last()?;
     let prev = points[points.len() - 2];
     let dir_x = if last.x >= prev.x { 1.0 } else { -1.0 };
+    let h = text_height.max(0.01);
     let landing = landing_length.max(0.0);
-    let dogleg_end = Point2D::new(last.x + dir_x * landing, last.y);
-    let gap = text_height.max(0.01) * 0.35;
-    let text_pos = Point2D::new(dogleg_end.x + dir_x * gap, dogleg_end.y);
-    let h_align = if dir_x >= 0.0 { 0u8 } else { 2u8 };
-    Some((dogleg_end, text_pos, h_align))
+
+    match text_placement {
+        crate::styles::LeaderTextPlacement::AtEnd => {
+            let dogleg_end = Point2D::new(last.x + dir_x * landing, last.y);
+            let gap = h * 0.35;
+            let text_pos = Point2D::new(dogleg_end.x + dir_x * gap, dogleg_end.y);
+            let h_align = if dir_x >= 0.0 { 0u8 } else { 2u8 };
+            Some((dogleg_end, text_pos, h_align, 1u8))
+        }
+        crate::styles::LeaderTextPlacement::Above => {
+            let max_chars = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+            let approx_w = (max_chars as f64) * h * 0.65;
+            let span = landing.max(approx_w + 0.4 * h);
+            let dogleg_end = Point2D::new(last.x + dir_x * span, last.y);
+            let pad_x = 0.2 * h;
+            let gap_y = 0.25 * h;
+            let text_pos = Point2D::new(last.x + dir_x * pad_x, last.y + gap_y);
+            let h_align = if dir_x >= 0.0 { 0u8 } else { 2u8 };
+            Some((dogleg_end, text_pos, h_align, 3u8))
+        }
+        crate::styles::LeaderTextPlacement::Below => {
+            let max_chars = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+            let approx_w = (max_chars as f64) * h * 0.65;
+            let span = landing.max(approx_w + 0.4 * h);
+            let dogleg_end = Point2D::new(last.x + dir_x * span, last.y);
+            let pad_x = 0.2 * h;
+            let gap_y = 0.25 * h;
+            let text_pos = Point2D::new(last.x + dir_x * pad_x, last.y - gap_y);
+            let h_align = if dir_x >= 0.0 { 0u8 } else { 2u8 };
+            Some((dogleg_end, text_pos, h_align, 2u8))
+        }
+    }
+}
+
+/// Resolve leader layout honoring an imported companion MText/Text anchor override when present.
+#[allow(clippy::too_many_arguments)]
+pub fn leader_resolved_layout(
+    points: &[Point2D],
+    landing_length: f64,
+    text: &str,
+    text_height: f64,
+    text_placement: crate::styles::LeaderTextPlacement,
+    text_anchor_override: Option<Point2D>,
+    text_h_align_override: Option<u8>,
+    text_v_align_override: Option<u8>,
+) -> Option<(Point2D, Point2D, u8, u8)> {
+    if points.len() < 2 {
+        return None;
+    }
+    if let Some(anchor) = text_anchor_override {
+        let last = *points.last()?;
+        let prev = points[points.len() - 2];
+        let dir_x = if last.x >= prev.x { 1.0 } else { -1.0 };
+        let dogleg_end = Point2D::new(last.x + dir_x * landing_length.max(0.0), last.y);
+        let default_h = if dir_x >= 0.0 { 0u8 } else { 2u8 };
+        let default_v = match text_placement {
+            crate::styles::LeaderTextPlacement::Above => 3u8,
+            crate::styles::LeaderTextPlacement::Below => 2u8,
+            crate::styles::LeaderTextPlacement::AtEnd => 1u8,
+        };
+        return Some((
+            dogleg_end,
+            anchor,
+            text_h_align_override.unwrap_or(default_h),
+            text_v_align_override.unwrap_or(default_v),
+        ));
+    }
+    leader_layout(points, landing_length, text, text_height, text_placement)
 }
 
 /// Complete 2D CAD entity with layer and optional style overrides.
@@ -433,6 +511,10 @@ impl Entity2D {
                 landing_length,
                 text,
                 text_height,
+                text_placement,
+                text_anchor_override,
+                text_h_align_override,
+                text_v_align_override,
                 ..
             } => {
                 if points.is_empty() || points.iter().any(|p| !p.is_finite()) {
@@ -445,9 +527,16 @@ impl Entity2D {
                 for p in points.iter().skip(1) {
                     incl(*p);
                 }
-                if let Some((dogleg_end, text_pos, h_align)) =
-                    leader_layout(points, *landing_length, *text_height)
-                {
+                if let Some((dogleg_end, text_pos, h_align, v_align)) = leader_resolved_layout(
+                    points,
+                    *landing_length,
+                    text,
+                    *text_height,
+                    *text_placement,
+                    *text_anchor_override,
+                    *text_h_align_override,
+                    *text_v_align_override,
+                ) {
                     incl(dogleg_end);
                     incl(text_pos);
                     if !text.is_empty() {
@@ -455,13 +544,18 @@ impl Entity2D {
                         let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
                         let est_w = max_chars as f64 * text_height.max(0.01) * 0.65;
                         let est_h = lines.len().max(1) as f64 * text_height.max(0.01) * 1.2;
-                        let (tx0, tx1) = if h_align == 0 {
-                            (text_pos.x, text_pos.x + est_w)
-                        } else {
-                            (text_pos.x - est_w, text_pos.x)
+                        let (tx0, tx1) = match h_align {
+                            1 => (text_pos.x - est_w * 0.5, text_pos.x + est_w * 0.5),
+                            2 => (text_pos.x - est_w, text_pos.x),
+                            _ => (text_pos.x, text_pos.x + est_w),
                         };
-                        incl(Point2D::new(tx0, text_pos.y - est_h * 0.5));
-                        incl(Point2D::new(tx1, text_pos.y + est_h * 0.5));
+                        let (ty0, ty1) = match v_align {
+                            2 => (text_pos.y - est_h, text_pos.y),
+                            3 | 0 => (text_pos.y, text_pos.y + est_h),
+                            _ => (text_pos.y - est_h * 0.5, text_pos.y + est_h * 0.5),
+                        };
+                        incl(Point2D::new(tx0, ty0));
+                        incl(Point2D::new(tx1, ty1));
                     }
                 }
                 b
@@ -652,16 +746,28 @@ impl Entity2D {
             EntityGeometry::Leader {
                 points,
                 landing_length,
+                text,
                 text_height,
+                text_placement,
+                text_anchor_override,
+                text_h_align_override,
+                text_v_align_override,
                 ..
             } => {
                 let mut best = f64::INFINITY;
                 for w in points.windows(2) {
                     best = best.min(geometry::dist_point_to_segment(p, w[0], w[1]));
                 }
-                if let Some((dogleg_end, text_pos, _)) =
-                    leader_layout(points, *landing_length, *text_height)
-                {
+                if let Some((dogleg_end, text_pos, _, _)) = leader_resolved_layout(
+                    points,
+                    *landing_length,
+                    text,
+                    *text_height,
+                    *text_placement,
+                    *text_anchor_override,
+                    *text_h_align_override,
+                    *text_v_align_override,
+                ) {
                     let last = *points.last().unwrap();
                     best = best.min(geometry::dist_point_to_segment(p, last, dogleg_end));
                     best = best.min(p.dist(text_pos));
@@ -738,14 +844,28 @@ impl Entity2D {
             EntityGeometry::Leader {
                 points,
                 landing_length,
+                text,
                 text_height,
+                text_placement,
+                text_anchor_override,
+                text_h_align_override,
+                text_v_align_override,
                 ..
             } => {
                 let mut g = points.clone();
-                if let Some((dogleg_end, _, _)) =
-                    leader_layout(points, *landing_length, *text_height)
-                {
-                    g.push(dogleg_end);
+                if let Some((dogleg_end, _, _, _)) = leader_resolved_layout(
+                    points,
+                    *landing_length,
+                    text,
+                    *text_height,
+                    *text_placement,
+                    *text_anchor_override,
+                    *text_h_align_override,
+                    *text_v_align_override,
+                ) {
+                    if dogleg_end.dist(*points.last().unwrap()) > geometry::EPS {
+                        g.push(dogleg_end);
+                    }
                 }
                 g
             }
@@ -788,6 +908,9 @@ pub struct EntityProperties {
     pub leader_arrow_type: Option<crate::styles::DimArrowType>,
     pub leader_arrow_size: Option<f64>,
     pub leader_landing_length: Option<f64>,
+    pub leader_text_placement: Option<crate::styles::LeaderTextPlacement>,
+    pub dim_text_placement_v_override: Option<crate::styles::DimTextVertical>,
+    pub dim_text_aligned_override: Option<bool>,
     pub grips: Vec<Point2D>,
 }
 
@@ -826,6 +949,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                 grips: self.grips(),
             },
             EntityGeometry::Polyline { points, closed } => {
@@ -868,6 +994,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                     grips: self.grips(),
                 }
             }
@@ -903,6 +1032,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                 grips: self.grips(),
             },
             EntityGeometry::Circle { center, radius } => EntityProperties {
@@ -937,6 +1069,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                 grips: self.grips(),
             },
             EntityGeometry::Arc {
@@ -978,6 +1113,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                     grips: self.grips(),
                 }
             }
@@ -1025,6 +1163,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                 grips: self.grips(),
             },
             EntityGeometry::Dimension {
@@ -1037,6 +1178,8 @@ impl Entity2D {
                 block_cache,
                 angular,
                 dim_style_name,
+                text_placement_v_override,
+                text_aligned_override,
             } => {
                 if let Some(ang) = angular {
                     let comp = geometry::compute_angular_dim(
@@ -1094,6 +1237,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: *text_placement_v_override,
+                dim_text_aligned_override: *text_aligned_override,
                         grips: self.grips(),
                     }
                 } else {
@@ -1141,6 +1287,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: *text_placement_v_override,
+                dim_text_aligned_override: *text_aligned_override,
                         grips: self.grips(),
                     }
                 }
@@ -1177,6 +1326,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                 grips: self.grips(),
             },
             EntityGeometry::Point { position } => EntityProperties {
@@ -1211,6 +1363,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                 grips: self.grips(),
             },
             EntityGeometry::Ellipse {
@@ -1254,6 +1409,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                     grips: self.grips(),
                 }
             }
@@ -1295,6 +1453,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                     grips: self.grips(),
                 }
             }
@@ -1342,6 +1503,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                     grips: self.grips(),
                 }
             }
@@ -1383,6 +1547,9 @@ impl Entity2D {
                 leader_arrow_type: None,
                 leader_arrow_size: None,
                 leader_landing_length: None,
+                leader_text_placement: None,
+                dim_text_placement_v_override: None,
+                dim_text_aligned_override: None,
                 grips: self.grips(),
             },
             EntityGeometry::Leader {
@@ -1395,6 +1562,8 @@ impl Entity2D {
                 font_name,
                 is_bold,
                 is_italic,
+                text_placement,
+                ..
             } => {
                 let p1 = points.first().copied().unwrap_or(Point2D::ZERO);
                 let p2 = points.last().copied();
@@ -1435,6 +1604,9 @@ impl Entity2D {
                     leader_arrow_type: Some(*arrow_type),
                     leader_arrow_size: Some(*arrow_size),
                     leader_landing_length: Some(*landing_length),
+                    leader_text_placement: Some(*text_placement),
+                    dim_text_placement_v_override: None,
+                    dim_text_aligned_override: None,
                     grips: self.grips(),
                 }
             }

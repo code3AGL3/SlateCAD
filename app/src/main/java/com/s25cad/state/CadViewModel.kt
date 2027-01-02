@@ -16,12 +16,14 @@ import com.s25cad.core.CadException
 import com.s25cad.core.CadFileVersion
 import com.s25cad.core.CadTextStyle
 import com.s25cad.core.DimArrowType
+import com.s25cad.core.DimTextVertical
 import com.s25cad.core.DocumentStats
 import com.s25cad.core.DrawingUnit
 import com.s25cad.core.EntityProperties
 import com.s25cad.core.HatchBoundary
 import com.s25cad.core.HatchPattern
 import com.s25cad.core.Layer
+import com.s25cad.core.LeaderTextPlacement
 import com.s25cad.core.LineTypeKind
 import com.s25cad.core.MatchPropFlags
 import com.s25cad.core.PageSetup
@@ -95,6 +97,7 @@ data class CadUiState(
     val showWhatsNewDialog: Boolean = false,
     val showLeaderDialog: Boolean = false,
     val pendingLeaderPoints: List<Point2D> = emptyList(),
+    val lastLeaderTextPlacement: LeaderTextPlacement = LeaderTextPlacement.AT_END,
     val fontRevision: Int = 0,
     val pageSetup: PageSetup = PageSetup(
         paperSize = PaperSize.A4,
@@ -167,6 +170,9 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
             otrackEnabled = prefs.getBoolean("otrack_enabled", false),
             dynInputEnabled = prefs.getBoolean("dyn_input_enabled", true),
             showLineweights = prefs.getBoolean("show_lineweights", false),
+            lastLeaderTextPlacement = prefs.getString("last_leader_text_placement", null)
+                ?.let { runCatching { LeaderTextPlacement.valueOf(it) }.getOrNull() }
+                ?: LeaderTextPlacement.AT_END,
             pageSetup = loadDefaultPageSetup(),
         ),
     )
@@ -3277,11 +3283,13 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         fontName: String?,
         isBold: Boolean?,
         isItalic: Boolean?,
+        textPlacement: LeaderTextPlacement,
     ) {
+        prefs.edit().putString("last_leader_text_placement", textPlacement.name).apply()
         val pts = _uiState.value.pendingLeaderPoints.ifEmpty { _uiState.value.command.points }
         if (pts.size >= 2) {
             runEngineOp("Leader created") {
-                engine.addLeader(pts, landingLength, text, height, arrowType, arrowSize, fontName, isBold, isItalic)
+                engine.addLeader(pts, landingLength, text, height, arrowType, arrowSize, fontName, isBold, isItalic, textPlacement)
             }
         }
         _uiState.update {
@@ -3289,6 +3297,7 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
                 showLeaderDialog = false,
                 pendingLeaderPoints = emptyList(),
                 lastUsedTextHeight = height.coerceAtLeast(0.01),
+                lastLeaderTextPlacement = textPlacement,
                 command = ActiveCommandState(tool = DraftingTool.LEADER, statusPrompt = DraftingTool.LEADER.shortHint),
             )
         }
@@ -3304,9 +3313,20 @@ class CadViewModel(application: Application) : AndroidViewModel(application) {
         fontName: String?,
         isBold: Boolean?,
         isItalic: Boolean?,
+        textPlacement: LeaderTextPlacement,
     ) {
         runEngineOp("Leader updated") {
-            engine.updateLeaderProperties(id, text, height, arrowType, arrowSize, landingLength, fontName, isBold, isItalic)
+            engine.updateLeaderProperties(id, text, height, arrowType, arrowSize, landingLength, fontName, isBold, isItalic, textPlacement)
+        }
+    }
+
+    fun updateDimensionTextLayout(
+        id: ULong,
+        placementV: DimTextVertical?,
+        textAligned: Boolean?,
+    ) {
+        runEngineOp("Dimension layout updated") {
+            engine.updateDimensionTextLayout(id, placementV, textAligned)
         }
     }
 

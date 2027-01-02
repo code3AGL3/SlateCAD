@@ -412,18 +412,20 @@ fun DimStyleDialog(
                         }
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            FilterChip(
-                                selected = draft.textPlacementV == DimTextVertical.ABOVE,
-                                onClick = { draft = draft.copy(textPlacementV = DimTextVertical.ABOVE) },
-                                label = { Text("Above", fontSize = 10.5.sp, maxLines = 1, softWrap = false) },
-                            )
-                            FilterChip(
-                                selected = draft.textPlacementV == DimTextVertical.CENTERED,
-                                onClick = { draft = draft.copy(textPlacementV = DimTextVertical.CENTERED) },
-                                label = { Text("Centered", fontSize = 10.5.sp, maxLines = 1, softWrap = false) },
-                            )
+                            listOf(
+                                DimTextVertical.ABOVE to "Above",
+                                DimTextVertical.CENTERED to "Centered",
+                                DimTextVertical.BELOW to "Below",
+                                DimTextVertical.OUTSIDE to "Outside",
+                            ).forEach { (mode, lbl) ->
+                                FilterChip(
+                                    selected = draft.textPlacementV == mode,
+                                    onClick = { draft = draft.copy(textPlacementV = mode) },
+                                    label = { Text(lbl, fontSize = 10.5.sp, maxLines = 1, softWrap = false) },
+                                )
+                            }
                             FilterChip(
                                 selected = draft.textAligned,
                                 onClick = { draft = draft.copy(textAligned = !draft.textAligned) },
@@ -577,7 +579,7 @@ private fun ArrowGlyphIcon(type: DimArrowType, color: Color) {
     }
 }
 
-private fun DrawScope.drawArrowheadPreview(
+internal fun DrawScope.drawArrowheadPreview(
     type: DimArrowType,
     tip: Offset,
     dirX: Float,
@@ -715,11 +717,6 @@ private fun DimStylePreviewCanvas(style: CadDimStyle, linkedTextStyle: CadTextSt
             if (!style.suppressExt2) {
                 drawLine(extCol, Offset(x2, baseY - exo), Offset(x2, dimY - exe), strokeWidth = 1.6f)
             }
-            drawLine(dimCol, Offset(x1, dimY), Offset(x2, dimY), strokeWidth = 1.8f)
-
-            drawArrowheadPreview(style.arrowType, Offset(x1, dimY), 1f, asz, dimCol)
-            drawArrowheadPreview(style.arrowType, Offset(x2, dimY), -1f, asz, dimCol)
-
             val raw = 25.5 * style.scaleFactor
             val prec = style.precision.toInt().coerceIn(0, 4)
             var num = "%.${prec}f".format(raw)
@@ -733,29 +730,44 @@ private fun DimStylePreviewCanvas(style: CadDimStyle, linkedTextStyle: CadTextSt
             textPaint.color = txtArgb
             textPaint.textScaleX = (linkedTextStyle?.widthFactor ?: 1.0).toFloat().coerceIn(0.4f, 2.5f)
             textPaint.textSkewX = -tan((linkedTextStyle?.obliqueAngleDeg ?: 0.0) * PI / 180.0).toFloat()
-            textPaint.textSize = (style.textHeight * style.overallScale * 4.8).toFloat().coerceIn(15f, 28f)
-            val txtY = if (style.textPlacementV == DimTextVertical.CENTERED) {
-                dimY + textPaint.textSize * 0.35f
-            } else {
-                dimY - (style.textGap * 4.0).toFloat().coerceIn(4f, 12f) - 2f
-            }
-            drawContext.canvas.nativeCanvas.drawText(label, (x1 + x2) * 0.5f, txtY, textPaint)
+            textPaint.textSize = (style.textHeight * style.overallScale * 4.8).toFloat().coerceIn(15f, 26f)
+            val linTw = textPaint.measureText(label)
+            val linGap = (style.textGap * 4.0).toFloat().coerceIn(4f, 10f)
+            val midX = (x1 + x2) * 0.5f
 
-            // Sample angular arc preview on right side — offset label cleanly outside arc so it never overlaps
-            val vx = size.width * 0.60f
+            if (style.textPlacementV == DimTextVertical.CENTERED) {
+                val halfGap = linTw * 0.5f + 6f
+                if (midX - halfGap > x1) {
+                    drawLine(dimCol, Offset(x1, dimY), Offset(midX - halfGap, dimY), strokeWidth = 1.8f)
+                }
+                if (midX + halfGap < x2) {
+                    drawLine(dimCol, Offset(midX + halfGap, dimY), Offset(x2, dimY), strokeWidth = 1.8f)
+                }
+            } else {
+                drawLine(dimCol, Offset(x1, dimY), Offset(x2, dimY), strokeWidth = 1.8f)
+            }
+
+            drawArrowheadPreview(style.arrowType, Offset(x1, dimY), 1f, asz, dimCol)
+            drawArrowheadPreview(style.arrowType, Offset(x2, dimY), -1f, asz, dimCol)
+
+            val (linTxtX, linTxtY) = when (style.textPlacementV) {
+                DimTextVertical.ABOVE -> midX to (dimY - linGap - 2f)
+                DimTextVertical.CENTERED -> midX to (dimY + textPaint.textSize * 0.35f)
+                DimTextVertical.BELOW -> midX to (dimY + linGap + textPaint.textSize * 0.85f)
+                DimTextVertical.OUTSIDE -> {
+                    val stubEnd = x2 + 12f
+                    drawLine(dimCol, Offset(x2, dimY), Offset(stubEnd, dimY), strokeWidth = 1.8f)
+                    (stubEnd + linTw * 0.5f + 5f).coerceAtMost(size.width * 0.54f - linTw * 0.5f) to (dimY + textPaint.textSize * 0.35f)
+                }
+            }
+            drawContext.canvas.nativeCanvas.drawText(label, linTxtX, linTxtY, textPaint)
+
+            // Sample angular arc preview on right side reflecting all 4 DimTextVertical modes
+            val vx = size.width * 0.62f
             val vy = size.height * 0.80f
             val ar = size.height * 0.44f
             drawLine(extCol, Offset(vx, vy), Offset(vx + ar * 1.18f, vy), strokeWidth = 1.4f)
             drawLine(extCol, Offset(vx, vy), Offset(vx + ar * 0.85f, vy - ar * 0.85f), strokeWidth = 1.4f)
-            drawArc(
-                color = dimCol,
-                startAngle = -45f,
-                sweepAngle = 45f,
-                useCenter = false,
-                topLeft = Offset(vx - ar, vy - ar),
-                size = Size(ar * 2f, ar * 2f),
-                style = Stroke(width = 1.6f),
-            )
             val ap = style.angularPrecision.toInt().coerceIn(0, 4)
             var aStr = "%.${ap}f".format(45.0)
             if (style.suppressTrailingZeros && ap > 0 && aStr.contains('.')) {
@@ -764,9 +776,30 @@ private fun DimStylePreviewCanvas(style: CadDimStyle, linkedTextStyle: CadTextSt
             val angLabel = "$aStr°"
             val tw = textPaint.measureText(angLabel)
             val midA = -22.5 * PI / 180.0
-            val labelR = ar + tw * 0.5f + 10f
-            val lx = (vx + labelR * cos(midA).toFloat()).coerceAtMost(size.width - tw * 0.5f - 8f)
-            val ly = (vy + labelR * sin(midA).toFloat() + textPaint.textSize * 0.35f).coerceIn(22f, size.height - 10f)
+
+            if (style.textPlacementV == DimTextVertical.CENTERED) {
+                drawArc(dimCol, startAngle = -45f, sweepAngle = 11f, useCenter = false, topLeft = Offset(vx - ar, vy - ar), size = Size(ar * 2f, ar * 2f), style = Stroke(width = 1.6f))
+                drawArc(dimCol, startAngle = -11f, sweepAngle = 11f, useCenter = false, topLeft = Offset(vx - ar, vy - ar), size = Size(ar * 2f, ar * 2f), style = Stroke(width = 1.6f))
+            } else {
+                drawArc(
+                    color = dimCol,
+                    startAngle = -45f,
+                    sweepAngle = 45f,
+                    useCenter = false,
+                    topLeft = Offset(vx - ar, vy - ar),
+                    size = Size(ar * 2f, ar * 2f),
+                    style = Stroke(width = 1.6f),
+                )
+            }
+
+            val labelR = when (style.textPlacementV) {
+                DimTextVertical.ABOVE -> ar + tw * 0.45f + 8f
+                DimTextVertical.CENTERED -> ar
+                DimTextVertical.BELOW -> (ar - tw * 0.42f - 4f).coerceAtLeast(ar * 0.42f)
+                DimTextVertical.OUTSIDE -> ar + tw * 0.55f + 16f
+            }
+            val lx = (vx + labelR * cos(midA).toFloat()).coerceIn(vx + 10f, size.width - tw * 0.5f - 6f)
+            val ly = (vy + labelR * sin(midA).toFloat() + textPaint.textSize * 0.35f).coerceIn(20f, size.height - 8f)
             drawContext.canvas.nativeCanvas.drawText(angLabel, lx, ly, textPaint)
         }
     }

@@ -355,6 +355,7 @@ object DraftingOverlays {
         vp: ViewportTransform,
         command: ActiveCommandState,
         cursorWorld: Point2D,
+        leaderTextPlacement: com.s25cad.core.LeaderTextPlacement = com.s25cad.core.LeaderTextPlacement.AT_END,
     ) {
         val pts = command.points
         val visBounds = vp.visibleWorldBounds(0f)
@@ -539,12 +540,24 @@ object DraftingOverlays {
                 val dirX = if (cursorWorld.x >= last.x) 1f else -1f
                 val cx = vp.worldToScreenX(cursorWorld.x)
                 val cy = vp.worldToScreenY(cursorWorld.y)
+                val dogLen = if (leaderTextPlacement == com.s25cad.core.LeaderTextPlacement.AT_END) 36f else 62f
                 drawLine(
                     color = CadColors.AccentAmber,
                     start = Offset(cx, cy),
-                    end = Offset(cx + dirX * 36f, cy),
+                    end = Offset(cx + dirX * dogLen, cy),
                     strokeWidth = 2.2f,
                 )
+                val noteHintPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFF00D4FF.toInt()
+                    textSize = 20f
+                    textAlign = if (dirX >= 0f) android.graphics.Paint.Align.LEFT else android.graphics.Paint.Align.RIGHT
+                }
+                val (nx, ny) = when (leaderTextPlacement) {
+                    com.s25cad.core.LeaderTextPlacement.ABOVE -> (cx + dirX * 5f) to (cy - 6f)
+                    com.s25cad.core.LeaderTextPlacement.BELOW -> (cx + dirX * 5f) to (cy + 22f)
+                    com.s25cad.core.LeaderTextPlacement.AT_END -> (cx + dirX * (dogLen + 6f)) to (cy + 7f)
+                }
+                drawContext.canvas.nativeCanvas.drawText("NOTE", nx, ny, noteHintPaint)
             }
             DraftingTool.MOVE, DraftingTool.COPY, DraftingTool.MIRROR, DraftingTool.ROTATE, DraftingTool.SCALE -> {
                 drawWorldDashedLine(vp, pts.first(), cursorWorld, CadColors.AccentAmber)

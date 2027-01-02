@@ -64,9 +64,10 @@ fun PropertiesSheet(
     onSetTextStyle: (ULong, String) -> Unit = { _, _ -> },
     onSetTextProps: (ULong, String?, Boolean?, Boolean?, Double, Double) -> Unit = { _, _, _, _, _, _ -> },
     onSetDimStyle: (ULong, String) -> Unit = { _, _ -> },
+    onUpdateDimTextLayout: (ULong, com.s25cad.core.DimTextVertical?, Boolean?) -> Unit = { _, _, _ -> },
     onUpdateHatch: (ULong, HatchPattern, Double, Double) -> Unit = { _, _, _, _ -> },
     onUpdateBlock: (ULong, Point2D, Double, Double, Double) -> Unit = { _, _, _, _, _ -> },
-    onUpdateLeader: (ULong, String, Double, com.s25cad.core.DimArrowType, Double, Double, String?, Boolean?, Boolean?) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onUpdateLeader: (ULong, String, Double, com.s25cad.core.DimArrowType, Double, Double, String?, Boolean?, Boolean?, com.s25cad.core.LeaderTextPlacement) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     onImportFont: () -> Unit = {},
     onExplode: (ULong) -> Unit = {},
     onErase: () -> Unit,
@@ -445,18 +446,58 @@ fun PropertiesSheet(
                 }
             }
 
-            if (isDimension && dimStyles.isNotEmpty()) {
-                val curDimStyle = props.dimStyleName ?: "Standard"
-                Text("Dimension Style", color = CadColors.TextSecondary, fontSize = 12.sp)
+            if (isDimension) {
+                if (dimStyles.isNotEmpty()) {
+                    val curDimStyle = props.dimStyleName ?: "Standard"
+                    Text("Dimension Style", color = CadColors.TextSecondary, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        dimStyles.forEach { ds ->
+                            FilterChip(
+                                selected = ds.name == curDimStyle,
+                                onClick = { onSetDimStyle(props.id, ds.name) },
+                                label = { Text(ds.name, fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                }
+                val curPosV = props.dimTextPlacementVOverride
+                val curAligned = props.dimTextAlignedOverride
+                Text("Text Position", color = CadColors.TextSecondary, fontSize = 11.sp)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    dimStyles.forEach { ds ->
+                    listOf<Pair<com.s25cad.core.DimTextVertical?, String>>(
+                        null to "ByStyle",
+                        com.s25cad.core.DimTextVertical.ABOVE to "Above",
+                        com.s25cad.core.DimTextVertical.CENTERED to "Centered",
+                        com.s25cad.core.DimTextVertical.BELOW to "Below",
+                        com.s25cad.core.DimTextVertical.OUTSIDE to "Outside",
+                    ).forEach { (mode, lbl) ->
                         FilterChip(
-                            selected = ds.name == curDimStyle,
-                            onClick = { onSetDimStyle(props.id, ds.name) },
-                            label = { Text(ds.name, fontSize = 11.sp) },
+                            selected = curPosV == mode,
+                            onClick = { onUpdateDimTextLayout(props.id, mode, curAligned) },
+                            label = { Text(lbl, fontSize = 10.5.sp, maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
+                Text("Text Orientation", color = CadColors.TextSecondary, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    listOf<Pair<Boolean?, String>>(
+                        null to "ByStyle",
+                        true to "Aligned",
+                        false to "Horizontal",
+                    ).forEach { (flag, lbl) ->
+                        FilterChip(
+                            selected = curAligned == flag,
+                            onClick = { onUpdateDimTextLayout(props.id, curPosV, flag) },
+                            label = { Text(lbl, fontSize = 10.5.sp, maxLines = 1, softWrap = false) },
                         )
                     }
                 }
@@ -557,6 +598,9 @@ fun PropertiesSheet(
                 var ldrArrowType by remember(props.id) {
                     mutableStateOf(props.leaderArrowType ?: com.s25cad.core.DimArrowType.CLOSED_FILLED)
                 }
+                var ldrPlacement by remember(props.id) {
+                    mutableStateOf(props.leaderTextPlacement ?: com.s25cad.core.LeaderTextPlacement.AT_END)
+                }
                 Text("Leader Properties", color = CadColors.AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
                     value = ldrText,
@@ -566,6 +610,23 @@ fun PropertiesSheet(
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text("Text Position", color = CadColors.TextSecondary, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    listOf(
+                        com.s25cad.core.LeaderTextPlacement.ABOVE to "Above",
+                        com.s25cad.core.LeaderTextPlacement.BELOW to "Below",
+                        com.s25cad.core.LeaderTextPlacement.AT_END to "At End",
+                    ).forEach { (mode, lbl) ->
+                        FilterChip(
+                            selected = ldrPlacement == mode,
+                            onClick = { ldrPlacement = mode },
+                            label = { Text(lbl, fontSize = 10.5.sp, maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = ldrHeight,
@@ -623,6 +684,7 @@ fun PropertiesSheet(
                                 props.textFontName,
                                 props.textIsBold,
                                 props.textIsItalic,
+                                ldrPlacement,
                             )
                         },
                         modifier = Modifier.weight(1f),

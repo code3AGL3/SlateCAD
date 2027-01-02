@@ -10,7 +10,7 @@ use crate::modify;
 use crate::mtext;
 use crate::osnap;
 use crate::spatial::SpatialIndex;
-use crate::styles::{self, CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical};
+use crate::styles::{self, CadDimStyle, CadTextStyle, DimArrowType, DimTextVertical, LeaderTextPlacement};
 use crate::types::{
     snap_flags, Bounds2D, CadError, CadFileVersion, Point2D, SnapResult, UnitSystem,
 };
@@ -598,6 +598,54 @@ impl CadDocument2D {
         Ok(())
     }
 
+    /// Update per-entity Dimension text vertical placement and/or orientation overrides (undoable).
+    /// Passing `None` resets that property to inherit from the entity's `DimStyle`.
+    /// Clears `block_cache` when changed so dynamic rendering immediately reflects the new layout.
+    pub fn update_dimension_text_layout(
+        &mut self,
+        entity_id: EntityId,
+        placement_v: Option<DimTextVertical>,
+        text_aligned: Option<bool>,
+    ) -> Result<(), CadError> {
+        let old = self.entities.get(&entity_id).cloned().ok_or(CadError::EntityNotFound { id: entity_id })?;
+        if let Some(layer) = self.layers.get(&old.layer_id) {
+            if layer.locked {
+                return Err(CadError::LayerLocked {
+                    name: layer.name.clone(),
+                });
+            }
+        }
+        let mut new_ent = old.clone();
+        if let EntityGeometry::Dimension {
+            text_placement_v_override,
+            text_aligned_override,
+            block_cache,
+            ..
+        } = &mut new_ent.geometry
+        {
+            if *text_placement_v_override == placement_v && *text_aligned_override == text_aligned {
+                return Ok(());
+            }
+            *text_placement_v_override = placement_v;
+            *text_aligned_override = text_aligned;
+            *block_cache = None;
+        } else {
+            return Err(CadError::InvalidOperation {
+                reason: "Entity is not a Dimension".into(),
+            });
+        }
+        if let Some(b) = self.entity_try_bounds(&new_ent) {
+            self.spatial.upsert(entity_id, b);
+        }
+        self.entities.insert(entity_id, new_ent.clone());
+        self.undo_stack.push(UndoCommand::ReplaceEntities {
+            before: vec![old],
+            after: vec![new_ent],
+        });
+        self.dirty = true;
+        Ok(())
+    }
+
     pub fn resolve_text_style(&self, name: &str) -> CadTextStyle {
         self.text_styles
             .get(name)
@@ -949,6 +997,8 @@ impl CadDocument2D {
             block_cache: None,
             angular: None,
             dim_style_name: self.active_dim_style.clone(),
+            text_placement_v_override: None,
+            text_aligned_override: None,
         })
     }
 
@@ -1023,6 +1073,8 @@ impl CadDocument2D {
                 two_line,
             }),
             dim_style_name: self.active_dim_style.clone(),
+            text_placement_v_override: None,
+            text_aligned_override: None,
         })
     }
 
@@ -1559,6 +1611,7 @@ impl CadDocument2D {
         font_name: Option<String>,
         is_bold: Option<bool>,
         is_italic: Option<bool>,
+        text_placement: LeaderTextPlacement,
     ) -> Result<EntityId, CadError> {
         if points.len() < 2 {
             return Err(CadError::InvalidOperation {
@@ -1596,10 +1649,15 @@ impl CadDocument2D {
             font_name: clean_font,
             is_bold,
             is_italic,
+            text_placement,
+            text_anchor_override: None,
+            text_h_align_override: None,
+            text_v_align_override: None,
         })
     }
 
-    /// Update an existing Leader entity's text, height, arrow style/size, landing length, and font overrides (undoable).
+    /// Update an existing Leader entity's text, height, arrow style/size, landing length, font overrides, and text placement (undoable).
+    /// Clears any imported `text_anchor_override` when `text_placement` changes so dynamic layout takes over.
     #[allow(clippy::too_many_arguments)]
     pub fn update_leader_properties(
         &mut self,
@@ -1612,6 +1670,7 @@ impl CadDocument2D {
         font_name: Option<String>,
         is_bold: Option<bool>,
         is_italic: Option<bool>,
+        text_placement: LeaderTextPlacement,
     ) -> Result<(), CadError> {
         let before = self.ensure_entity_editable(id)?.clone();
         let mut after = before.clone();
@@ -1625,8 +1684,13 @@ impl CadDocument2D {
                 font_name: fn_opt,
                 is_bold: b_opt,
                 is_italic: i_opt,
+                text_placement: tp,
+                text_anchor_override: anchor_ov,
+                text_h_align_override: h_ov,
+                text_v_align_override: v_ov,
                 ..
             } => {
+                let placement_changed = *tp != text_placement;
                 *t = text;
                 if text_height.is_finite() && text_height > 0.0 {
                     *th = text_height;
@@ -1643,6 +1707,12 @@ impl CadDocument2D {
                     .filter(|s| !s.is_empty());
                 *b_opt = is_bold;
                 *i_opt = is_italic;
+                *tp = text_placement;
+                if placement_changed {
+                    *anchor_ov = None;
+                    *h_ov = None;
+                    *v_ov = None;
+                }
             }
             _ => {
                 return Err(CadError::InvalidOperation {
@@ -1669,6 +1739,7 @@ impl CadDocument2D {
         text_height: f64,
         arrow_type: Option<DimArrowType>,
         arrow_size: f64,
+        text_placement: LeaderTextPlacement,
     ) -> RenderBuffer {
         let mut segments = Vec::new();
         let mut segment_colors = Vec::new();
@@ -1737,8 +1808,8 @@ impl CadDocument2D {
                 &mut segment_selected,
                 &mut filled_polygons,
             );
-            if let Some((dogleg_end, text_pos, h_align)) =
-                crate::entity::leader_layout(&points, eff_landing, eff_h)
+            if let Some((dogleg_end, text_pos, h_align, v_align)) =
+                crate::entity::leader_layout(&points, eff_landing, &text, eff_h, text_placement)
             {
                 let last = *points.last().unwrap();
                 if last.dist(dogleg_end) > geometry::EPS {
@@ -1769,7 +1840,7 @@ impl CadDocument2D {
                         content: text,
                         selected: false,
                         h_align,
-                        v_align: 1,
+                        v_align,
                         wrap_width: 0.0,
                         font_name: ds.font_name.clone(),
                         is_bold: ds.text_bold,
@@ -2420,17 +2491,31 @@ impl CadDocument2D {
             EntityGeometry::Leader {
                 points,
                 landing_length,
+                text,
                 text_height,
+                text_placement,
+                text_anchor_override,
+                text_h_align_override,
+                text_v_align_override,
                 ..
             } => {
                 if geometry::polyline_intersects_rect(points, false, rect) {
                     return true;
                 }
-                if let Some((dogleg_end, _, _)) =
-                    crate::entity::leader_layout(points, *landing_length, *text_height)
-                {
+                if let Some((dogleg_end, _, _, _)) = crate::entity::leader_resolved_layout(
+                    points,
+                    *landing_length,
+                    text,
+                    *text_height,
+                    *text_placement,
+                    *text_anchor_override,
+                    *text_h_align_override,
+                    *text_v_align_override,
+                ) {
                     let last = *points.last().unwrap();
-                    return geometry::segment_intersects_rect(last, dogleg_end, rect);
+                    if last.dist(dogleg_end) > geometry::EPS {
+                        return geometry::segment_intersects_rect(last, dogleg_end, rect);
+                    }
                 }
                 false
             }
@@ -2673,17 +2758,23 @@ impl CadDocument2D {
                     EntityGeometry::Dimension {
                         dim_style_name: sds,
                         text_height: sth,
+                        text_placement_v_override: spv,
+                        text_aligned_override: sta,
                         ..
                     },
                     EntityGeometry::Dimension {
                         dim_style_name: tds,
                         text_height: tth,
                         block_cache: tbc,
+                        text_placement_v_override: tpv,
+                        text_aligned_override: tta,
                         ..
                     },
                 ) if flags.dim_style => {
                     *tds = sds.clone();
                     *tth = *sth;
+                    *tpv = *spv;
+                    *tta = *sta;
                     *tbc = None; // Clear block_cache so matched DimStyle renders cleanly.
                 }
                 (
@@ -2713,6 +2804,7 @@ impl CadDocument2D {
                         font_name: sf,
                         is_bold: sb,
                         is_italic: si,
+                        text_placement: stp,
                         ..
                     },
                     EntityGeometry::Leader {
@@ -2723,6 +2815,10 @@ impl CadDocument2D {
                         font_name: tf,
                         is_bold: tb,
                         is_italic: ti,
+                        text_placement: ttp,
+                        text_anchor_override: tanc,
+                        text_h_align_override: thov,
+                        text_v_align_override: tvov,
                         ..
                     },
                 ) => {
@@ -2730,6 +2826,12 @@ impl CadDocument2D {
                         *tat = *sat;
                         *tas = *sas;
                         *tll = *sll;
+                        if *ttp != *stp {
+                            *ttp = *stp;
+                            *tanc = None;
+                            *thov = None;
+                            *tvov = None;
+                        }
                     }
                     if flags.text_style {
                         *tth = *sth;
@@ -2996,6 +3098,7 @@ impl CadDocument2D {
             EntityGeometry::Leader {
                 points,
                 landing_length,
+                text_anchor_override,
                 ..
             } => {
                 if let Some(first) = points.first().copied() {
@@ -3003,6 +3106,9 @@ impl CadDocument2D {
                     let dy = p1.y - first.y;
                     for pt in points.iter_mut() {
                         *pt = pt.add(dx, dy);
+                    }
+                    if let Some(anc) = text_anchor_override {
+                        *anc = anc.add(dx, dy);
                     }
                     let _ = landing_length;
                 }
@@ -4167,9 +4273,13 @@ impl CadDocument2D {
                     block_cache,
                     angular,
                     dim_style_name,
+                    text_placement_v_override,
+                    text_aligned_override,
                 } => {
                     visible_entities += 1;
                     let ds = self.resolve_dim_style(dim_style_name);
+                    let eff_placement_v = text_placement_v_override.unwrap_or(ds.text_placement_v);
+                    let eff_aligned = text_aligned_override.unwrap_or(ds.text_aligned);
                     let dts = self.resolve_text_style(&ds.text_style);
                     let dim_font_name = if !ds.font_name.trim().is_empty() {
                         ds.font_name.clone()
@@ -4394,8 +4504,8 @@ impl CadDocument2D {
                             arrow_sz,
                             eff_h,
                             gap,
-                            ds.text_placement_v == DimTextVertical::Above,
-                            ds.text_aligned,
+                            eff_placement_v,
+                            eff_aligned,
                             None,
                         );
                         let formatted_override = prelim.as_ref().map(|p| {
@@ -4419,8 +4529,8 @@ impl CadDocument2D {
                             arrow_sz,
                             eff_h,
                             gap,
-                            ds.text_placement_v == DimTextVertical::Above,
-                            ds.text_aligned,
+                            eff_placement_v,
+                            eff_aligned,
                             formatted_override.as_deref(),
                         ) {
                             let dim_w = (width * 0.7).max(0.13);
@@ -4611,27 +4721,107 @@ impl CadDocument2D {
                                 &mut segment_selected,
                             );
                         }
-                        push_seg(
-                            d1,
-                            d2,
-                            dim_line_col,
-                            dim_w,
-                            LineTypeKind::Continuous.code(),
-                            e.id,
-                            sel_flag,
-                            &mut segments,
-                            &mut segment_colors,
-                            &mut segment_widths,
-                            &mut segment_linetypes,
-                            &mut segment_entity_ids,
-                            &mut segment_selected,
-                        );
                         let dir = d2.sub(d1);
                         let len = dir.len();
                         if len > geometry::EPS {
                             let arrow_sz = ds.eff_arrow_size().min(len * 0.35);
                             let ux = dir.x / len;
                             let uy = dir.y / len;
+                            let mut rot = uy.atan2(ux);
+                            if rot > std::f64::consts::FRAC_PI_2 {
+                                rot -= std::f64::consts::PI;
+                            } else if rot <= -std::f64::consts::FRAC_PI_2 {
+                                rot += std::f64::consts::PI;
+                            }
+                            let text_rot = if eff_aligned { rot } else { 0.0 };
+                            let nx = -rot.sin();
+                            let ny = rot.cos();
+                            let gap = ds.eff_text_gap();
+                            let formatted_len = styles::format_dim_linear(len, &ds);
+                            let label = match text_override {
+                                Some(ov) if !ov.trim().is_empty() => {
+                                    let replaced = ov.replace("<>", &formatted_len);
+                                    mtext::parse_mtext(&replaced, eff_h).text
+                                }
+                                _ => formatted_len,
+                            };
+                            // Oriented bounding-box half-extents projected onto dim-line & perpendicular axes.
+                            let text_w = (label.chars().count().max(1) as f64) * eff_h * 0.65;
+                            let text_h = eff_h;
+                            let u_dim = Point2D::new(ux, uy);
+                            let u_n = Point2D::new(nx, ny);
+                            let u_t = Point2D::new(text_rot.cos(), text_rot.sin());
+                            let u_tn = Point2D::new(-text_rot.sin(), text_rot.cos());
+                            let half_along = 0.5 * text_w * u_t.dot(u_dim).abs()
+                                + 0.5 * text_h * u_tn.dot(u_dim).abs();
+                            let half_perp = 0.5 * text_w * u_t.dot(u_n).abs()
+                                + 0.5 * text_h * u_tn.dot(u_n).abs();
+
+                            let mid = match eff_placement_v {
+                                DimTextVertical::Above => {
+                                    push_seg(
+                                        d1, d2, dim_line_col, dim_w, LineTypeKind::Continuous.code(),
+                                        e.id, sel_flag, &mut segments, &mut segment_colors,
+                                        &mut segment_widths, &mut segment_linetypes,
+                                        &mut segment_entity_ids, &mut segment_selected,
+                                    );
+                                    d1.midpoint(d2)
+                                        .add(nx * (gap + half_perp), ny * (gap + half_perp))
+                                }
+                                DimTextVertical::Below => {
+                                    push_seg(
+                                        d1, d2, dim_line_col, dim_w, LineTypeKind::Continuous.code(),
+                                        e.id, sel_flag, &mut segments, &mut segment_colors,
+                                        &mut segment_widths, &mut segment_linetypes,
+                                        &mut segment_entity_ids, &mut segment_selected,
+                                    );
+                                    d1.midpoint(d2)
+                                        .add(-nx * (gap + half_perp), -ny * (gap + half_perp))
+                                }
+                                DimTextVertical::Centered => {
+                                    // Split the dimension line cleanly around the text box so no line crosses through digits.
+                                    let center = d1.midpoint(d2);
+                                    let gap_half = half_along + gap;
+                                    if len > 2.0 * gap_half + geometry::EPS {
+                                        let g1 = center.add(-ux * gap_half, -uy * gap_half);
+                                        let g2 = center.add(ux * gap_half, uy * gap_half);
+                                        push_seg(
+                                            d1, g1, dim_line_col, dim_w, LineTypeKind::Continuous.code(),
+                                            e.id, sel_flag, &mut segments, &mut segment_colors,
+                                            &mut segment_widths, &mut segment_linetypes,
+                                            &mut segment_entity_ids, &mut segment_selected,
+                                        );
+                                        push_seg(
+                                            g2, d2, dim_line_col, dim_w, LineTypeKind::Continuous.code(),
+                                            e.id, sel_flag, &mut segments, &mut segment_colors,
+                                            &mut segment_widths, &mut segment_linetypes,
+                                            &mut segment_entity_ids, &mut segment_selected,
+                                        );
+                                    }
+                                    center
+                                }
+                                DimTextVertical::Outside => {
+                                    push_seg(
+                                        d1, d2, dim_line_col, dim_w, LineTypeKind::Continuous.code(),
+                                        e.id, sel_flag, &mut segments, &mut segment_colors,
+                                        &mut segment_widths, &mut segment_linetypes,
+                                        &mut segment_entity_ids, &mut segment_selected,
+                                    );
+                                    // Place cleanly past the exterior endpoint with a short extension stub.
+                                    let stub_len = (arrow_sz.max(eff_h * 0.5)) * 1.1;
+                                    let stub_end = d2.add(ux * stub_len, uy * stub_len);
+                                    push_seg(
+                                        d2, stub_end, dim_line_col, dim_w, LineTypeKind::Continuous.code(),
+                                        e.id, sel_flag, &mut segments, &mut segment_colors,
+                                        &mut segment_widths, &mut segment_linetypes,
+                                        &mut segment_entity_ids, &mut segment_selected,
+                                    );
+                                    stub_end.add(
+                                        ux * (gap + half_along + eff_h * 0.15),
+                                        uy * (gap + half_along + eff_h * 0.15),
+                                    )
+                                }
+                            };
                             emit_arrow(
                                 d1,
                                 Point2D::new(ux, uy),
@@ -4656,40 +4846,17 @@ impl CadDocument2D {
                                 &mut segment_selected,
                                 &mut filled_polygons,
                             );
-                            let mut rot = uy.atan2(ux);
-                            if rot > std::f64::consts::FRAC_PI_2 {
-                                rot -= std::f64::consts::PI;
-                            } else if rot <= -std::f64::consts::FRAC_PI_2 {
-                                rot += std::f64::consts::PI;
-                            }
-                            let nx = -rot.sin();
-                            let ny = rot.cos();
-                            let gap = ds.eff_text_gap();
-                            let mid = match ds.text_placement_v {
-                                DimTextVertical::Above => d1
-                                    .midpoint(d2)
-                                    .add(nx * (gap + eff_h * 0.25), ny * (gap + eff_h * 0.25)),
-                                DimTextVertical::Centered => d1.midpoint(d2),
-                            };
-                            let formatted_len = styles::format_dim_linear(len, &ds);
-                            let label = match text_override {
-                                Some(ov) if !ov.trim().is_empty() => {
-                                    let replaced = ov.replace("<>", &formatted_len);
-                                    mtext::parse_mtext(&replaced, eff_h).text
-                                }
-                                _ => formatted_len,
-                            };
                             texts.push(TextPrimitive {
                                 entity_id: e.id,
                                 x: mid.x as f32,
                                 y: mid.y as f32,
                                 height: eff_h as f32,
-                                rotation_rad: if ds.text_aligned { rot as f32 } else { 0.0f32 },
+                                rotation_rad: text_rot as f32,
                                 color_argb: dim_text_col,
                                 content: label,
                                 selected: is_sel,
                                 h_align: 1,
-                                v_align: if ds.text_placement_v == DimTextVertical::Centered { 1 } else { 0 },
+                                v_align: 1,
                                 wrap_width: 0.0,
                                 font_name: dim_font_name.clone(),
                                 is_bold: dim_font_bold,
@@ -4864,6 +5031,10 @@ impl CadDocument2D {
                     font_name,
                     is_bold,
                     is_italic,
+                    text_placement,
+                    text_anchor_override,
+                    text_h_align_override,
+                    text_v_align_override,
                 } => {
                     if lpts.len() >= 2 {
                         visible_entities += 1;
@@ -4904,8 +5075,17 @@ impl CadDocument2D {
                             &mut segment_selected,
                             &mut filled_polygons,
                         );
-                        if let Some((dogleg_end, text_pos, h_align)) =
-                            crate::entity::leader_layout(lpts, *landing_length, *text_height)
+                        if let Some((dogleg_end, text_pos, h_align, v_align)) =
+                            crate::entity::leader_resolved_layout(
+                                lpts,
+                                *landing_length,
+                                ltext,
+                                *text_height,
+                                *text_placement,
+                                *text_anchor_override,
+                                *text_h_align_override,
+                                *text_v_align_override,
+                            )
                         {
                             let last = *lpts.last().unwrap();
                             if last.dist(dogleg_end) > geometry::EPS {
@@ -4941,7 +5121,7 @@ impl CadDocument2D {
                                     content: ltext.clone(),
                                     selected: is_sel,
                                     h_align,
-                                    v_align: 1,
+                                    v_align,
                                     wrap_width: 0.0,
                                     font_name: eff_font,
                                     is_bold: is_bold.unwrap_or(layer.text_bold),
@@ -5229,7 +5409,7 @@ impl CadDocument2D {
                                     }
                                 }
                             }
-                            EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, text_override, text_height, block_cache, angular, dim_style_name } => {
+                            EntityGeometry::Dimension { p1, p2, dim_line_point, aligned, text_override, text_height, block_cache, angular, dim_style_name, .. } => {
                                 let ds = self.resolve_dim_style(dim_style_name);
                                 let dts = self.resolve_text_style(&ds.text_style);
                                 if let Some(cache) = block_cache {
@@ -5392,6 +5572,10 @@ impl CadDocument2D {
                                 font_name,
                                 is_bold,
                                 is_italic,
+                                text_placement,
+                                text_anchor_override,
+                                text_h_align_override,
+                                text_v_align_override,
                             } => {
                                 if lpts.len() >= 2 {
                                     let shaft_w = (c_w * 0.8).max(0.16);
@@ -5399,7 +5583,16 @@ impl CadDocument2D {
                                         push_seg(w[0], w[1], c_col, shaft_w, LineTypeKind::Continuous.code(), e.id, sel_flag, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected);
                                     }
                                     push_dim_arrow(*arrow_type, lpts[0], lpts[1].sub(lpts[0]), *arrow_size, c_col, c_w, e.id, is_sel, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected, &mut filled_polygons);
-                                    if let Some((dogleg_end, text_pos, h_align)) = crate::entity::leader_layout(lpts, *landing_length, *text_height) {
+                                    if let Some((dogleg_end, text_pos, h_align, v_align)) = crate::entity::leader_resolved_layout(
+                                        lpts,
+                                        *landing_length,
+                                        ltext,
+                                        *text_height,
+                                        *text_placement,
+                                        *text_anchor_override,
+                                        *text_h_align_override,
+                                        *text_v_align_override,
+                                    ) {
                                         let last = *lpts.last().unwrap();
                                         if last.dist(dogleg_end) > geometry::EPS {
                                             push_seg(last, dogleg_end, c_col, shaft_w, LineTypeKind::Continuous.code(), e.id, sel_flag, &mut segments, &mut segment_colors, &mut segment_widths, &mut segment_linetypes, &mut segment_entity_ids, &mut segment_selected);
@@ -5416,7 +5609,7 @@ impl CadDocument2D {
                                                 content: ltext.clone(),
                                                 selected: is_sel,
                                                 h_align,
-                                                v_align: 1,
+                                                v_align,
                                                 wrap_width: 0.0,
                                                 font_name: eff_font,
                                                 is_bold: is_bold.unwrap_or(ch_layer.text_bold),

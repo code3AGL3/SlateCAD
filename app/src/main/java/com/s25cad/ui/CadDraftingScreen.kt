@@ -392,6 +392,7 @@ fun CadDraftingScreen(
                         command = state.command,
                         selectedCount = state.stats.selectedCount,
                         blockGhostSegments = state.blockGhostSegments,
+                        leaderTextPlacement = state.lastLeaderTextPlacement,
                         activeSnap = state.activeSnap,
                         units = state.stats.units,
                         showGrid = state.showGrid,
@@ -574,6 +575,7 @@ fun CadDraftingScreen(
             onSetTextStyle = vm::setEntityTextStyle,
             onSetTextProps = vm::setEntityTextProps,
             onSetDimStyle = vm::setEntityDimStyle,
+            onUpdateDimTextLayout = vm::updateDimensionTextLayout,
             onUpdateHatch = vm::updateHatchProperties,
             onUpdateBlock = vm::updateBlockReference,
             onUpdateLeader = vm::updateLeaderProperties,
@@ -702,12 +704,16 @@ fun CadDraftingScreen(
         val activeDim = state.dimStyles.firstOrNull { it.name == state.activeDimStyle }
         val defH = (activeDim?.let { it.textHeight * it.overallScale } ?: state.stats.dimTextHeight).coerceAtLeast(0.1)
         val defArrowSz = (activeDim?.let { it.arrowSize * it.overallScale } ?: state.stats.dimArrowSize).coerceAtLeast(0.1)
+        val lPts = state.pendingLeaderPoints
+        val approachFromLeft = if (lPts.size >= 2) lPts.last().x >= lPts[lPts.size - 2].x else true
         com.s25cad.ui.controls.LeaderDialog(
             activeLayer = activeLayer,
             initialHeight = defH,
             initialArrowType = activeDim?.arrowType ?: com.s25cad.core.DimArrowType.CLOSED_FILLED,
             initialArrowSize = defArrowSz,
             initialLandingLength = defH * 1.5,
+            initialTextPlacement = state.lastLeaderTextPlacement,
+            approachFromLeft = approachFromLeft,
             fontRevision = state.fontRevision,
             onImportFont = importFontAction,
             onConfirm = vm::submitLeader,

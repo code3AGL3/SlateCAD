@@ -51,6 +51,17 @@ pub enum DimTextVertical {
     #[default]
     Above,
     Centered,
+    Below,
+    Outside,
+}
+
+/// Text placement relative to a Leader's horizontal landing line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+pub enum LeaderTextPlacement {
+    Above,
+    Below,
+    #[default]
+    AtEnd,
 }
 
 /// AutoCAD-compatible Dimension Style definition (`DIMSTYLE` / `D`).

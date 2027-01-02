@@ -72,6 +72,8 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             block_cache,
             angular,
             dim_style_name,
+            text_placement_v_override,
+            text_aligned_override,
         } => EntityGeometry::Dimension {
             p1: p1.add(dx, dy),
             p2: p2.add(dx, dy),
@@ -88,6 +90,8 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
                 two_line: a.two_line,
             }),
             dim_style_name: dim_style_name.clone(),
+            text_placement_v_override: *text_placement_v_override,
+            text_aligned_override: *text_aligned_override,
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: origin.add(dx, dy),
@@ -152,6 +156,10 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             font_name,
             is_bold,
             is_italic,
+            text_placement,
+            text_anchor_override,
+            text_h_align_override,
+            text_v_align_override,
         } => EntityGeometry::Leader {
             points: points.iter().map(|p| p.add(dx, dy)).collect(),
             landing_length: *landing_length,
@@ -162,6 +170,10 @@ pub fn translate_entity(entity: &Entity2D, dx: f64, dy: f64) -> Entity2D {
             font_name: font_name.clone(),
             is_bold: *is_bold,
             is_italic: *is_italic,
+            text_placement: *text_placement,
+            text_anchor_override: text_anchor_override.map(|a| a.add(dx, dy)),
+            text_h_align_override: *text_h_align_override,
+            text_v_align_override: *text_v_align_override,
         },
     };
     out
@@ -250,6 +262,8 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             block_cache,
             angular,
             dim_style_name,
+            text_placement_v_override,
+            text_aligned_override,
         } => EntityGeometry::Dimension {
             p1: geometry::rotate_point(*p1, center, angle_rad),
             p2: geometry::rotate_point(*p2, center, angle_rad),
@@ -268,6 +282,8 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
                 two_line: a.two_line,
             }),
             dim_style_name: dim_style_name.clone(),
+            text_placement_v_override: *text_placement_v_override,
+            text_aligned_override: *text_aligned_override,
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: geometry::rotate_point(*origin, center, angle_rad),
@@ -342,6 +358,10 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             font_name,
             is_bold,
             is_italic,
+            text_placement,
+            text_anchor_override,
+            text_h_align_override,
+            text_v_align_override,
         } => EntityGeometry::Leader {
             points: points
                 .iter()
@@ -355,6 +375,11 @@ pub fn rotate_entity(entity: &Entity2D, center: Point2D, angle_rad: f64) -> Enti
             font_name: font_name.clone(),
             is_bold: *is_bold,
             is_italic: *is_italic,
+            text_placement: *text_placement,
+            text_anchor_override: text_anchor_override
+                .map(|a| geometry::rotate_point(a, center, angle_rad)),
+            text_h_align_override: *text_h_align_override,
+            text_v_align_override: *text_v_align_override,
         },
     };
     out
@@ -443,6 +468,8 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             block_cache,
             angular,
             dim_style_name,
+            text_placement_v_override,
+            text_aligned_override,
         } => EntityGeometry::Dimension {
             p1: geometry::mirror_point(*p1, a, b),
             p2: geometry::mirror_point(*p2, a, b),
@@ -459,6 +486,8 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
                 two_line: ang.two_line,
             }),
             dim_style_name: dim_style_name.clone(),
+            text_placement_v_override: *text_placement_v_override,
+            text_aligned_override: *text_aligned_override,
         },
         EntityGeometry::XLine { origin, direction } => {
             let p2 = origin.add(direction.x, direction.y);
@@ -553,6 +582,10 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             font_name,
             is_bold,
             is_italic,
+            text_placement,
+            text_anchor_override,
+            text_h_align_override,
+            text_v_align_override,
         } => EntityGeometry::Leader {
             points: points
                 .iter()
@@ -566,6 +599,14 @@ pub fn mirror_entity(entity: &Entity2D, a: Point2D, b: Point2D) -> Entity2D {
             font_name: font_name.clone(),
             is_bold: *is_bold,
             is_italic: *is_italic,
+            text_placement: *text_placement,
+            text_anchor_override: text_anchor_override.map(|p| geometry::mirror_point(p, a, b)),
+            text_h_align_override: text_h_align_override.map(|h| match h {
+                0 => 2,
+                2 => 0,
+                other => other,
+            }),
+            text_v_align_override: *text_v_align_override,
         },
     };
     out
@@ -1252,6 +1293,8 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             text_height,
             angular,
             dim_style_name,
+            text_placement_v_override,
+            text_aligned_override,
             ..
         } => EntityGeometry::Dimension {
             p1: scale_point(*p1, base, f),
@@ -1269,6 +1312,8 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
                 two_line: a.two_line,
             }),
             dim_style_name: dim_style_name.clone(),
+            text_placement_v_override: *text_placement_v_override,
+            text_aligned_override: *text_aligned_override,
         },
         EntityGeometry::XLine { origin, direction } => EntityGeometry::XLine {
             origin: scale_point(*origin, base, f),
@@ -1333,6 +1378,10 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             font_name,
             is_bold,
             is_italic,
+            text_placement,
+            text_anchor_override,
+            text_h_align_override,
+            text_v_align_override,
         } => EntityGeometry::Leader {
             points: points.iter().map(|p| scale_point(*p, base, f)).collect(),
             landing_length: (landing_length * f).max(0.0),
@@ -1343,6 +1392,10 @@ pub fn scale_entity(entity: &Entity2D, base: Point2D, factor: f64) -> Entity2D {
             font_name: font_name.clone(),
             is_bold: *is_bold,
             is_italic: *is_italic,
+            text_placement: *text_placement,
+            text_anchor_override: text_anchor_override.map(|p| scale_point(p, base, f)),
+            text_h_align_override: *text_h_align_override,
+            text_v_align_override: *text_v_align_override,
         },
     };
     out
@@ -1503,6 +1556,8 @@ pub fn stretch_entity(
             block_cache,
             angular,
             dim_style_name,
+            text_placement_v_override,
+            text_aligned_override,
         } => {
             if let Some(ang) = angular {
                 let (nv, mv) = stretch_pt(ang.vertex, crossing, dx, dy);
@@ -1534,6 +1589,8 @@ pub fn stretch_entity(
                         two_line: ang.two_line,
                     }),
                     dim_style_name: dim_style_name.clone(),
+                    text_placement_v_override: *text_placement_v_override,
+                    text_aligned_override: *text_aligned_override,
                 }
             } else {
                 let (np1, m1) = stretch_pt(*p1, crossing, dx, dy);
@@ -1557,6 +1614,8 @@ pub fn stretch_entity(
                     block_cache: new_cache,
                     angular: None,
                     dim_style_name: dim_style_name.clone(),
+                    text_placement_v_override: *text_placement_v_override,
+                    text_aligned_override: *text_aligned_override,
                 }
             }
         }
@@ -1672,13 +1731,26 @@ pub fn stretch_entity(
             font_name,
             is_bold,
             is_italic,
+            text_placement,
+            text_anchor_override,
+            text_h_align_override,
+            text_v_align_override,
         } => {
             let mut np = Vec::with_capacity(points.len());
-            for pt in points {
+            let mut last_moved = false;
+            for (idx, pt) in points.iter().enumerate() {
                 let (p2, m) = stretch_pt(*pt, crossing, dx, dy);
                 moved_any |= m;
+                if idx + 1 == points.len() {
+                    last_moved = m;
+                }
                 np.push(p2);
             }
+            let new_anchor = if last_moved {
+                text_anchor_override.map(|a| a.add(dx, dy))
+            } else {
+                *text_anchor_override
+            };
             EntityGeometry::Leader {
                 points: np,
                 landing_length: *landing_length,
@@ -1689,6 +1761,10 @@ pub fn stretch_entity(
                 font_name: font_name.clone(),
                 is_bold: *is_bold,
                 is_italic: *is_italic,
+                text_placement: *text_placement,
+                text_anchor_override: new_anchor,
+                text_h_align_override: *text_h_align_override,
+                text_v_align_override: *text_v_align_override,
             }
         }
     };
@@ -2317,6 +2393,10 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
             font_name,
             is_bold,
             is_italic,
+            text_placement,
+            text_anchor_override,
+            text_h_align_override,
+            text_v_align_override,
         } => {
             if points.len() < 2 {
                 return None;
@@ -2357,8 +2437,17 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                     }
                 }
             }
-            if let Some((dogleg_end, text_pos, h_align)) =
-                crate::entity::leader_layout(points, *landing_length, *text_height)
+            if let Some((dogleg_end, text_pos, h_align, v_align)) =
+                crate::entity::leader_resolved_layout(
+                    points,
+                    *landing_length,
+                    text,
+                    *text_height,
+                    *text_placement,
+                    *text_anchor_override,
+                    *text_h_align_override,
+                    *text_v_align_override,
+                )
             {
                 let last = *points.last().unwrap();
                 if last.dist(dogleg_end) > geometry::EPS {
@@ -2374,7 +2463,7 @@ pub fn explode_entity(entity: &Entity2D) -> Option<Vec<EntityGeometry>> {
                         height: (*text_height).max(0.01),
                         rotation_rad: 0.0,
                         h_align,
-                        v_align: 1,
+                        v_align,
                         wrap_width: 0.0,
                         style_name: "Standard".to_string(),
                         font_name: font_name.clone(),

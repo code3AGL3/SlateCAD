@@ -169,6 +169,7 @@ fun CadViewport(
     command: ActiveCommandState,
     selectedCount: UInt = 0u,
     blockGhostSegments: List<Float> = emptyList(),
+    leaderTextPlacement: com.s25cad.core.LeaderTextPlacement = com.s25cad.core.LeaderTextPlacement.AT_END,
     activeSnap: SnapResult?,
     units: UnitSystem,
     showGrid: Boolean,
@@ -718,7 +719,10 @@ fun CadViewport(
                         2 -> { // Top
                             -fm.ascent
                         }
-                        else -> { // Baseline / Bottom
+                        3 -> { // Bottom (clears descenders cleanly above line underneath)
+                            -((lines.size - 1) * lineStepCanonical) - fm.descent
+                        }
+                        else -> { // Baseline
                             -((lines.size - 1) * lineStepCanonical)
                         }
                     }
@@ -772,7 +776,7 @@ fun CadViewport(
             // 3. Active command rubber-band preview
             val effWorld = stylusEffectiveWorld
             if (effWorld != null) {
-                drawRubberBand(viewport, command, effWorld)
+                drawRubberBand(viewport, command, effWorld, leaderTextPlacement)
             }
 
             // 3.5 AutoCAD Blue Window / Green Crossing drag selection rectangle

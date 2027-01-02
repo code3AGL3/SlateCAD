@@ -893,15 +893,15 @@ pub fn compute_angular_dim(
         eff_arrow,
         eff_h,
         eff_h * 0.25,
-        true,
+        crate::styles::DimTextVertical::Above,
         true,
         text_override,
     )
 }
 
-/// Full style-aware angular dimension layout honoring `text_above` (`Above` vs `Centered` split arc),
-/// `text_aligned`, `text_gap`, `ext_extend`, and exact oriented bounding-box clearance for ALL angles
-/// including downward-opening arcs and narrow/acute wedges.
+/// Full style-aware angular dimension layout honoring `placement_v` (`Above`, `Centered` split arc,
+/// `Below`, `Outside`), `text_aligned`, `text_gap`, `ext_extend`, and exact oriented bounding-box
+/// clearance for ALL angles including downward-opening arcs and narrow/acute wedges.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_angular_dim_styled(
     vertex: Point2D,
@@ -914,7 +914,7 @@ pub fn compute_angular_dim_styled(
     arrow_size: f64,
     text_height: f64,
     text_gap: f64,
-    text_above: bool,
+    placement_v: crate::styles::DimTextVertical,
     text_aligned: bool,
     text_override: Option<&str>,
 ) -> Option<AngularDimComputed> {
@@ -1140,32 +1140,81 @@ pub fn compute_angular_dim_styled(
             && !oriented_box_intersects_segment(center, text_w + eff_gap * 0.4, text_h + eff_gap * 0.4, rot, ext2.0, ext2.1)
     };
 
+    let is_above_or_outside = matches!(
+        placement_v,
+        crate::styles::DimTextVertical::Above | crate::styles::DimTextVertical::Outside
+    );
     if !is_narrow {
-        if text_above {
-            arc_spans.push((start_angle, end_angle));
-            let mut r_text = r + eff_gap + half_radial + 0.15 * eff_h;
-            let mut cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
-            // Guarantee clearance against arms too (e.g. horizontal text on tight 45° wedge).
-            for _ in 0..8 {
-                if clears_arms(cand, label_rot_rad) {
-                    break;
+        match placement_v {
+            crate::styles::DimTextVertical::Above => {
+                arc_spans.push((start_angle, end_angle));
+                let mut r_text = r + eff_gap + half_radial + 0.15 * eff_h;
+                let mut cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
+                // Guarantee clearance against arms too (e.g. horizontal text on tight 45° wedge).
+                for _ in 0..8 {
+                    if clears_arms(cand, label_rot_rad) {
+                        break;
+                    }
+                    r_text += eff_h * 0.35;
+                    cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
                 }
-                r_text += eff_h * 0.35;
-                cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
+                label_pos = cand;
             }
-            label_pos = cand;
-        } else {
-            // Centered: split the dimension arc cleanly around the text box.
-            label_pos = Point2D::new(vertex.x + r * mid_a.cos(), vertex.y + r * mid_a.sin());
-            let chord_half = half_tangent + eff_gap;
-            let gap_angle = if chord_half < r {
-                (chord_half / r).asin()
-            } else {
-                sweep_angle * 0.5
-            };
-            if gap_angle < sweep_angle * 0.5 - 1e-4 {
-                arc_spans.push((start_angle, mid_a - gap_angle));
-                arc_spans.push((mid_a + gap_angle, end_angle));
+            crate::styles::DimTextVertical::Outside => {
+                // Exterior side away from vertex, with extra clearance beyond Above.
+                arc_spans.push((start_angle, end_angle));
+                let mut r_text = r + eff_gap + half_radial + 0.65 * eff_h;
+                let mut cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
+                for _ in 0..8 {
+                    if clears_arms(cand, label_rot_rad) {
+                        break;
+                    }
+                    r_text += eff_h * 0.35;
+                    cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
+                }
+                label_pos = cand;
+            }
+            crate::styles::DimTextVertical::Below => {
+                // Radially inward side of the arc (toward vertex).
+                arc_spans.push((start_angle, end_angle));
+                let min_inner = eff_h * 0.6 + half_radial;
+                let r_in = r - eff_gap - half_radial - 0.15 * eff_h;
+                let mut placed = None;
+                if r_in >= min_inner {
+                    let cand = Point2D::new(vertex.x + r_in * mid_a.cos(), vertex.y + r_in * mid_a.sin());
+                    if clears_arms(cand, label_rot_rad) {
+                        placed = Some(cand);
+                    }
+                }
+                if let Some(c) = placed {
+                    label_pos = c;
+                } else {
+                    // Fallback when wedge interior is too narrow: step cleanly outside so text never clips arc/arms.
+                    let mut r_text = r + eff_gap + half_radial + 0.15 * eff_h;
+                    let mut cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
+                    for _ in 0..8 {
+                        if clears_arms(cand, label_rot_rad) {
+                            break;
+                        }
+                        r_text += eff_h * 0.35;
+                        cand = Point2D::new(vertex.x + r_text * mid_a.cos(), vertex.y + r_text * mid_a.sin());
+                    }
+                    label_pos = cand;
+                }
+            }
+            crate::styles::DimTextVertical::Centered => {
+                // Centered: split the dimension arc cleanly around the text box.
+                label_pos = Point2D::new(vertex.x + r * mid_a.cos(), vertex.y + r * mid_a.sin());
+                let chord_half = half_tangent + eff_gap;
+                let gap_angle = if chord_half < r {
+                    (chord_half / r).asin()
+                } else {
+                    sweep_angle * 0.5
+                };
+                if gap_angle < sweep_angle * 0.5 - 1e-4 {
+                    arc_spans.push((start_angle, mid_a - gap_angle));
+                    arc_spans.push((mid_a + gap_angle, end_angle));
+                }
             }
         }
     } else {
@@ -1175,16 +1224,21 @@ pub fn compute_angular_dim_styled(
         arc_spans.push((start_angle - tail_angle, start_angle));
         arc_spans.push((end_angle, end_angle + tail_angle));
 
+        let extra_out = if placement_v == crate::styles::DimTextVertical::Outside {
+            0.65 * eff_h
+        } else {
+            0.15 * eff_h
+        };
         // Check if radial placement outside the narrow wedge stays reasonably close to the arc.
         let half_sw = 0.5 * sweep_angle;
         let r_clear_wedge = if half_sw > 1e-3 && half_sw < std::f64::consts::FRAC_PI_2 - 1e-3 {
-            let need = (half_tangent + eff_gap) / half_sw.sin() + half_radial + 0.15 * eff_h;
-            (r + eff_gap + half_radial + 0.15 * eff_h).max(need)
+            let need = (half_tangent + eff_gap) / half_sw.sin() + half_radial + extra_out;
+            (r + eff_gap + half_radial + extra_out).max(need)
         } else {
-            r + eff_gap + half_radial + 0.15 * eff_h
+            r + eff_gap + half_radial + extra_out
         };
 
-        if r_clear_wedge <= r + 2.5 * eff_h {
+        if r_clear_wedge <= r + 2.5 * eff_h + extra_out {
             let mut rt = r_clear_wedge;
             let mut cand = Point2D::new(vertex.x + rt * mid_a.cos(), vertex.y + rt * mid_a.sin());
             for _ in 0..8 {
@@ -1198,8 +1252,10 @@ pub fn compute_angular_dim_styled(
         } else {
             // Very acute angle (e.g. 12°): place text cleanly past the exterior tail after end_angle.
             let mut ang = end_angle + tail_angle + (eff_gap + half_tangent) / r;
-            let mut rt = if text_above {
-                r + eff_gap + half_radial + 0.15 * eff_h
+            let mut rt = if is_above_or_outside {
+                r + eff_gap + half_radial + extra_out
+            } else if placement_v == crate::styles::DimTextVertical::Below {
+                (r - eff_gap - half_radial - 0.15 * eff_h).max(eff_h * 0.6)
             } else {
                 r
             };
@@ -1221,8 +1277,8 @@ pub fn compute_angular_dim_styled(
                     break;
                 }
                 ang += (eff_h * 0.45) / r;
-                if text_above {
-                    rt = rt.max(r + eff_gap + half_radial + 0.15 * eff_h);
+                if is_above_or_outside {
+                    rt = rt.max(r + eff_gap + half_radial + extra_out);
                 }
                 cand = Point2D::new(vertex.x + rt * ang.cos(), vertex.y + rt * ang.sin());
             }

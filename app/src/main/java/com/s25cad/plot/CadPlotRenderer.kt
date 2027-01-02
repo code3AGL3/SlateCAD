@@ -513,6 +513,7 @@ object CadPlotRenderer {
                         -totalH * 0.5f - fm.ascent
                     }
                     2 -> -fm.ascent // Top
+                    3 -> -((lines.size - 1) * lineStepCanonical) - fm.descent // Bottom (clears descenders)
                     else -> -((lines.size - 1) * lineStepCanonical) // Baseline
                 }
 

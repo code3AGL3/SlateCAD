@@ -195,6 +195,8 @@ pub fn transform_block_child(
             text_height,
             angular,
             dim_style_name,
+            text_placement_v_override,
+            text_aligned_override,
             ..
         } => EntityGeometry::Dimension {
             p1: pt(*p1),
@@ -212,6 +214,8 @@ pub fn transform_block_child(
                 two_line: a.two_line,
             }),
             dim_style_name: dim_style_name.clone(),
+            text_placement_v_override: *text_placement_v_override,
+            text_aligned_override: *text_aligned_override,
         },
         EntityGeometry::XLine { origin, direction } => {
             let dir = geometry::normalize_dir(transform_block_vec(*direction, sx, sy, rotation_rad))
@@ -286,6 +290,10 @@ pub fn transform_block_child(
             font_name,
             is_bold,
             is_italic,
+            text_placement,
+            text_anchor_override,
+            text_h_align_override,
+            text_v_align_override,
         } => {
             let scale_avg = sx.abs().max(sy.abs()).max(1e-4);
             EntityGeometry::Leader {
@@ -298,6 +306,10 @@ pub fn transform_block_child(
                 font_name: font_name.clone(),
                 is_bold: *is_bold,
                 is_italic: *is_italic,
+                text_placement: *text_placement,
+                text_anchor_override: text_anchor_override.map(pt),
+                text_h_align_override: *text_h_align_override,
+                text_v_align_override: *text_v_align_override,
             }
         }
     };

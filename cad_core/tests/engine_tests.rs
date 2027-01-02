@@ -1372,6 +1372,7 @@ fn dim_style_crud_scale_arrows_units_and_round_trip() {
 #[test]
 fn ten_dim_arrows_and_angular_text_non_clipping() {
     use cad_core::geometry::{compute_angular_dim_styled, oriented_box_intersects_segment, tessellate_arc};
+    use cad_core::DimTextVertical;
     use cad_core::{CadDimStyle, DimArrowType};
 
     let all_arrows = [
@@ -1461,7 +1462,7 @@ fn ten_dim_arrows_and_angular_text_non_clipping() {
         1.25,
         2.5,
         0.625,
-        true,
+        DimTextVertical::Above,
         true,
         Some("45.00°"),
     )
@@ -1480,7 +1481,7 @@ fn ten_dim_arrows_and_angular_text_non_clipping() {
         1.25,
         2.5,
         0.625,
-        false,
+        DimTextVertical::Centered,
         true,
         Some("45.00°"),
     )
@@ -1503,7 +1504,7 @@ fn ten_dim_arrows_and_angular_text_non_clipping() {
         1.25,
         2.5,
         0.625,
-        true,
+        DimTextVertical::Above,
         true,
         Some("12.00°"),
     )
@@ -1832,6 +1833,7 @@ fn plot_buffer_excludes_xlines_hidden_selection_and_tessellates_smoothly() {
 fn leader_crud_render_transform_explode_match_and_round_trip() {
     use cad_core::{Bounds2D, CadFileVersion, DimArrowType, EntityGeometry, MatchPropFlags};
 
+    use cad_core::LeaderTextPlacement;
     let mut doc = CadDocument2D::new();
     let pts = vec![Point2D::new(0.0, 0.0), Point2D::new(10.0, 10.0)];
     let lid = doc
@@ -1845,6 +1847,7 @@ fn leader_crud_render_transform_explode_match_and_round_trip() {
             Some("Carlito".into()),
             Some(true),
             Some(false),
+            LeaderTextPlacement::AtEnd,
         )
         .unwrap();
 
@@ -1880,6 +1883,7 @@ fn leader_crud_render_transform_explode_match_and_round_trip() {
             None,
             None,
             None,
+            LeaderTextPlacement::Below,
         )
         .unwrap();
     doc.match_properties(lid, &[l2], MatchPropFlags::default()).unwrap();
@@ -1887,6 +1891,7 @@ fn leader_crud_render_transform_explode_match_and_round_trip() {
     assert_eq!(l2p.leader_arrow_type, Some(DimArrowType::ClosedFilled));
     assert_eq!(l2p.text_font_name.as_deref(), Some("Carlito"));
     assert!((l2p.leader_landing_length.unwrap() - 5.0).abs() < 1e-6);
+    assert_eq!(l2p.leader_text_placement, Some(LeaderTextPlacement::AtEnd));
 
     // Explode emits Polyline shaft + landing Line + arrowhead lines + Text.
     let exploded = doc.explode_entities(&[l2]).unwrap();
@@ -1916,6 +1921,364 @@ fn leader_crud_render_transform_explode_match_and_round_trip() {
         assert!(text.contains("BOLT M12"), "leader text lost on DXF round-trip: {text}");
     }
 }
+
+#[test]
+fn test_imported_dxf_horizontal_leader_and_bottom_mtext() {
+    use cad_core::{Bounds2D, DimArrowType, EntityGeometry, LeaderTextPlacement};
+    use acadrust::entities::{
+        AttachmentPoint, EntityType, Leader as AcadLeader, LeaderCreationType, LeaderPathType,
+        MText as AcadMText,
+    };
+    use acadrust::types::Vector3;
+    use acadrust::{CadDocument, DxfVersion, DxfWriter};
+
+    let mut acad_doc = CadDocument::new();
+
+    // Companion MText anchored BottomLeft slightly above a horizontal bar at y=20.
+    let mut mt = AcadMText::new();
+    mt.value = "4-16Ø\\PTOP BARS".to_string();
+    mt.insertion_point = Vector3::new(11.0, 20.6, 0.0);
+    mt.height = 2.0;
+    mt.attachment_point = AttachmentPoint::BottomLeft;
+    let ann_h = acad_doc.add_entity(EntityType::MText(Box::new(mt))).unwrap();
+
+    // Primary leader whose final segment is ALREADY horizontal (10,20)->(30,20).
+    let mut ld1 = AcadLeader::new();
+    ld1.path_type = LeaderPathType::StraightLine;
+    ld1.creation_type = LeaderCreationType::WithText;
+    ld1.vertices = vec![
+        Vector3::new(0.0, 0.0, 0.0),
+        Vector3::new(10.0, 20.0, 0.0),
+        Vector3::new(30.0, 20.0, 0.0),
+    ];
+    ld1.annotation_handle = ann_h;
+    ld1.text_height = 2.0;
+    acad_doc.add_entity(EntityType::Leader(ld1)).unwrap();
+
+    // Secondary rebar shaft sharing the SAME annotation_handle.
+    let mut ld2 = AcadLeader::new();
+    ld2.path_type = LeaderPathType::StraightLine;
+    ld2.creation_type = LeaderCreationType::WithText;
+    ld2.vertices = vec![
+        Vector3::new(5.0, 0.0, 0.0),
+        Vector3::new(10.0, 20.0, 0.0),
+    ];
+    ld2.annotation_handle = ann_h;
+    ld2.text_height = 2.0;
+    acad_doc.add_entity(EntityType::Leader(ld2)).unwrap();
+
+    // Standalone BottomLeft MText above a line (must import with v_align = 3, NOT Baseline 0).
+    let mut standalone = AcadMText::new();
+    standalone.value = "STANDALONE\\PNOTE".to_string();
+    standalone.insertion_point = Vector3::new(50.0, 20.5, 0.0);
+    standalone.height = 2.0;
+    standalone.attachment_point = AttachmentPoint::BottomLeft;
+    acad_doc.add_entity(EntityType::MText(Box::new(standalone))).unwrap();
+
+    let path = std::env::temp_dir().join("slatecad_horiz_leader_test.dxf");
+    DxfWriter::new(&acad_doc)
+        .with_version(DxfVersion::AC1032)
+        .write_to_file(path.to_str().unwrap())
+        .unwrap();
+
+    let mut doc = CadDocument2D::new();
+    doc.load_file(path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+
+    let leaders: Vec<_> = doc
+        .entities
+        .values()
+        .filter(|e| matches!(e.geometry, EntityGeometry::Leader { .. }))
+        .collect();
+    assert_eq!(leaders.len(), 2, "both shafts should be imported");
+
+    let mut text_owners = 0;
+    for l in &leaders {
+        if let EntityGeometry::Leader {
+            landing_length,
+            text,
+            text_placement,
+            text_anchor_override,
+            text_v_align_override,
+            points,
+            ..
+        } = &l.geometry
+        {
+            if points.len() == 3 {
+                assert!(
+                    (*landing_length).abs() < 1e-6,
+                    "horizontal imported leader must NOT add a second synthetic dogleg, got {landing_length}"
+                );
+            }
+            if !text.is_empty() {
+                text_owners += 1;
+                assert_eq!(*text_placement, LeaderTextPlacement::Above);
+                assert_eq!(*text_v_align_override, Some(3));
+                let anc = text_anchor_override.expect("anchor override must be preserved");
+                assert!((anc.x - 11.0).abs() < 1e-4 && (anc.y - 20.6).abs() < 1e-4);
+            }
+        }
+    }
+    assert_eq!(text_owners, 1, "shared annotation handle must attach text to exactly one leader");
+
+    // Standalone MText must preserve v_align = 3 (Bottom).
+    let buf = doc.build_render_buffer(Bounds2D::new(-10.0, -10.0, 100.0, 50.0), 0.1);
+    let st_txt = buf
+        .texts
+        .iter()
+        .find(|t| t.content.contains("STANDALONE"))
+        .expect("standalone MText missing");
+    assert_eq!(st_txt.v_align, 3, "BottomLeft MText must map to v_align = 3 (Bottom)");
+
+    // Explicitly changing placement via update_leader_properties clears text_anchor_override.
+    let owner_id = leaders
+        .iter()
+        .find(|l| matches!(&l.geometry, EntityGeometry::Leader { text, .. } if !text.is_empty()))
+        .unwrap()
+        .id;
+    doc.update_leader_properties(
+        owner_id,
+        "4-16Ø\nTOP BARS".into(),
+        2.0,
+        DimArrowType::ClosedFilled,
+        1.0,
+        8.0,
+        None,
+        None,
+        None,
+        LeaderTextPlacement::Below,
+    )
+    .unwrap();
+    if let EntityGeometry::Leader {
+        text_placement,
+        text_anchor_override,
+        ..
+    } = &doc.entities.get(&owner_id).unwrap().geometry
+    {
+        assert_eq!(*text_placement, LeaderTextPlacement::Below);
+        assert!(text_anchor_override.is_none(), "changing placement must clear anchor override");
+    }
+}
+
+#[test]
+fn test_leader_text_placement_modes_and_roundtrip() {
+    use cad_core::{Bounds2D, CadFileVersion, DimArrowType, EntityGeometry, LeaderTextPlacement};
+    let mut doc = CadDocument2D::new();
+    let l_above = doc
+        .add_leader(
+            vec![Point2D::new(0.0, 0.0), Point2D::new(10.0, 10.0)],
+            4.0,
+            "LONG CALLOUT NOTE".into(),
+            2.0,
+            Some(DimArrowType::ClosedFilled),
+            1.2,
+            None,
+            None,
+            None,
+            LeaderTextPlacement::Above,
+        )
+        .unwrap();
+    let l_below = doc
+        .add_leader(
+            vec![Point2D::new(50.0, 0.0), Point2D::new(40.0, 10.0)],
+            4.0,
+            "LEFT NOTE".into(),
+            2.0,
+            Some(DimArrowType::Open30),
+            1.2,
+            None,
+            None,
+            None,
+            LeaderTextPlacement::Below,
+        )
+        .unwrap();
+    let l_end = doc
+        .add_leader(
+            vec![Point2D::new(0.0, 30.0), Point2D::new(10.0, 40.0)],
+            5.0,
+            "END NOTE".into(),
+            2.0,
+            Some(DimArrowType::Dot),
+            1.2,
+            None,
+            None,
+            None,
+            LeaderTextPlacement::AtEnd,
+        )
+        .unwrap();
+
+    let buf = doc.build_render_buffer(Bounds2D::new(-20.0, -20.0, 100.0, 60.0), 0.1);
+    let t_above = buf.texts.iter().find(|t| t.entity_id == l_above).unwrap();
+    assert!(t_above.y > 10.0 + 0.4, "Above text must sit above landing bar y=10, got {}", t_above.y);
+    assert_eq!(t_above.v_align, 3, "Above uses Bottom v_align=3");
+    assert_eq!(t_above.h_align, 0, "right-extending leader uses Left h_align=0");
+
+    let t_below = buf.texts.iter().find(|t| t.entity_id == l_below).unwrap();
+    assert!(t_below.y < 10.0 - 0.4, "Below text must sit below landing bar y=10, got {}", t_below.y);
+    assert_eq!(t_below.v_align, 2, "Below uses Top v_align=2");
+    assert_eq!(t_below.h_align, 2, "left-extending leader uses Right h_align=2");
+
+    let t_end = buf.texts.iter().find(|t| t.entity_id == l_end).unwrap();
+    assert!((t_end.y - 40.0).abs() < 1e-3, "AtEnd text centers on landing y=40");
+    assert_eq!(t_end.v_align, 1, "AtEnd uses Middle v_align=1");
+
+    // Explode Above leader preserves v_align = 3 on emitted Text entity.
+    let exploded = doc.explode_entities(&[l_above]).unwrap();
+    let ex_txt = exploded
+        .iter()
+        .find_map(|id| match &doc.entities.get(id).unwrap().geometry {
+            EntityGeometry::Text { v_align, position, .. } => Some((*v_align, *position)),
+            _ => None,
+        })
+        .expect("exploded leader missing Text");
+    assert_eq!(ex_txt.0, 3);
+    assert!(ex_txt.1.y > 10.4);
+
+    // DXF round-trip preserves Below placement.
+    let path = std::env::temp_dir().join("slatecad_leader_placements_test.dxf");
+    doc.save_file(path.to_str().unwrap(), CadFileVersion::R2018, true).unwrap();
+    let mut loaded = CadDocument2D::new();
+    loaded.load_file(path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let below_loaded = loaded
+        .entities
+        .values()
+        .find(|e| matches!(&e.geometry, EntityGeometry::Leader { text, .. } if text == "LEFT NOTE"))
+        .expect("LEFT NOTE leader missing after DXF round-trip");
+    if let EntityGeometry::Leader { text_placement, .. } = &below_loaded.geometry {
+        assert_eq!(*text_placement, LeaderTextPlacement::Below);
+    }
+}
+
+#[test]
+fn test_dim_text_vertical_all_four_modes_and_override() {
+    use cad_core::entity::{CachedDimSegment, CachedDimText, DimensionBlockCache};
+    use cad_core::geometry::{compute_angular_dim_styled, oriented_box_intersects_segment};
+    use cad_core::{Bounds2D, DimTextVertical, EntityGeometry};
+
+    let mut doc = CadDocument2D::new();
+    let dim_id = doc
+        .add_dimension(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(50.0, 0.0),
+            Point2D::new(25.0, 15.0),
+            false,
+            2.5,
+        )
+        .unwrap();
+
+    // Inject a dummy block_cache to verify update_dimension_text_layout clears it.
+    if let Some(ent) = doc.entities.get_mut(&dim_id) {
+        if let EntityGeometry::Dimension { block_cache, .. } = &mut ent.geometry {
+            *block_cache = Some(DimensionBlockCache {
+                segments: vec![CachedDimSegment {
+                    start: Point2D::new(0.0, 15.0),
+                    end: Point2D::new(50.0, 15.0),
+                    color_override: None,
+                    lineweight_override: None,
+                    linetype_override: None,
+                }],
+                label: Some(CachedDimText {
+                    content: "CACHED".into(),
+                    position: Point2D::new(25.0, 15.0),
+                    height: 2.5,
+                    rotation_rad: 0.0,
+                    h_align: 1,
+                    v_align: 1,
+                    wrap_width: 0.0,
+                    color_override: None,
+                }),
+            });
+        }
+    }
+
+    // Centered override clears cache and splits the dimension line cleanly around text.
+    doc.update_dimension_text_layout(dim_id, Some(DimTextVertical::Centered), Some(false))
+        .unwrap();
+    if let EntityGeometry::Dimension { block_cache, .. } = &doc.entities.get(&dim_id).unwrap().geometry {
+        assert!(block_cache.is_none(), "update_dimension_text_layout must clear block_cache");
+    }
+    let buf_c = doc.build_render_buffer(Bounds2D::new(-20.0, -20.0, 100.0, 50.0), 0.1);
+    let txt_c = buf_c.texts.iter().find(|t| t.entity_id == dim_id).unwrap();
+    assert!((txt_c.y - 15.0).abs() < 1e-3);
+    assert_eq!(txt_c.rotation_rad, 0.0);
+    // No rendered segment of this dimension should cross through the centered text box.
+    let tw = txt_c.content.chars().count() as f64 * 2.5 * 0.65;
+    for (idx, eid) in buf_c.segment_entity_ids.iter().enumerate() {
+        if *eid != dim_id {
+            continue;
+        }
+        let a = Point2D::new(buf_c.segments[idx * 4] as f64, buf_c.segments[idx * 4 + 1] as f64);
+        let b = Point2D::new(buf_c.segments[idx * 4 + 2] as f64, buf_c.segments[idx * 4 + 3] as f64);
+        assert!(
+            !oriented_box_intersects_segment(
+                Point2D::new(txt_c.x as f64, txt_c.y as f64),
+                tw * 0.9,
+                2.5 * 0.9,
+                0.0,
+                a,
+                b,
+            ),
+            "centered dim segment {a:?}->{b:?} clipped through text box"
+        );
+    }
+
+    // Above / Below / Outside positions.
+    doc.update_dimension_text_layout(dim_id, Some(DimTextVertical::Above), None).unwrap();
+    let buf_a = doc.build_render_buffer(Bounds2D::new(-20.0, -20.0, 100.0, 50.0), 0.1);
+    let txt_a = buf_a.texts.iter().find(|t| t.entity_id == dim_id).unwrap();
+    assert!(txt_a.y > 15.0 + 1.0, "Above text must sit above y=15, got {}", txt_a.y);
+
+    doc.update_dimension_text_layout(dim_id, Some(DimTextVertical::Below), None).unwrap();
+    let buf_b = doc.build_render_buffer(Bounds2D::new(-20.0, -20.0, 100.0, 50.0), 0.1);
+    let txt_b = buf_b.texts.iter().find(|t| t.entity_id == dim_id).unwrap();
+    assert!(txt_b.y < 15.0 - 1.0, "Below text must sit below y=15, got {}", txt_b.y);
+
+    doc.update_dimension_text_layout(dim_id, Some(DimTextVertical::Outside), None).unwrap();
+    let buf_o = doc.build_render_buffer(Bounds2D::new(-20.0, -20.0, 100.0, 50.0), 0.1);
+    let txt_o = buf_o.texts.iter().find(|t| t.entity_id == dim_id).unwrap();
+    assert!(txt_o.x > 50.0, "Outside text must sit beyond d2.x=50, got {}", txt_o.x);
+
+    // Verify angular dimension supports Above, Centered, Below, Outside cleanly.
+    let r = 35.0;
+    for mode in [
+        DimTextVertical::Above,
+        DimTextVertical::Centered,
+        DimTextVertical::Below,
+        DimTextVertical::Outside,
+    ] {
+        let comp = compute_angular_dim_styled(
+            Point2D::ZERO,
+            Point2D::new(r, 0.0),
+            Point2D::new(0.0, r),
+            Point2D::new(
+                r * std::f64::consts::FRAC_1_SQRT_2,
+                r * std::f64::consts::FRAC_1_SQRT_2,
+            ),
+            false,
+            0.625,
+            0.625,
+            1.25,
+            2.5,
+            0.625,
+            mode,
+            true,
+            Some("90.0°"),
+        )
+        .unwrap();
+        let dist_r = comp.label_pos.len();
+        match mode {
+            DimTextVertical::Above => assert!(dist_r > r + 1.0, "Above angular must be outside r"),
+            DimTextVertical::Outside => assert!(dist_r > r + 2.0, "Outside angular must be further outside r"),
+            DimTextVertical::Below => assert!(dist_r < r - 1.0, "Below angular must be inside r"),
+            DimTextVertical::Centered => {
+                assert!((dist_r - r).abs() < 1e-6);
+                assert_eq!(comp.arc_spans.len(), 2, "Centered angular must split arc");
+            }
+        }
+    }
+}
+
 
 
 
